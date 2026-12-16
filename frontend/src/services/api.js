@@ -1065,6 +1065,17 @@ export const api = {
       const q = qs(params);
       return request(`/customers/${encodeURIComponent(id)}/activity${q ? `?${q}` : ''}`);
     },
+    getLoyalty: (id) => request(`/customers/${encodeURIComponent(id)}/loyalty`),
+    getLoyaltyTransactions: (id, params = {}) => {
+      const q = qs(params);
+      return request(`/customers/${encodeURIComponent(id)}/loyalty/transactions${q ? `?${q}` : ''}`);
+    },
+    adjustLoyaltyPoints: (id, payload, idempotencyKey) =>
+      request(`/customers/${encodeURIComponent(id)}/loyalty/adjust`, {
+        method: 'POST',
+        body: payload,
+        ...(idempotencyKey ? { headers: { 'X-Idempotency-Key': idempotencyKey } } : {})
+      }),
     create: (payload) => request('/customers', { method: 'POST', body: payload }),
     update: (id, payload) => request(`/customers/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
     updateStatus: (id, isActive) =>

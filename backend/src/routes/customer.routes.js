@@ -18,6 +18,11 @@ const {
   listCustomerPurchases,
   listCustomerActivity
 } = require('../services/customer-activity.service');
+const {
+  getCustomerLoyaltyOverview,
+  listCustomerLoyaltyTransactions,
+  adjustCustomerPointsManually
+} = require('../services/loyalty-points.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
 const { customerLookupRateLimiter } = require('../middleware/rate-limiter');
@@ -147,6 +152,83 @@ function createCustomerRouter(dependencies = {}) {
       try {
         const companyId = req.tenant.companyId;
         const result = await listCustomerActivity(companyId, req.params.id, req.query || {}, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/loyalty
+  router.get(
+    '/:id/loyalty',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const result = await getCustomerLoyaltyOverview(companyId, req.params.id, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/loyalty/transactions
+  router.get(
+    '/:id/loyalty/transactions',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const result = await listCustomerLoyaltyTransactions(companyId, req.params.id, req.query || {}, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/customers/:id/loyalty/adjust
+  router.post(
+    '/:id/loyalty/adjust',
+    authenticate,
+    requirePermission('customer:read'),
+    requirePermission('loyalty:adjust_points'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const result = await adjustCustomerPointsManually(
+          companyId,
+          userId,
+          req.params.id,
+          req.body || {},
+          dbPool,
+          {
+            idempotencyKey: req.get('x-idempotency-key') || undefined,
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent')
+          }
+        );
 
         return res.status(200).json({
           success: true,

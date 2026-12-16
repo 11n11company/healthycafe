@@ -7,6 +7,7 @@
 const crypto = require('crypto');
 const { pool } = require('../config/database');
 const logger = require('../utils/logger');
+const { recordPointsForSettledInvoiceTx } = require('./loyalty-points.service');
 
 class WebhookError extends Error {
   constructor(message, code, statusCode = 400) {
@@ -123,7 +124,7 @@ async function processGatewayWebhook(payload) {
     // Match against stored payment records using gateway reference or ID.
     const payRes = await client.query(
       `SELECT p.id, p.company_id, p.invoice_id, p.amount, p.status,
-              i.payment_status AS invoice_status, i.grand_total, i.invoice_number
+              i.payment_status AS invoice_status, i.grand_total, i.invoice_number, i.customer_id
        FROM payments p
        JOIN invoices i ON i.id = p.invoice_id
        WHERE (p.gateway_transaction_ref = $1 OR p.id::text = $1)
@@ -213,6 +214,28 @@ async function processGatewayWebhook(payload) {
          WHERE id = $1`,
         [payment.invoice_id]
       );
+
+      // Award loyalty points inside a savepoint so an external gateway capture
+      // NEVER rolls back if loyalty processing encounters a transient error.
+      if (payment.customer_id) {
+        try {
+          await client.query('SAVEPOINT sp_webhook_loyalty_points');
+          await recordPointsForSettledInvoiceTx(client, {
+            companyId: payment.company_id,
+            invoiceId: payment.invoice_id,
+            customerId: payment.customer_id,
+            userId: null
+          });
+          await client.query('RELEASE SAVEPOINT sp_webhook_loyalty_points');
+        } catch (loyaltyErr) {
+          await client.query('ROLLBACK TO SAVEPOINT sp_webhook_loyalty_points').catch(() => {});
+          logger.error('Deferred loyalty points award after gateway webhook settlement', {
+            invoiceId: payment.invoice_id,
+            companyId: payment.company_id,
+            error: loyaltyErr.message
+          });
+        }
+      }
 
       await client.query(
         `INSERT INTO audit_logs (id, company_id, action, entity_type, entity_id, new_values, created_at)

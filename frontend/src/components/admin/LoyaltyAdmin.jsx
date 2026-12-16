@@ -289,6 +289,16 @@ export function LoyaltyAdmin() {
         </Alert>
       )}
 
+      {settings?.scheduled_version && (
+        <Alert type="info">
+          Upcoming v{settings.scheduled_version.version_number} is scheduled for{' '}
+          {formatDateTime(settings.scheduled_version.effective_from)}.
+          {publishedVer
+            ? ` Current published v${publishedVer.version_number} remains active with no earning gap until that time.`
+            : ''}
+        </Alert>
+      )}
+
       {/* Program Settings Summary */}
       <div className="ui-card" style={{ padding: '1rem 1.25rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>

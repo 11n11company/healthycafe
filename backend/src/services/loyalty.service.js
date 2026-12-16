@@ -503,9 +503,105 @@ const VERSION_SELECT_SQL = `
 `;
 
 /**
- * Returns global loyalty settings alongside active program, draft, and published versions.
+ * Promotes any SCHEDULED versions whose effective_from has arrived, keeping
+ * previously active rules uninterrupted until exact scheduled activation time.
+ * Caller must already hold (or acquire) a lock on loyalty_settings for companyId.
+ */
+async function promoteDueScheduledVersionsTx(client, companyId, programId = null, asOfTimestamp = null) {
+  const params = [companyId];
+  let programClause = '';
+  if (programId) {
+    params.push(programId);
+    programClause = `AND program_id = $${params.length}`;
+  }
+  const tsClause = asOfTimestamp ? `$${params.push(asOfTimestamp)}::timestamptz` : 'clock_timestamp()';
+
+  const dueRes = await client.query(
+    `SELECT id, program_id, program_name, effective_from
+     FROM loyalty_program_versions
+     WHERE company_id = $1
+       ${programClause}
+       AND status = 'SCHEDULED'
+       AND effective_from IS NOT NULL
+       AND effective_from <= ${tsClause}
+     ORDER BY effective_from ASC, version_number ASC
+     FOR UPDATE`,
+    params
+  );
+
+  for (const sched of dueRes.rows) {
+    await client.query(
+      `UPDATE loyalty_program_versions
+       SET status = 'SUPERSEDED',
+           superseded_at = COALESCE(superseded_at, $3::timestamptz, clock_timestamp()),
+           updated_at = clock_timestamp()
+       WHERE company_id = $1 AND program_id = $2 AND status = 'PUBLISHED'`,
+      [companyId, sched.program_id, sched.effective_from]
+    );
+
+    await client.query(
+      `UPDATE loyalty_program_versions
+       SET status = 'PUBLISHED',
+           updated_at = clock_timestamp()
+       WHERE id = $1 AND company_id = $2 AND status = 'SCHEDULED'`,
+      [sched.id, companyId]
+    );
+
+    await client.query(
+      `UPDATE loyalty_programs
+       SET name = $1,
+           current_published_version_id = $2,
+           updated_at = clock_timestamp()
+       WHERE id = $3 AND company_id = $4`,
+      [sched.program_name, sched.id, sched.program_id, companyId]
+    );
+  }
+
+  return dueRes.rows.length;
+}
+
+/**
+ * Checks quickly whether any due SCHEDULED version awaits promotion and promotes safely under lock.
+ */
+async function promoteDueScheduledIfAny(companyId, dbPool = pool) {
+  const checkRes = await dbPool.query(
+    `SELECT 1 FROM loyalty_program_versions
+     WHERE company_id = $1
+       AND status = 'SCHEDULED'
+       AND effective_from IS NOT NULL
+       AND effective_from <= clock_timestamp()
+     LIMIT 1`,
+    [companyId]
+  );
+  if (checkRes.rows.length === 0) return;
+
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO loyalty_settings (company_id, is_loyalty_enabled) VALUES ($1, FALSE) ON CONFLICT (company_id) DO NOTHING`,
+      [companyId]
+    );
+    await client.query(
+      `SELECT company_id FROM loyalty_settings WHERE company_id = $1 FOR UPDATE`,
+      [companyId]
+    );
+    await promoteDueScheduledVersionsTx(client, companyId);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Returns global loyalty settings alongside active program, draft, scheduled, and published versions.
  */
 async function getLoyaltySettings(companyId, dbPool = pool) {
+  await promoteDueScheduledIfAny(companyId, dbPool);
+
   const settingsRes = await dbPool.query(
     `SELECT company_id, is_loyalty_enabled, active_program_id, updated_at
      FROM loyalty_settings
@@ -538,6 +634,7 @@ async function getLoyaltySettings(companyId, dbPool = pool) {
 
   let draftVersion = null;
   let publishedVersion = null;
+  let scheduledVersion = null;
   let versionHistoryCount = 0;
 
   if (program) {
@@ -551,16 +648,20 @@ async function getLoyaltySettings(companyId, dbPool = pool) {
     for (const row of verRes.rows) {
       if (row.status === 'DRAFT' && !draftVersion) draftVersion = mapVersionRow(row);
       if (row.status === 'PUBLISHED' && !publishedVersion) publishedVersion = mapVersionRow(row);
+      if (row.status === 'SCHEDULED' && !scheduledVersion) scheduledVersion = mapVersionRow(row);
     }
   }
 
-  const isLoyaltyEnabled = Boolean(settings.is_loyalty_enabled && publishedVersion);
-  const effectiveMs = publishedVersion?.effective_from ? new Date(publishedVersion.effective_from).getTime() : null;
-  const isScheduledFuture = Boolean(publishedVersion && effectiveMs !== null && Number.isFinite(effectiveMs) && effectiveMs > Date.now());
-  const isEffectiveNow = Boolean(isLoyaltyEnabled && !isScheduledFuture);
-  const effectiveStatus = !publishedVersion
+  const hasPublishedOrScheduled = Boolean(publishedVersion || scheduledVersion);
+  const isLoyaltyEnabled = Boolean(settings.is_loyalty_enabled && hasPublishedOrScheduled);
+  const pubEffectiveMs = publishedVersion?.effective_from ? new Date(publishedVersion.effective_from).getTime() : null;
+  const publishedIsActiveNow = Boolean(
+    publishedVersion && (pubEffectiveMs === null || !Number.isFinite(pubEffectiveMs) || pubEffectiveMs <= Date.now())
+  );
+  const isEffectiveNow = Boolean(isLoyaltyEnabled && publishedIsActiveNow);
+  const effectiveStatus = !hasPublishedOrScheduled
     ? 'UNPUBLISHED'
-    : (!isLoyaltyEnabled ? 'DISABLED' : (isScheduledFuture ? 'SCHEDULED' : 'ACTIVE'));
+    : (!isLoyaltyEnabled ? 'DISABLED' : (publishedIsActiveNow ? 'ACTIVE' : 'SCHEDULED'));
 
   return {
     is_loyalty_enabled: isLoyaltyEnabled,
@@ -569,6 +670,7 @@ async function getLoyaltySettings(companyId, dbPool = pool) {
     active_program_id: program ? program.id : null,
     active_program: program,
     published_version: publishedVersion,
+    scheduled_version: scheduledVersion,
     draft_version: draftVersion,
     version_history_count: versionHistoryCount,
     updated_at: settings.updated_at || null
@@ -601,7 +703,18 @@ async function updateLoyaltySettings(companyId, userId, payload = {}, dbPool = p
     let targetProgramId = requestedProgramId ? validateUuid(requestedProgramId, 'Program ID') : prev.active_program_id;
     if (!targetProgramId) {
       const fallbackRes = await client.query(
-        `SELECT id FROM loyalty_programs WHERE company_id = $1 AND current_published_version_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1`,
+        `SELECT lp.id
+         FROM loyalty_programs lp
+         WHERE lp.company_id = $1
+           AND (
+             lp.current_published_version_id IS NOT NULL
+             OR EXISTS (
+               SELECT 1 FROM loyalty_program_versions v
+               WHERE v.program_id = lp.id AND v.status IN ('PUBLISHED', 'SCHEDULED')
+             )
+           )
+         ORDER BY lp.updated_at DESC
+         LIMIT 1`,
         [companyId]
       );
       targetProgramId = fallbackRes.rows[0]?.id || null;
@@ -616,7 +729,7 @@ async function updateLoyaltySettings(companyId, userId, payload = {}, dbPool = p
         );
       }
       const pubCheck = await client.query(
-        `SELECT id FROM loyalty_program_versions WHERE company_id = $1 AND program_id = $2 AND status = 'PUBLISHED' LIMIT 1`,
+        `SELECT id FROM loyalty_program_versions WHERE company_id = $1 AND program_id = $2 AND status IN ('PUBLISHED', 'SCHEDULED') LIMIT 1`,
         [companyId, targetProgramId]
       );
       if (pubCheck.rows.length === 0) {
@@ -689,6 +802,8 @@ async function updateLoyaltySettings(companyId, userId, payload = {}, dbPool = p
  * Lists all loyalty programs for a tenant company with current published/draft pointers.
  */
 async function listLoyaltyPrograms(companyId, dbPool = pool) {
+  await promoteDueScheduledIfAny(companyId, dbPool);
+
   const progRes = await dbPool.query(
     `SELECT lp.*,
             (SELECT COUNT(*)::int FROM loyalty_program_versions v WHERE v.program_id = lp.id) AS version_count
@@ -702,15 +817,17 @@ async function listLoyaltyPrograms(companyId, dbPool = pool) {
   for (const p of progRes.rows) {
     const verRes = await dbPool.query(
       `${VERSION_SELECT_SQL}
-       WHERE v.company_id = $1 AND v.program_id = $2 AND v.status IN ('PUBLISHED', 'DRAFT')
+       WHERE v.company_id = $1 AND v.program_id = $2 AND v.status IN ('PUBLISHED', 'SCHEDULED', 'DRAFT')
        ORDER BY v.version_number DESC`,
       [companyId, p.id]
     );
     const published = verRes.rows.find((r) => r.status === 'PUBLISHED');
+    const scheduled = verRes.rows.find((r) => r.status === 'SCHEDULED');
     const draft = verRes.rows.find((r) => r.status === 'DRAFT');
     items.push({
       ...p,
       published_version: published ? mapVersionRow(published) : null,
+      scheduled_version: scheduled ? mapVersionRow(scheduled) : null,
       draft_version: draft ? mapVersionRow(draft) : null
     });
   }
@@ -719,10 +836,12 @@ async function listLoyaltyPrograms(companyId, dbPool = pool) {
 }
 
 /**
- * Retrieves a single loyalty program with its published version, draft version, and history.
+ * Retrieves a single loyalty program with its published, scheduled, draft versions, and history.
  */
 async function getLoyaltyProgramById(companyId, programId, dbPool = pool) {
   const validId = validateUuid(programId);
+  await promoteDueScheduledIfAny(companyId, dbPool);
+
   const progRes = await dbPool.query(
     `SELECT * FROM loyalty_programs WHERE id = $1 AND company_id = $2 LIMIT 1`,
     [validId, companyId]
@@ -742,6 +861,7 @@ async function getLoyaltyProgramById(companyId, programId, dbPool = pool) {
   return {
     ...progRes.rows[0],
     published_version: versions.find((v) => v.status === 'PUBLISHED') || null,
+    scheduled_version: versions.find((v) => v.status === 'SCHEDULED') || null,
     draft_version: versions.find((v) => v.status === 'DRAFT') || null,
     versions
   };
@@ -873,7 +993,10 @@ async function updateLoyaltyProgramDraft(companyId, userId, programId, payload =
     );
 
     const existingDraft = verRes.rows.find((v) => v.status === 'DRAFT') || null;
-    const latestPublished = verRes.rows.find((v) => v.status === 'PUBLISHED') || verRes.rows[0] || null;
+    const latestPublished = verRes.rows.find((v) => v.status === 'SCHEDULED')
+      || verRes.rows.find((v) => v.status === 'PUBLISHED')
+      || verRes.rows[0]
+      || null;
     const baseVersion = existingDraft || latestPublished;
 
     // Optimistic concurrency check to prevent silent stale draft overwrites
@@ -1069,47 +1192,93 @@ async function publishLoyaltyProgram(companyId, userId, programId, payload = {},
       }
     }
 
+    await promoteDueScheduledVersionsTx(client, companyId, validId);
+
+    const isFutureEffective = Boolean(draft.effective_from && new Date(draft.effective_from).getTime() > Date.now());
+
+    // Archive any prior unactivated future SCHEDULED version being replaced by this publication
+    await client.query(
+      `UPDATE loyalty_program_versions
+       SET status = 'ARCHIVED',
+           superseded_at = clock_timestamp(),
+           updated_at = clock_timestamp()
+       WHERE company_id = $1 AND program_id = $2 AND status = 'SCHEDULED'`,
+      [companyId, validId]
+    );
+
     const prevPubRes = await client.query(
-      `SELECT id, version_number FROM loyalty_program_versions
+      `SELECT id, version_number, program_name FROM loyalty_program_versions
        WHERE company_id = $1 AND program_id = $2 AND status = 'PUBLISHED'
        FOR UPDATE`,
       [companyId, validId]
     );
     const prevPublished = prevPubRes.rows[0] || null;
 
-    if (prevPublished) {
+    if (isFutureEffective) {
+      // Keep prevPublished active until scheduled effective_from arrives (zero earning gap)
       await client.query(
         `UPDATE loyalty_program_versions
-         SET status = 'SUPERSEDED',
-             superseded_at = clock_timestamp(),
+         SET status = 'SCHEDULED',
+             published_at = clock_timestamp(),
+             published_by = $1,
+             updated_by = $1,
              updated_at = clock_timestamp()
-         WHERE id = $1 AND company_id = $2`,
-        [prevPublished.id, companyId]
+         WHERE id = $2 AND company_id = $3`,
+        [userId || null, draft.id, companyId]
+      );
+
+      await client.query(
+        `UPDATE loyalty_programs
+         SET name = $1,
+             is_enabled = $2,
+             current_published_version_id = $3,
+             updated_by = $4,
+             updated_at = clock_timestamp()
+         WHERE id = $5 AND company_id = $6`,
+        [
+          prevPublished ? prevPublished.program_name : draft.program_name,
+          enableProgram,
+          prevPublished ? prevPublished.id : null,
+          userId || null,
+          validId,
+          companyId
+        ]
+      );
+    } else {
+      if (prevPublished) {
+        await client.query(
+          `UPDATE loyalty_program_versions
+           SET status = 'SUPERSEDED',
+               superseded_at = clock_timestamp(),
+               updated_at = clock_timestamp()
+           WHERE id = $1 AND company_id = $2`,
+          [prevPublished.id, companyId]
+        );
+      }
+
+      await client.query(
+        `UPDATE loyalty_program_versions
+         SET status = 'PUBLISHED',
+             effective_from = COALESCE(effective_from, clock_timestamp()),
+             published_at = clock_timestamp(),
+             published_by = $1,
+             updated_by = $1,
+             updated_at = clock_timestamp()
+         WHERE id = $2 AND company_id = $3`,
+        [userId || null, draft.id, companyId]
+      );
+
+      await client.query(
+        `UPDATE loyalty_programs
+         SET name = $1,
+             is_enabled = $2,
+             current_published_version_id = $3,
+             updated_by = $4,
+             updated_at = clock_timestamp()
+         WHERE id = $5 AND company_id = $6`,
+        [draft.program_name, enableProgram, draft.id, userId || null, validId, companyId]
       );
     }
-
-    await client.query(
-      `UPDATE loyalty_program_versions
-       SET status = 'PUBLISHED',
-           effective_from = COALESCE(effective_from, clock_timestamp()),
-           published_at = clock_timestamp(),
-           published_by = $1,
-           updated_by = $1,
-           updated_at = clock_timestamp()
-       WHERE id = $2 AND company_id = $3`,
-      [userId || null, draft.id, companyId]
-    );
-
-    await client.query(
-      `UPDATE loyalty_programs
-       SET name = $1,
-           is_enabled = $2,
-           current_published_version_id = $3,
-           updated_by = $4,
-           updated_at = clock_timestamp()
-       WHERE id = $5 AND company_id = $6`,
-      [draft.program_name, enableProgram, draft.id, userId || null, validId, companyId]
-    );
 
     // Ensure no competing sibling program stays marked enabled when another program is activated
     await client.query(
@@ -1183,6 +1352,7 @@ async function listLoyaltyProgramVersions(companyId, programId, dbPool = pool) {
 
 module.exports = {
   LoyaltyError,
+  promoteDueScheduledVersionsTx,
   getLoyaltySettings,
   updateLoyaltySettings,
   listLoyaltyPrograms,

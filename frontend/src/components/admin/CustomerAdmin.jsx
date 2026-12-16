@@ -7,6 +7,7 @@ import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
 import { PageHeader, SearchBar, FilterGroup, TableScrollContainer, EmptyState } from '../common/PagePrimitives';
 import { ReceiptModal } from '../pos/ReceiptModal';
+import { CustomerPointsSection } from './CustomerPointsSection';
 import {
   CUSTOMER_PROFILE_TABS,
   formatINRCurrency,
@@ -652,7 +653,7 @@ export function CustomerAdmin() {
                     flexWrap: 'wrap'
                   }}
                 >
-                  {CUSTOMER_PROFILE_TABS.map((tab) => (
+                  {[...CUSTOMER_PROFILE_TABS, { id: 'points', label: 'Points Ledger' }].map((tab) => (
                     <Button
                       key={tab.id}
                       type="button"
@@ -810,7 +811,22 @@ export function CustomerAdmin() {
                         </div>
                       )}
                     </div>
+
+                    <CustomerPointsSection
+                      customer={selectedCustomer}
+                      mode="summary"
+                      canViewInvoiceDetails={canViewInvoiceDetails}
+                    />
                   </>
+                )}
+
+                {profileTab === 'points' && (
+                  <CustomerPointsSection
+                    customer={selectedCustomer}
+                    mode="ledger"
+                    canViewInvoiceDetails={canViewInvoiceDetails}
+                    onOpenInvoice={handleOpenInvoice}
+                  />
                 )}
 
                 {profileTab === 'purchases' && (

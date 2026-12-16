@@ -2121,4 +2121,61 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(loyaltyCode.includes('expectedUpdatedAt') || loyaltyCode.includes('loadedUpdatedAt'));
     });
   });
+
+  // ==========================================================================
+  describe('Suite 38: Feature 05 — Loyalty Points Engine & Ledger', () => {
+    it('38.1 api.js exposes customer loyalty balance, ledger transactions, and manual adjustment endpoints', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      assert.ok(apiCode.includes('getLoyalty: (id)'), 'Exposes getLoyalty');
+      assert.ok(apiCode.includes('/loyalty/transactions'), 'Exposes getLoyaltyTransactions');
+      assert.ok(apiCode.includes('/loyalty/adjust'), 'Exposes adjustLoyaltyPoints with X-Idempotency-Key');
+    });
+
+    it('38.2 customerPointsLedger validates adjustments, formats signed deltas, and maps account overview', async () => {
+      const {
+        POINT_TX_FILTER_OPTIONS,
+        formatPointsDelta,
+        getPointsTransactionBadge,
+        mapLoyaltyAccountOverview,
+        validateManualAdjustmentForm
+      } = await import('../src/utils/customerPointsLedger.js');
+
+      assert.ok(POINT_TX_FILTER_OPTIONS.some((o) => o.value === 'EARN'));
+      assert.strictEqual(formatPointsDelta(25), '+25');
+      assert.strictEqual(formatPointsDelta(-10), '-10');
+      assert.strictEqual(formatPointsDelta(0), '0');
+      assert.strictEqual(getPointsTransactionBadge('EARN').label, 'Earned');
+      assert.strictEqual(getPointsTransactionBadge('REFUND_REVERSAL').label, 'Refund Reversal');
+      assert.strictEqual(getPointsTransactionBadge('RESTORE_CREDIT').label, 'Restored');
+
+      const mapped = mapLoyaltyAccountOverview({
+        points_balance: 40,
+        lifetime_points_earned: 55,
+        lifetime_points_reversed: 15,
+        loyalty_consent: true,
+        whatsapp_consent: false
+      });
+      assert.strictEqual(mapped.balance, 40);
+      assert.strictEqual(mapped.lifetimeEarned, 55);
+      assert.strictEqual(mapped.lifetimeReversed, 15);
+      assert.strictEqual(mapped.loyaltyConsent, true);
+
+      assert.strictEqual(validateManualAdjustmentForm({ pointsDelta: '20', reason: 'Goodwill credit' }).valid, true);
+      assert.strictEqual(validateManualAdjustmentForm({ pointsDelta: '0', reason: 'Invalid zero' }).valid, false);
+      assert.strictEqual(validateManualAdjustmentForm({ pointsDelta: '12.5', reason: 'Non integer' }).valid, false);
+      assert.strictEqual(validateManualAdjustmentForm({ pointsDelta: '10', reason: 'ab' }).valid, false);
+    });
+
+    it('38.3 CustomerPointsSection, CustomerAdmin, and LoyaltyAdmin enforce permissions and render ledger & scheduled state', () => {
+      const pointsCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerPointsSection.jsx'), 'utf8');
+      const crmCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+      const loyaltyCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyAdmin.jsx'), 'utf8');
+
+      assert.ok(pointsCode.includes("hasPermission('loyalty:adjust_points')"), 'Gates manual adjustment button on loyalty:adjust_points');
+      assert.ok(pointsCode.includes('Loading points ledger...') && pointsCode.includes('No loyalty point transactions recorded yet.'), 'Handles ledger loading and empty state');
+      assert.ok(pointsCode.includes('Adjust Points') && pointsCode.includes('Audit Reason'), 'Provides auditable adjustment form');
+      assert.ok(crmCode.includes('CustomerPointsSection') && crmCode.includes("id: 'points', label: 'Points Ledger'"), 'Integrates points summary and ledger tab in CustomerAdmin');
+      assert.ok(loyaltyCode.includes('settings?.scheduled_version') && loyaltyCode.includes('no earning gap'), 'Displays continuous transition notice for scheduled versions');
+    });
+  });
 });

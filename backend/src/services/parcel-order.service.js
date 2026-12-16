@@ -9,6 +9,7 @@ const { pool } = require('../config/database');
 const { resolveDateRange } = require('./reports.service');
 const { dispatchKotToKitchenPrinters, dispatchCancellationKot } = require('./kot.service');
 const { DEFAULT_BUSINESS_NAME } = require('../config/branding');
+const { reconcileInvoicePointsTx } = require('./loyalty-points.service');
 
 class ParcelOrderError extends Error {
   constructor(message, code = 'PARCEL_ORDER_ERROR', statusCode = 400) {
@@ -1784,6 +1785,14 @@ async function cancelParcelOrder(companyId, userId, userRole, parcelOrderId, { r
         `UPDATE invoices SET payment_status = 'VOIDED' WHERE id = $1`,
         [inv.id]
       );
+
+      await reconcileInvoicePointsTx(client, {
+        companyId,
+        invoiceId: inv.id,
+        transactionType: 'VOID_REVERSAL',
+        userId,
+        reason: cleanReason
+      });
 
       let cancelDispatch = null;
       if (cancelledSummary.length > 0) {

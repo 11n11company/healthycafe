@@ -478,7 +478,7 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
     assert.equal(settingsPaused.body.data.is_loyalty_enabled, false);
     assert.equal(settingsPaused.body.data.is_effective_now, false);
 
-    // Enabling with future effectiveFrom reports SCHEDULED and is_effective_now: false
+    // Enabling while active v2 is published and future v3 is SCHEDULED stays ACTIVE on v2 (zero earning gap)
     const reEnableRes = await apiRequest('/api/v1/loyalty/settings', {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -486,9 +486,40 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
     });
     assert.equal(reEnableRes.status, 200);
     assert.equal(reEnableRes.body.data.is_loyalty_enabled, true);
-    assert.equal(reEnableRes.body.data.is_effective_now, false);
-    assert.equal(reEnableRes.body.data.effective_status, 'SCHEDULED');
-    assert.equal(disableRes.body.data.published_version.version_number, 2);
+    assert.equal(reEnableRes.body.data.is_effective_now, true);
+    assert.equal(reEnableRes.body.data.effective_status, 'ACTIVE');
+    assert.equal(reEnableRes.body.data.published_version.version_number, 2);
+    assert.equal(reEnableRes.body.data.scheduled_version.version_number, 3);
+    assert.equal(reEnableRes.body.data.scheduled_version.status, 'SCHEDULED');
+
+    // A brand-new company/program with ONLY a future-dated scheduled version reports SCHEDULED and is_effective_now: false
+    const secFutureProg = await apiRequest('/api/v1/loyalty/programs', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${otherAdminToken}` },
+      body: {
+        programName: 'Tenant B Future Program',
+        streakEnabled: true,
+        requiredStreakDays: 3,
+        rewardType: 'PERCENT_DISCOUNT',
+        rewardDiscountPercent: '10.00',
+        rewardValidityDays: 30,
+        effectiveFrom: futureIso
+      }
+    });
+    assert.equal(secFutureProg.status, 201);
+    const secPub = await apiRequest(`/api/v1/loyalty/programs/${secFutureProg.body.data.id}/publish`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${otherAdminToken}` },
+      body: { enableProgram: true }
+    });
+    assert.equal(secPub.status, 200);
+    const secSettings = await apiRequest('/api/v1/loyalty/settings', {
+      headers: { Authorization: `Bearer ${otherAdminToken}` }
+    });
+    assert.equal(secSettings.body.data.is_loyalty_enabled, true);
+    assert.equal(secSettings.body.data.is_effective_now, false);
+    assert.equal(secSettings.body.data.effective_status, 'SCHEDULED');
+    assert.equal(secSettings.body.data.scheduled_version.version_number, 1);
 
     // Check audit logs + existing tests continue below
     const auditRes = await pool.query(
@@ -689,6 +720,14 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
   });
 
   it('30: migration 043 down and up scripts execute cleanly inside an isolated rollback transaction', async () => {
+    const down044Sql = fs
+      .readFileSync(path.join(__dirname, '../../database/migrations/044_create_loyalty_points_engine.down.sql'), 'utf8')
+      .replace(/^\s*BEGIN;\s*/i, '')
+      .replace(/\s*COMMIT;\s*$/i, '');
+    const up044Sql = fs
+      .readFileSync(path.join(__dirname, '../../database/migrations/044_create_loyalty_points_engine.up.sql'), 'utf8')
+      .replace(/^\s*BEGIN;\s*/i, '')
+      .replace(/\s*COMMIT;\s*$/i, '');
     const downSql = fs
       .readFileSync(path.join(__dirname, '../../database/migrations/043_create_loyalty_configuration.down.sql'), 'utf8')
       .replace(/^\s*BEGIN;\s*/i, '')
@@ -701,6 +740,7 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query(down044Sql);
       await client.query(downSql);
 
       const tblGone = await client.query(
@@ -709,6 +749,7 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
       assert.equal(tblGone.rows.length, 0);
 
       await client.query(upSql);
+      await client.query(up044Sql);
 
       const tblBack = await client.query(
         `SELECT 1 FROM information_schema.tables WHERE table_name IN ('loyalty_programs', 'loyalty_program_versions', 'loyalty_settings')`

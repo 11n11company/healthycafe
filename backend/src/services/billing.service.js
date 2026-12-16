@@ -12,6 +12,10 @@ const { calculateLineTax, resolvePlaceOfSupply } = require('./gst-calculation.se
 const { stringToPaise, paiseToString, roundDiv } = require('../utils/tax-decimal');
 const { consumeStockForInvoiceTx } = require('./inventory.service');
 const kotService = require('./kot.service');
+const {
+  recordPointsForSettledInvoiceTx,
+  reconcileInvoicePointsTx
+} = require('./loyalty-points.service');
 
 const ALLOWED_PAYMENT_METHODS = new Set(['CASH', 'UPI', 'CARD', 'OTHER']);
 const CUSTOMER_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -935,6 +939,14 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
   // Atomically consume inventory for settled invoice items (packaged mapping or recipe BOM)
   await consumeStockForInvoiceTx(client, { companyId, invoiceId, userId });
 
+  // Feature 05: Atomically snapshot rule version and award loyalty points if eligible
+  await recordPointsForSettledInvoiceTx(client, {
+    companyId,
+    invoiceId,
+    customerId: finalCustomerId,
+    userId
+  });
+
   // Audit event
   await recordAuditEventTx(client, {
     companyId,
@@ -1099,6 +1111,14 @@ async function voidInvoice(companyId, userId, invoiceId, payload) {
       [reason.trim(), userId, invoiceId]
     );
 
+    await reconcileInvoicePointsTx(client, {
+      companyId,
+      invoiceId,
+      transactionType: 'VOID_REVERSAL',
+      userId,
+      reason: reason.trim()
+    });
+
     await recordAuditEventTx(client, {
       companyId,
       userId,
@@ -1173,6 +1193,14 @@ async function deleteInvoice(companyId, userId, invoiceId, payload = {}) {
        WHERE id = $3`,
       [userId, reason.trim(), invoiceId]
     );
+
+    await reconcileInvoicePointsTx(client, {
+      companyId,
+      invoiceId,
+      transactionType: 'DELETE_REVERSAL',
+      userId,
+      reason: reason.trim()
+    });
 
     // Record audit event
     await recordAuditEventTx(client, {
@@ -1253,6 +1281,14 @@ async function restoreInvoice(companyId, userId, invoiceId, payload = {}) {
        WHERE id = $1`,
       [invoiceId]
     );
+
+    await reconcileInvoicePointsTx(client, {
+      companyId,
+      invoiceId,
+      transactionType: 'RESTORE_CREDIT',
+      userId,
+      reason: (reason || '').trim() || 'Invoice restored'
+    });
 
     await recordAuditEventTx(client, {
       companyId,
@@ -1739,6 +1775,15 @@ async function refundInvoice(companyId, userId, invoiceId, payload, idempotencyK
       );
     }
 
+    await reconcileInvoicePointsTx(client, {
+      companyId,
+      invoiceId,
+      transactionType: 'REFUND_REVERSAL',
+      refId: voucher.id,
+      userId,
+      reason: reason.trim()
+    });
+
     // 5. Audit log
     await recordAuditEventTx(client, {
       companyId,
@@ -2062,7 +2107,7 @@ async function recordPartialPayment({ companyId, userId, invoiceId, payment, ide
 
     // Row lock on invoice
     const invRes = await client.query(
-      `SELECT id, company_id, invoice_number, payment_status, is_active, grand_total, table_session_id
+      `SELECT id, company_id, invoice_number, payment_status, is_active, grand_total, table_session_id, customer_id
        FROM invoices
        WHERE id = $1 AND company_id = $2
        FOR UPDATE`,
@@ -2195,6 +2240,13 @@ async function recordPartialPayment({ companyId, userId, invoiceId, payment, ide
       }
 
       await consumeStockForInvoiceTx(client, { companyId, invoiceId, userId });
+
+      await recordPointsForSettledInvoiceTx(client, {
+        companyId,
+        invoiceId,
+        customerId: invoice.customer_id,
+        userId
+      });
 
       await recordAuditEventTx(client, {
         companyId,
