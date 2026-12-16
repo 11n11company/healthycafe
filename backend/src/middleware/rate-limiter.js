@@ -1,0 +1,208 @@
+/**
+ * Cafe Cloud POS - Rate Limiting Middleware
+ * Protects login and PIN endpoints against credential stuffing and brute-force attacks.
+ */
+
+const crypto = require('crypto');
+const rateLimit = require('express-rate-limit');
+const { config } = require('../config/env');
+
+/**
+ * Optional shared store hook for multi-instance deployments (e.g. Redis store).
+ * Single-instance deployments safely use the default in-memory store with zero extra dependencies.
+ * Multi-instance production deployments fail fast unless a shared store is explicitly supplied.
+ */
+function resolveOptionalStore(options = {}) {
+  if (options.store) return options.store;
+
+  const isMultiInstance = Boolean(options.multiInstance ?? config.rateLimit?.multiInstance);
+  if (isMultiInstance && config.NODE_ENV === 'production') {
+    throw new Error(
+      'MULTI_INSTANCE=true requires a shared rate-limit store (pass options.store / Redis store). Independent in-memory stores are not allowed in multi-instance production.'
+    );
+  }
+
+  return undefined;
+}
+
+/**
+ * Creates login rate limiter instance with optional overrides for testing.
+ * @param {Object} [options]
+ * @returns {import('express').RequestHandler}
+ */
+function createLoginRateLimiter(options = {}) {
+  const { multiInstance: _multiInstance, ...rateLimitOptions } = options;
+  const windowMs = rateLimitOptions.windowMs || config.auth?.rateLimitWindowMs || 15 * 60 * 1000;
+  const max = rateLimitOptions.max || (process.env.NODE_ENV === 'test' ? 10000 : (config.auth?.rateLimitMax || 10));
+
+  const store = resolveOptionalStore(options);
+
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    ...(store ? { store } : {}),
+    validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
+    keyGenerator: (req) => {
+      const auth = req.headers?.authorization;
+      if (typeof auth === 'string' && auth.length > 10) {
+        const tokenHash = crypto.createHash('sha256').update(auth).digest('hex').slice(0, 16);
+        return `auth:${tokenHash}`;
+      }
+      return req.ip || req.socket?.remoteAddress || 'unknown';
+    },
+    handler: (req, res) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+
+      res.status(429).json({
+        success: false,
+        error: {
+          code: 'TOO_MANY_REQUESTS',
+          message: 'Too many login attempts. Please try again later.'
+        },
+        meta: { timestamp, requestId }
+      });
+    },
+    ...rateLimitOptions
+  });
+}
+
+/**
+ * Creates PIN and cashier switch rate limiter per initiating user and IP.
+ * @param {Object} [options]
+ * @returns {import('express').RequestHandler}
+ */
+function createPinRateLimiter(options = {}) {
+  const { multiInstance: _multiInstance, ...rateLimitOptions } = options;
+  const windowMs = rateLimitOptions.windowMs || 15 * 60 * 1000;
+  const max = rateLimitOptions.max || (process.env.NODE_ENV === 'test' ? 10000 : 30);
+
+  const store = resolveOptionalStore(options);
+
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    ...(store ? { store } : {}),
+    validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
+    keyGenerator: (req) => {
+      const userId = req.user?.id || 'anonymous';
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+      return `${ip}:${userId}`;
+    },
+    handler: (req, res) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+
+      res.status(429).json({
+        success: false,
+        error: {
+          code: 'TOO_MANY_REQUESTS',
+          message: 'Too many PIN switch attempts. Please try again later.'
+        },
+        meta: { timestamp, requestId }
+      });
+    },
+    ...rateLimitOptions
+  });
+}
+
+/**
+ * Creates general API rate limiter protecting all /api/v1 endpoints against volumetric DoS.
+ * @param {Object} [options]
+ * @returns {import('express').RequestHandler}
+ */
+function createApiRateLimiter(options = {}) {
+  const { multiInstance: _multiInstance, ...rateLimitOptions } = options;
+  const windowMs = rateLimitOptions.windowMs || 60 * 1000;
+  // Generous limit for development/test; 300 req/min for production
+  const max = rateLimitOptions.max || (process.env.NODE_ENV === 'production' ? 300 : 5000);
+
+  const store = resolveOptionalStore(options);
+
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    ...(store ? { store } : {}),
+    validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
+    keyGenerator: (req) => {
+      const auth = req.headers?.authorization;
+      if (typeof auth === 'string' && auth.length > 10) {
+        const tokenHash = crypto.createHash('sha256').update(auth).digest('hex').slice(0, 16);
+        return `auth:${tokenHash}`;
+      }
+      return req.ip || req.socket?.remoteAddress || 'unknown';
+    },
+    handler: (req, res) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+
+      res.status(429).json({
+        success: false,
+        error: {
+          code: 'TOO_MANY_REQUESTS',
+          message: 'API rate limit exceeded. Please throttle your requests.'
+        },
+        meta: { timestamp, requestId }
+      });
+    },
+    ...rateLimitOptions
+  });
+}
+
+const defaultLoginRateLimiter = createLoginRateLimiter();
+const defaultPinRateLimiter = createPinRateLimiter();
+const defaultApiRateLimiter = createApiRateLimiter();
+
+/**
+ * Creates media upload rate limiter per authenticated user and IP.
+ */
+function createMediaUploadRateLimiter(options = {}) {
+  const { multiInstance: _multiInstance, ...rateLimitOptions } = options;
+  const windowMs = rateLimitOptions.windowMs || 15 * 60 * 1000;
+  const max = rateLimitOptions.max || (process.env.NODE_ENV === 'production' ? 30 : 5000);
+  const store = resolveOptionalStore(options);
+
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    ...(store ? { store } : {}),
+    validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
+    keyGenerator: (req) => {
+      const userId = req.user?.id || 'anonymous';
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+      return `media:${ip}:${userId}`;
+    },
+    handler: (req, res) => {
+      res.status(429).json({
+        success: false,
+        error: {
+          code: 'TOO_MANY_REQUESTS',
+          message: 'Too many image uploads. Please try again later.'
+        },
+        meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+      });
+    },
+    ...rateLimitOptions
+  });
+}
+
+const defaultMediaUploadRateLimiter = createMediaUploadRateLimiter();
+
+module.exports = {
+  createLoginRateLimiter,
+  loginRateLimiter: defaultLoginRateLimiter,
+  createPinRateLimiter,
+  pinRateLimiter: defaultPinRateLimiter,
+  createApiRateLimiter,
+  apiRateLimiter: defaultApiRateLimiter,
+  createMediaUploadRateLimiter,
+  mediaUploadRateLimiter: defaultMediaUploadRateLimiter
+};

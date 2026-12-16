@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>HealthyCafe Cloud POS — Business Dashboard</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Top Navigation Bar -->
+    <header class="top-nav">
+      <div class="nav-brand">
+        <span class="brand-badge">HealthyCafe POS</span>
+        <span class="nav-title">Management Dashboard</span>
+      </div>
+
+      <div class="nav-filters">
+        <!-- Brand Selector -->
+        <div class="filter-group">
+          <label for="brandSelect">Brand</label>
+          <select id="brandSelect" class="filter-select">
+            <option value="">Consolidated (All Brands)</option>
+          </select>
+        </div>
+
+        <!-- Date Range Preset -->
+        <div class="filter-group">
+          <label for="datePresetSelect">Period</label>
+          <select id="datePresetSelect" class="filter-select">
+            <option value="today" selected>Today</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="this_week">This Week</option>
+            <option value="last_week">Last Week</option>
+            <option value="this_month">This Month</option>
+            <option value="last_month">Last Month</option>
+            <option value="this_financial_year">Financial Year (FY)</option>
+            <option value="custom">Custom Date Range</option>
+          </select>
+        </div>
+
+        <!-- Custom Date Range Pickers (hidden unless custom selected) -->
+        <div id="customDateContainer" class="filter-group custom-dates" style="display: none;">
+          <input type="date" id="startDatePicker" class="date-input">
+          <span>to</span>
+          <input type="date" id="endDatePicker" class="date-input">
+          <button id="applyCustomDateBtn" class="btn btn-secondary btn-sm">Apply</button>
+        </div>
+
+        <!-- Refresh Button -->
+        <button id="refreshBtn" class="btn btn-primary" title="Refresh Data">
+          <svg class="refresh-icon" viewBox="0 0 24 24" width="16" height="16">
+            <path fill="currentColor" d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+          </svg>
+          <span>Refresh</span>
+        </button>
+
+        <!-- Link back to POS -->
+        <a href="/" class="btn btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;" title="Back to POS">
+          <span>← Back to POS</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="dashboard-body">
+      <!-- Loading State -->
+      <div id="loadingOverlay" class="loading-state" style="display: none;">
+        <div class="spinner"></div>
+        <p>Loading real-time business metrics...</p>
+      </div>
+
+      <!-- Error State -->
+      <div id="errorState" class="alert-box error" style="display: none;">
+        <span class="alert-icon">⚠️</span>
+        <div class="alert-message">
+          <strong id="errorTitle">Unable to load dashboard</strong>
+          <p id="errorMessage">Please check your connection and try again.</p>
+        </div>
+        <button id="retryBtn" class="btn btn-secondary btn-sm">Retry</button>
+      </div>
+
+      <!-- Comparison Metrics Banner -->
+      <section class="comparison-banner">
+        <div class="comp-chip">
+          <span class="comp-label">vs Yesterday:</span>
+          <span id="compYesterdaySales" class="comp-val neutral">—</span>
+          <span id="compYesterdayInvoices" class="comp-sub">—</span>
+        </div>
+        <div class="comp-chip">
+          <span class="comp-label">vs Same Day Last Week:</span>
+          <span id="compSdlwSales" class="comp-val neutral">—</span>
+          <span id="compSdlwInvoices" class="comp-sub">—</span>
+        </div>
+        <div class="comp-chip">
+          <span class="comp-label">Month to Date:</span>
+          <span id="mtdNetSales" class="comp-val">₹0.00</span>
+          <span id="mtdInvoices" class="comp-sub">(0 bills)</span>
+        </div>
+      </section>
+
+      <!-- KPI Summary Cards Grid -->
+      <section class="kpi-grid">
+        <!-- 1. Net Sales -->
+        <div class="kpi-card accent-primary">
+          <div class="kpi-header">
+            <span class="kpi-title">Net Sales</span>
+            <span class="kpi-icon">💰</span>
+          </div>
+          <div class="kpi-value" id="kpiNetSales">₹0.00</div>
+          <div class="kpi-sub" id="kpiGrossSales">Gross: ₹0.00 | Disc: ₹0.00</div>
+        </div>
+
+        <!-- 2. Invoice Volume & AOV -->
+        <div class="kpi-card accent-info">
+          <div class="kpi-header">
+            <span class="kpi-title">Invoices & Ticket Size</span>
+            <span class="kpi-icon">🧾</span>
+          </div>
+          <div class="kpi-value" id="kpiInvoiceCount">0</div>
+          <div class="kpi-sub" id="kpiAverageInvoice">Avg Ticket: ₹0.00</div>
+        </div>
+
+        <!-- 3. Payments Collected -->
+        <div class="kpi-card accent-success">
+          <div class="kpi-header">
+            <span class="kpi-title">Successful Payments</span>
+            <span class="kpi-icon">💳</span>
+          </div>
+          <div class="kpi-value" id="kpiPaymentsTotal">₹0.00</div>
+          <div class="kpi-sub" id="kpiPaymentsBreakdown">Cash: ₹0 | UPI: ₹0 | Card: ₹0</div>
+        </div>
+
+        <!-- 4. Refunds & Outstanding -->
+        <div class="kpi-card accent-warning">
+          <div class="kpi-header">
+            <span class="kpi-title">Refunds & Pending</span>
+            <span class="kpi-icon">🔄</span>
+          </div>
+          <div class="kpi-value" id="kpiRefundsTotal">₹0.00</div>
+          <div class="kpi-sub" id="kpiPendingInvoices">0 Pending (₹0.00)</div>
+        </div>
+
+        <!-- 5. Inventory Valuation & Alerts -->
+        <div class="kpi-card accent-purple">
+          <div class="kpi-header">
+            <span class="kpi-title">Inventory Valuation</span>
+            <span class="kpi-icon">📦</span>
+          </div>
+          <div class="kpi-value" id="kpiInventoryValuation">₹0.00</div>
+          <div class="kpi-sub" id="kpiInventoryAlerts">0 Low Stock | 0 Out of Stock</div>
+        </div>
+
+        <!-- 6. Wastage & Loss -->
+        <div class="kpi-card accent-danger">
+          <div class="kpi-header">
+            <span class="kpi-title">Wastage Loss</span>
+            <span class="kpi-icon">🗑️</span>
+          </div>
+          <div class="kpi-value" id="kpiWastageLoss">₹0.00</div>
+          <div class="kpi-sub" id="kpiWastageQty">0 items wasted today</div>
+        </div>
+      </section>
+
+      <!-- Charts & Breakdown Section -->
+      <section class="analytics-row">
+        <!-- Hourly Trend Chart -->
+        <div class="panel-card chart-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Today's Hourly Sales Velocity</h3>
+            <span class="panel-sub" id="hourlyChartPeriod">IST (+05:30)</span>
+          </div>
+          <div class="panel-body">
+            <div id="hourlyChartContainer" class="chart-container">
+              <!-- SVG chart dynamically rendered -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Brand Share & Performance -->
+        <div class="panel-card brand-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Brand Sales Performance</h3>
+            <span class="panel-sub">Line Allocation</span>
+          </div>
+          <div class="panel-body">
+            <div id="brandPerformanceList" class="brand-list">
+              <!-- Brand bars dynamically rendered -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tables Row: Top Selling & Recent Invoices -->
+      <section class="tables-row">
+        <!-- Top Selling Products -->
+        <div class="panel-card table-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Top Selling Products</h3>
+            <span class="panel-sub">By Volume & Revenue</span>
+          </div>
+          <div class="panel-body table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Brand</th>
+                  <th>Qty</th>
+                  <th class="text-right">Revenue</th>
+                </tr>
+              </thead>
+              <tbody id="topProductsTableBody">
+                <tr><td colspan="4" class="text-muted text-center">No sales recorded for this period.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Recent Invoices -->
+        <div class="panel-card table-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Recent Invoices</h3>
+            <span class="panel-sub">Real-Time Ledger</span>
+          </div>
+          <div class="panel-body table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Invoice #</th>
+                  <th>Cashier</th>
+                  <th>Status</th>
+                  <th class="text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody id="recentInvoicesTableBody">
+                <tr><td colspan="4" class="text-muted text-center">No recent invoices.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Statutory Disclaimer Footer -->
+      <footer class="dashboard-footer">
+        <p id="statutoryDisclaimer">
+          Operational report based on recorded transactional data. Accountant verification is required before statutory GST filing.
+        </p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="dashboard.js"></script>
+</body>
+</html>

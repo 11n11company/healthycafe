@@ -1,0 +1,31 @@
+name: healthycafe-test
+
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: healthycafe-postgres-test
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: healthycafe_pos_test
+      POSTGRES_USER: healthycafe_test_admin
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env.test.local}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - healthycafe_pg_test_data:/var/lib/postgresql/data
+    networks:
+      - healthycafe-test-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U healthycafe_test_admin -d healthycafe_pos_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+networks:
+  healthycafe-test-network:
+    name: healthycafe-test-network
+
+volumes:
+  healthycafe_pg_test_data:
+    name: healthycafe_pg_test_data

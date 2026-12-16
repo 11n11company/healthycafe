@@ -1,0 +1,197 @@
+/**
+ * HealthyCafe Cloud POS — Customer CRM Routes
+ * Exposes tenant-scoped customer management and consent endpoints under /api/v1/customers.
+ */
+
+const express = require('express');
+const {
+  createCustomer,
+  listCustomers,
+  lookupCustomerByPhone,
+  getCustomerById,
+  updateCustomer,
+  updateCustomerStatus,
+  recordCustomerConsent
+} = require('../services/customer.service');
+const { createAuthMiddleware } = require('../middleware/authenticate');
+const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
+
+function createCustomerRouter(dependencies = {}) {
+  const router = express.Router();
+  const dbPool = dependencies.dbPool;
+  const authenticate = createAuthMiddleware({ dbPool });
+
+  // POST /api/v1/customers
+  router.post(
+    '/',
+    authenticate,
+    requirePermission('customer:create'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const customer = await createCustomer(companyId, userId, req.body || {}, dbPool, {
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent')
+        });
+
+        return res.status(201).json({
+          success: true,
+          data: customer,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers
+  router.get(
+    '/',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const result = await listCustomers(companyId, req.query || {}, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/lookup?phone=...
+  router.get(
+    '/lookup',
+    authenticate,
+    requirePermission('customer:lookup'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const customer = await lookupCustomerByPhone(companyId, req.query?.phone, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: customer,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id
+  router.get(
+    '/:id',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const customer = await getCustomerById(companyId, req.params.id, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: customer,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // PATCH /api/v1/customers/:id
+  router.patch(
+    '/:id',
+    authenticate,
+    requirePermission('customer:update'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const customer = await updateCustomer(companyId, userId, req.params.id, req.body || {}, dbPool, {
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent')
+        });
+
+        return res.status(200).json({
+          success: true,
+          data: customer,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // PATCH /api/v1/customers/:id/status
+  router.patch(
+    '/:id/status',
+    authenticate,
+    requirePermission('customer:manage_status'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const isActive = req.body?.isActive ?? req.body?.is_active;
+        const customer = await updateCustomerStatus(companyId, userId, req.params.id, isActive, dbPool, {
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent')
+        });
+
+        return res.status(200).json({
+          success: true,
+          data: customer,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/customers/:id/consents
+  router.post(
+    '/:id/consents',
+    authenticate,
+    requirePermission('customer:manage_consent'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const customer = await recordCustomerConsent(companyId, userId, req.params.id, req.body || {}, dbPool, {
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent')
+        });
+
+        return res.status(200).json({
+          success: true,
+          data: customer,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  return router;
+}
+
+module.exports = {
+  createCustomerRouter
+};

@@ -1,0 +1,2091 @@
+/* ==========================================================================
+   8it Cafe — Shared Design System Layer
+   Loaded after index.css. Every module (POS, waiter, cashier tables, admin,
+   reports, auth) resolves to these primitives and tokens (see :root in
+   index.css). Edit tokens there; edit component standards here.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Base & typography
+   -------------------------------------------------------------------------- */
+html, body {
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-text);
+  background-color: var(--color-bg);
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-ui);
+  color: var(--color-heading);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+button, .ui-btn, nav, .nav-tab-btn, .saas-nav-item {
+  font-family: var(--font-ui);
+}
+
+input, select, textarea, table {
+  font-family: var(--font-body);
+}
+
+.mono,
+.mono * {
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.text-xs { font-size: var(--fs-xs); }
+.text-sm { font-size: var(--fs-sm); }
+.text-muted { color: var(--color-text-muted); }
+.text-secondary { color: var(--color-text); }
+
+.hero-title {
+  font-family: var(--font-hero);
+  font-weight: 700;
+  color: var(--color-heading);
+  letter-spacing: -0.01em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Quiet scrollbars */
+* { scrollbar-width: thin; scrollbar-color: var(--color-border-strong) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* --------------------------------------------------------------------------
+   2. Buttons
+   -------------------------------------------------------------------------- */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--control-height);
+  padding: 0 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  user-select: none;
+  transition: background-color var(--transition), border-color var(--transition), color var(--transition);
+}
+.ui-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ui-btn--sm { height: var(--control-height-sm); padding: 0 12px; font-size: var(--fs-sm); }
+.ui-btn--lg { height: 52px; padding: 0 24px; font-size: var(--fs-md); }
+.ui-btn--block { width: 100%; }
+
+.ui-btn--primary { background: var(--color-primary); color: var(--color-on-primary); }
+.ui-btn--primary:hover:not(:disabled) { background: var(--color-primary-hover); }
+
+.ui-btn--secondary,
+.ui-btn--outline { background: var(--color-surface); color: var(--color-primary); border-color: var(--color-primary); }
+.ui-btn--secondary:hover:not(:disabled),
+.ui-btn--outline:hover:not(:disabled) { background: var(--color-primary-tint); }
+
+.ui-btn--ghost { background: transparent; color: var(--color-text); border-color: var(--color-border); }
+.ui-btn--ghost:hover:not(:disabled) { background: var(--color-surface-muted); }
+
+.ui-btn--success { background: var(--color-success); color: var(--color-on-primary); }
+.ui-btn--success:hover:not(:disabled) { background: var(--color-primary-hover); }
+
+.ui-btn--danger { background: var(--color-danger); color: var(--color-on-primary); }
+.ui-btn--danger:hover:not(:disabled) { background: var(--color-danger-hover); }
+
+.ui-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+.ui-spinner--lg { width: 32px; height: 32px; border-width: 3px; color: var(--color-primary); }
+
+.ui-icon-btn {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+.ui-icon-btn:hover { background: var(--color-surface-muted); color: var(--color-heading); }
+
+/* --------------------------------------------------------------------------
+   3. Form controls (one standard for every form)
+   -------------------------------------------------------------------------- */
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: var(--field-gap);
+}
+.form-label,
+.ui-label {
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--color-text);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.form-control,
+.input,
+.ui-input,
+.saas-search-input {
+  width: 100%;
+  min-height: var(--control-height);
+  padding: 0 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: var(--fs-base);
+  outline: none;
+  transition: border-color var(--transition), box-shadow var(--transition);
+  user-select: text;
+}
+textarea.form-control,
+textarea.input,
+textarea.ui-input { padding: 10px 14px; min-height: 88px; line-height: 1.5; resize: vertical; }
+select.form-control,
+select.input,
+select.ui-input { padding-right: 36px; cursor: pointer; }
+.form-control::placeholder,
+.input::placeholder,
+.ui-input::placeholder { color: var(--color-text-muted); opacity: 0.8; }
+.form-control:focus,
+.input:focus,
+.ui-input:focus,
+.saas-search-input:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-focus-ring);
+}
+.form-control:disabled,
+.input:disabled { background: var(--color-surface-muted); color: var(--color-text-muted); cursor: not-allowed; }
+.form-hint { font-size: var(--fs-xs); color: var(--color-text-muted); }
+.form-error { font-size: var(--fs-xs); color: var(--color-danger); font-weight: 500; }
+.required::after { content: ' *'; color: var(--color-danger); }
+
+input[type="checkbox"],
+input[type="radio"] { accent-color: var(--color-primary); width: 18px; height: 18px; }
+
+/* --------------------------------------------------------------------------
+   4. Cards
+   -------------------------------------------------------------------------- */
+.ui-card,
+.admin-table-card,
+.stat-card,
+.saas-metric-card,
+.saas-kpi-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+.ui-card { padding: var(--card-padding); }
+
+.stat-card-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin-bottom: var(--section-gap);
+}
+.stat-card { padding: var(--card-padding); display: flex; flex-direction: column; gap: 6px; }
+.stat-card[style*="border-left"] { border-left-width: 1px !important; border-left-color: var(--color-border) !important; }
+.stat-card-title,
+.saas-metric-label,
+.saas-kpi-label {
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.stat-card-val,
+.saas-metric-value,
+.saas-kpi-value {
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xl);
+  font-weight: 700;
+  color: var(--color-heading);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.saas-kpi-sub { font-size: var(--fs-xs); color: var(--color-text-muted); }
+
+/* --------------------------------------------------------------------------
+   5. Page & section headers
+   -------------------------------------------------------------------------- */
+.ui-page-header,
+.saas-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: var(--section-gap);
+}
+.ui-page-title,
+.saas-page-title {
+  font-family: var(--font-ui);
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  color: var(--color-heading);
+  margin: 0;
+}
+.ui-page-desc { font-size: var(--fs-base); color: var(--color-text-muted); margin-top: 2px; }
+
+.admin-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.admin-toolbar h2,
+.admin-toolbar h3,
+.admin-toolbar h4,
+.ui-section-title {
+  font-family: var(--font-ui);
+  font-size: var(--fs-lg) !important;
+  font-weight: 700;
+  color: var(--color-heading) !important;
+  margin: 0;
+}
+
+/* --------------------------------------------------------------------------
+   6. Tables & Independent Horizontal Scroll Containers
+   -------------------------------------------------------------------------- */
+.admin-table-card {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  margin-bottom: var(--section-gap);
+}
+.table-scroll-container,
+.table-responsive {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.table-scroll-container table {
+  width: max-content;
+  min-width: 100%;
+}
+.admin-table,
+.ui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-base);
+  color: var(--color-text);
+}
+.admin-table th,
+.ui-table th {
+  height: 44px;
+  padding: 0 16px;
+  background: var(--color-surface-muted);
+  border-bottom: 1px solid var(--color-border);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: left;
+  white-space: nowrap;
+}
+.admin-table td,
+.ui-table td {
+  height: var(--table-row-height);
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
+}
+.admin-table tbody tr:last-child td,
+.ui-table tbody tr:last-child td { border-bottom: none; }
+.admin-table tr:hover td,
+.ui-table tr:hover td { background: var(--color-surface-muted); }
+.admin-table th.text-right,
+.admin-table td.text-right { text-align: right; }
+
+/* Inline-styled tables inside admin views follow the same standard */
+.saas-content-viewport table:not(.admin-table) th {
+  height: 44px;
+  padding: 0 16px !important;
+  font-size: var(--fs-xs) !important;
+  font-weight: 600 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted) !important;
+}
+.saas-content-viewport table:not(.admin-table) td {
+  height: var(--table-row-height);
+  padding: 10px 16px !important;
+}
+
+/* --------------------------------------------------------------------------
+   7. Badges / status pills
+   -------------------------------------------------------------------------- */
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  font-family: var(--font-body);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border);
+}
+.ui-badge--success { background: var(--color-success-soft); color: var(--color-success); border-color: transparent; }
+.ui-badge--warning { background: var(--color-warning-soft); color: var(--color-warning); border-color: transparent; }
+.ui-badge--danger  { background: var(--color-danger-soft);  color: var(--color-danger);  border-color: transparent; }
+.ui-badge--info    { background: var(--color-info-soft);    color: var(--color-info);    border-color: transparent; }
+.ui-badge--accent  { background: var(--color-accent-soft);  color: var(--color-accent);  border-color: transparent; }
+.ui-badge--primary { background: var(--color-primary-soft); color: var(--color-heading); border-color: transparent; }
+
+/* --------------------------------------------------------------------------
+   8. Alerts / notifications
+   -------------------------------------------------------------------------- */
+.ui-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-size: var(--fs-base);
+  line-height: 1.45;
+}
+.ui-alert__icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--color-on-primary);
+}
+.ui-alert__title { font-weight: 600; margin-bottom: 2px; }
+.ui-alert--error   { background: var(--color-danger-soft);  color: var(--color-danger-hover); }
+.ui-alert--error   .ui-alert__icon { background: var(--color-danger); }
+.ui-alert--warning { background: var(--color-warning-soft); color: var(--color-warning); }
+.ui-alert--warning .ui-alert__icon { background: var(--color-warning); }
+.ui-alert--success { background: var(--color-success-soft); color: var(--color-success); }
+.ui-alert--success .ui-alert__icon { background: var(--color-success); }
+.ui-alert--info    { background: var(--color-primary-tint); color: var(--color-heading); }
+.ui-alert--info    .ui-alert__icon { background: var(--color-primary); }
+
+/* --------------------------------------------------------------------------
+   9. Modals & confirmation dialogs
+   -------------------------------------------------------------------------- */
+.ui-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--color-overlay);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.ui-modal {
+  width: 100%;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+}
+.ui-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+.ui-modal__title {
+  font-family: var(--font-ui);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--color-heading);
+  margin: 0;
+}
+.ui-modal__subtitle { margin: 2px 0 0; font-size: var(--fs-sm); color: var(--color-text-muted); }
+.ui-modal__close {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+.ui-modal__close:hover { background: var(--color-surface-muted); color: var(--color-heading); }
+.ui-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 20px 24px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.ui-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   10. Tabs, filter pills, sub-navigation
+   -------------------------------------------------------------------------- */
+.admin-subnav,
+.ui-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 4px;
+  margin-bottom: var(--section-gap);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  width: fit-content;
+  max-width: 100%;
+}
+.admin-subnav-btn,
+.ui-tab {
+  height: 36px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+.admin-subnav-btn:hover,
+.ui-tab:hover { color: var(--color-heading); background: var(--color-surface-muted); }
+.admin-subnav-btn.active,
+.ui-tab.active { background: var(--color-primary-soft); color: var(--color-heading); box-shadow: none; }
+
+/* --------------------------------------------------------------------------
+   11. Empty / loading / error states
+   -------------------------------------------------------------------------- */
+.ui-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: var(--fs-base);
+}
+.ui-state__title { font-family: var(--font-ui); font-weight: 700; color: var(--color-heading); font-size: var(--fs-md); }
+.ui-state--fullscreen { height: 100vh; width: 100vw; background: var(--color-bg); }
+
+/* ==========================================================================
+   12. Admin / Manager shell — single 248px sidebar + page header
+   ========================================================================== */
+.admin-saas-layout { background: var(--color-bg); color: var(--color-text); font-family: var(--font-body); }
+.saas-icon-rail { display: none; }
+
+.saas-sidebar {
+  width: var(--sidebar-width);
+  padding: 20px 16px 16px;
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
+}
+.saas-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px 16px;
+}
+.saas-sidebar-logo {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-family: var(--font-ui);
+  font-weight: 800;
+  font-size: 0.85rem;
+  letter-spacing: -0.02em;
+}
+.saas-sidebar-brand-name { font-family: var(--font-ui); font-weight: 700; font-size: var(--fs-md); color: var(--color-heading); line-height: 1.2; }
+.saas-sidebar-brand-sub { font-size: var(--fs-xs); color: var(--color-text-muted); }
+
+.saas-brand-selector {
+  padding: 0;
+  margin-bottom: 16px;
+  background: transparent;
+  border: none;
+  cursor: default;
+}
+.saas-brand-selector:hover { background: transparent; }
+.saas-brand-info { width: 100%; }
+.saas-brand-title { display: none; }
+.saas-brand-select-dropdown {
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.saas-brand-select-dropdown:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-focus-ring); }
+
+.saas-nav-group { gap: 2px; margin-bottom: 16px; }
+.saas-nav-header {
+  font-family: var(--font-body);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  letter-spacing: 0.06em;
+  padding-left: 12px;
+  margin-bottom: 4px;
+}
+.saas-nav-item {
+  min-height: 40px;
+  padding: 0 12px;
+  gap: 12px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+.saas-nav-item:hover { background: var(--color-surface-muted); color: var(--color-heading); }
+.saas-nav-item.active { background: var(--color-primary-soft); color: var(--color-heading); box-shadow: none; }
+.saas-nav-icon { width: 20px; font-size: var(--icon-size); text-align: center; line-height: 1; filter: grayscale(1); opacity: 0.7; }
+.saas-nav-item.active .saas-nav-icon { opacity: 1; filter: grayscale(0.4); }
+
+.saas-sidebar-footer { padding-top: 12px; border-top: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.saas-user-chip { min-width: 0; }
+.saas-user-avatar { width: 36px; height: 36px; background: var(--color-primary-soft); color: var(--color-heading); font-family: var(--font-ui); flex-shrink: 0; }
+.saas-user-meta { min-width: 0; }
+.saas-user-name { font-size: var(--fs-sm); font-weight: 600; color: var(--color-heading); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saas-user-role { font-size: 0.6875rem; font-weight: 600; color: var(--color-text-muted); letter-spacing: 0.04em; }
+
+.saas-workspace { background: var(--color-bg); }
+.saas-top-header {
+  height: auto;
+  min-height: 72px;
+  padding: 14px var(--page-padding);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  gap: 16px;
+}
+.saas-top-left { min-width: 0; }
+.saas-header-title { font-family: var(--font-ui); font-size: var(--fs-xl); font-weight: 700; color: var(--color-heading); margin: 0; line-height: 1.25; }
+.saas-header-desc { font-size: var(--fs-sm); color: var(--color-text-muted); margin-top: 2px; }
+.saas-clock { font-family: var(--font-body); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); color: var(--color-text-muted); white-space: nowrap; }
+.saas-pill-btn {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-primary);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.saas-pill-btn:hover { background: var(--color-primary-tint); }
+.saas-pill-btn.danger { border-color: var(--color-border); color: var(--color-danger); }
+.saas-pill-btn.danger:hover { background: var(--color-danger-soft); }
+
+.saas-content-viewport { padding: var(--page-padding); }
+.saas-content-viewport > * + * { margin-top: 0; }
+
+/* Page titles now live in the workspace header; in-view title rows keep only their actions */
+.saas-content-viewport .saas-page-header { margin-bottom: 16px; }
+.saas-content-viewport .saas-page-title { display: none; }
+
+/* Search fields */
+.saas-header-search { position: relative; display: flex; align-items: center; min-width: 260px; max-width: 420px; flex: 1; }
+.saas-header-search .saas-search-icon { position: absolute; left: 12px; font-size: 0.85rem; opacity: 0.55; pointer-events: none; }
+.saas-header-search .saas-search-input { padding-left: 36px; }
+
+/* Admin metric & order cards */
+.saas-metric-card,
+.saas-kpi-card { padding: var(--card-padding); }
+
+/* Admin content uses the system palette for inline cards */
+.admin-content-area { padding: 0; }
+.admin-screen { background: transparent; }
+
+/* ==========================================================================
+   13. Cashier POS top navigation — white bar, consistent with admin header
+   ========================================================================== */
+.top-header {
+  height: var(--header-height);
+  padding: 0 16px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+.brand-icon-box {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
+  box-shadow: none;
+}
+.company-name { font-family: var(--font-ui); color: var(--color-heading); font-size: var(--fs-md); }
+.company-gstin { font-family: var(--font-body); color: var(--color-text-muted); font-size: var(--fs-xs); }
+.nav-links { background: var(--color-surface-muted); border: 1px solid var(--color-border); padding: 4px; gap: 2px; }
+.nav-tab-btn { min-height: 40px; color: var(--color-text-muted); font-size: var(--fs-base); }
+.nav-tab-btn:hover { color: var(--color-heading); background: var(--color-surface); }
+.nav-tab-btn.active { background: var(--color-primary-soft); color: var(--color-heading); box-shadow: none; }
+.header-clock { font-family: var(--font-body); font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.cashier-pill { background: var(--color-surface); border: 1px solid var(--color-border); min-height: 44px; }
+.cashier-pill:hover,
+.cashier-pill.active { background: var(--color-surface-muted); border-color: var(--color-border-strong); box-shadow: none; }
+.cashier-avatar { background: var(--color-primary-soft); color: var(--color-heading); border: none; width: 32px; height: 32px; }
+.cashier-name { color: var(--color-heading); }
+.cashier-role-tag { color: var(--color-text-muted); }
+.cashier-pill:hover .cashier-dropdown-arrow,
+.cashier-pill.active .cashier-dropdown-arrow { color: var(--color-heading); }
+.btn-switch-pin { background: var(--color-surface) !important; color: var(--color-primary) !important; border: 1px solid var(--color-primary) !important; }
+.btn-switch-pin:hover { background: var(--color-primary-tint) !important; }
+.btn-header-logout { background: var(--color-surface) !important; color: var(--color-danger) !important; border: 1px solid var(--color-border) !important; }
+.btn-header-logout:hover { background: var(--color-danger-soft) !important; color: var(--color-danger) !important; }
+
+/* ==========================================================================
+   14. Primary operational actions (POS, waiter, cashier tables)
+   ========================================================================== */
+.btn-checkout,
+.btn-collect-payment,
+.btn-send-kot,
+.btn-confirm-seat {
+  min-height: 48px;
+  border-radius: var(--radius-md);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-family: var(--font-ui);
+  font-weight: 700;
+  box-shadow: none;
+}
+.btn-checkout:hover:not(:disabled),
+.btn-collect-payment:hover:not(:disabled),
+.btn-send-kot:hover:not(:disabled),
+.btn-confirm-seat:hover:not(:disabled) { background: var(--color-primary-hover); }
+.btn-hold,
+.btn-request-bill {
+  min-height: 48px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary);
+  font-family: var(--font-ui);
+  font-weight: 700;
+  box-shadow: none;
+}
+.btn-hold:hover:not(:disabled),
+.btn-request-bill:hover:not(:disabled) { background: var(--color-primary-tint); }
+.qty-btn { min-width: 36px; min-height: 36px; }
+
+/* ==========================================================================
+   15. Tablet (10-inch landscape ≈ 1280×800) and smaller
+   ========================================================================== */
+@media (max-width: 1280px) {
+  :root { --page-padding: 20px; --sidebar-width: 224px; }
+}
+@media (max-width: 1024px) {
+  :root { --page-padding: 16px; --sidebar-width: 208px; }
+  .saas-header-search { min-width: 200px; }
+  .saas-top-header .saas-clock { display: none; }
+}
+
+/* ==========================================================================
+   16. Waiter terminal headers — same white top bar as cashier & admin
+   ========================================================================== */
+.waiter-top-header,
+.waiter-order-header {
+  min-height: var(--header-height);
+  padding: 8px var(--page-padding);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-bottom: 1px solid var(--color-border);
+  box-shadow: none;
+}
+.brand-headings .brand-main { font-family: var(--font-ui); font-size: var(--fs-md); font-weight: 700; color: var(--color-heading); }
+.brand-headings .brand-sub { font-size: var(--fs-xs); font-weight: 500; color: var(--color-text-muted); }
+.header-center-info .live-clock { background: transparent; padding: 0; font-family: var(--font-body); font-variant-numeric: tabular-nums; font-weight: 500; color: var(--color-text-muted); }
+.header-user-wrap .user-pill { background: var(--color-surface); border: 1px solid var(--color-border); color: var(--color-heading); min-height: 40px; }
+.header-user-wrap .user-pill .user-icon { display: none; }
+.waiter-fullscreen-btn {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-heading);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-ui);
+  font-weight: 600;
+  margin-right: 0;
+}
+.waiter-fullscreen-btn:hover {
+  background: var(--color-primary-tint);
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.waiter-logout-btn {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-danger);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-ui);
+  font-weight: 700;
+}
+.waiter-logout-btn:hover { background: var(--color-danger-soft); }
+.waiter-back-btn {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary);
+  font-family: var(--font-ui);
+  font-weight: 700;
+}
+.waiter-back-btn:hover { background: var(--color-primary-tint); }
+.waiter-prominent-heading { color: var(--color-heading); font-family: var(--font-ui); }
+.waiter-tag { background: var(--color-surface-muted); color: var(--color-text); border: 1px solid var(--color-border); }
+.waiter-tag.waiter-staff strong { color: var(--color-heading); }
+.waiter-status-badge { background: var(--color-primary-soft); color: var(--color-heading); }
+
+/* ==========================================================================
+   17. Misc standardisation
+   ========================================================================== */
+/* Selected navigation always uses the soft-green selection colour */
+.sidebar-category-item.active,
+.category-nav-item.active,
+.brand-chip.active,
+.kitchen-filter-toggle.active,
+.filter-toggle-btn.active,
+.sidebar-brand-pill.active,
+.table-filter-chip.active,
+.filter-pill.active,
+.saas-filter-pill.active {
+  background: var(--color-primary-soft) !important;
+  color: var(--color-heading) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+.admin-table td.mono { white-space: nowrap; }
+.saas-header-search { background: transparent; border: none; padding: 0; box-shadow: none; }
+.cafe-login-page { background: var(--color-bg); }
+.cafe-login-heading { font-family: var(--font-ui); color: var(--color-heading); }
+.category-nav-item.active .category-count,
+.sidebar-category-item.active .cat-item-badge { background: var(--color-surface); color: var(--color-heading); }
+
+/* KPI values use one heading colour; status meaning comes from badges/labels */
+.stat-card-val,
+.saas-metric-value,
+.saas-kpi-value { color: var(--color-heading) !important; }
+
+/* Row-level actions in tables stay light; solid colour is reserved for primary page actions */
+.admin-table .ui-btn,
+.saas-content-viewport table .ui-btn { height: var(--control-height-sm); padding: 0 12px; font-size: var(--fs-sm); }
+.admin-table .ui-btn--danger,
+.saas-content-viewport table .ui-btn--danger { background: var(--color-surface); color: var(--color-danger); border-color: var(--color-border); }
+.admin-table .ui-btn--danger:hover:not(:disabled),
+.saas-content-viewport table .ui-btn--danger:hover:not(:disabled) { background: var(--color-danger-soft); }
+.admin-table .ui-btn--primary,
+.admin-table .ui-btn--success { background: var(--color-surface); color: var(--color-primary); border-color: var(--color-primary); }
+.admin-table .ui-btn--primary:hover:not(:disabled),
+.admin-table .ui-btn--success:hover:not(:disabled) { background: var(--color-primary-tint); }
+.admin-table td:last-child > div,
+.admin-table td:last-child { white-space: nowrap; }
+
+/* ==========================================================================
+   18. Reference design (v2) — typography, cards, sidebar, hero, KPI tiles
+   ========================================================================== */
+/* Buttons: Inter 600; secondary = white with neutral border */
+.ui-btn { font-family: var(--font-body); font-weight: 600; }
+.ui-btn--secondary,
+.ui-btn--outline { background: var(--color-surface); color: var(--color-text); border-color: var(--color-border); }
+.ui-btn--secondary:hover:not(:disabled),
+.ui-btn--outline:hover:not(:disabled) { background: var(--color-surface-muted); border-color: var(--color-border-strong); }
+.saas-pill-btn,
+.nav-tab-btn,
+.btn-checkout, .btn-collect-payment, .btn-send-kot, .btn-confirm-seat, .btn-hold, .btn-request-bill,
+.waiter-logout-btn, .waiter-back-btn { font-family: var(--font-body); font-weight: 600; }
+.saas-pill-btn { border-color: var(--color-border); color: var(--color-text); }
+.saas-pill-btn:hover { background: var(--color-surface-muted); }
+.ui-modal__footer .ui-btn--outline { color: var(--color-text); }
+
+/* Cards: white surface, soft neutral grey border, subtle elevation */
+.ui-card, .admin-table-card, .stat-card, .saas-metric-card, .saas-kpi-card,
+.floor-hero-banner, .product-card {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-card);
+}
+.table-card {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+.ui-modal { border-radius: 16px; box-shadow: var(--shadow-pop); border: 1px solid var(--color-border); }
+
+/* Standardised Typography Hierarchy (Desktop & Mobile) */
+.ui-page-title, .saas-page-title, .saas-header-title {
+  font-family: var(--font-ui);
+  font-size: 1.6875rem; /* 27px desktop */
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--color-heading);
+}
+.ui-page-desc, .saas-header-desc, .ui-section-subtitle {
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+}
+.admin-toolbar h2, .admin-toolbar h3, .admin-toolbar h4,
+.ui-section-title, .ui-section-heading {
+  font-family: var(--font-ui);
+  font-size: 1.25rem !important; /* 20px desktop */
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--color-heading) !important;
+  margin: 0;
+}
+.saas-kpi-card > h4, .ui-card-heading {
+  font-family: var(--font-ui);
+  font-size: 1.0625rem !important; /* 17px desktop */
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--color-heading) !important;
+  margin: 0 0 14px 0;
+}
+
+/* KPI anatomy: icon tile, label, value with raised currency */
+.stat-card-title, .saas-metric-label, .saas-kpi-label {
+  font-family: var(--font-body);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.stat-card-val, .saas-metric-value, .saas-kpi-value {
+  font-family: var(--font-ui);
+  font-size: 2rem; /* 32px desktop */
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.kpi-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.kpi-icon {
+  width: 32px; height: 32px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-tint);
+  color: var(--color-primary-icon);
+}
+.kpi-currency { font-size: 0.875rem; font-weight: 600; color: var(--color-text-secondary); vertical-align: 0.55em; margin-right: 3px; }
+.saas-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: var(--section-gap); }
+@media (max-width: 1100px) { .saas-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Sidebar (reference) */
+.saas-sidebar { padding: 20px; }
+.saas-sidebar-brand { padding: 0 0 20px; }
+.saas-sidebar-brand-name { font-family: var(--font-ui); font-size: 1.25rem; font-weight: 700; color: var(--color-primary); }
+.saas-nav-header { font-size: 11px; font-weight: 600; color: var(--color-text-subtle); letter-spacing: 0.06em; }
+.saas-nav-item { font-family: var(--font-body); font-weight: 500; color: var(--color-text); gap: 12px; }
+.saas-nav-item.active { font-weight: 600; }
+.saas-nav-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; color: var(--color-icon); filter: none; opacity: 1; }
+.saas-nav-item.active .saas-nav-icon { color: var(--color-heading); filter: none; }
+.saas-badge-counter { background: var(--color-warning); }
+
+/* Icons everywhere */
+.ui-icon { width: var(--icon-size); height: var(--icon-size); flex-shrink: 0; stroke-width: 1.75; }
+
+/* Hero banner — admin dashboard only */
+.saas-hero {
+  position: relative;
+  min-height: 132px;
+  padding: 20px var(--page-padding);
+  background: var(--hero-gradient);
+  color: var(--color-on-primary);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+}
+.saas-hero__center { text-align: center; min-width: 0; }
+.saas-hero__greeting { font-family: var(--font-body); font-size: var(--fs-sm); font-weight: 500; color: rgba(255, 255, 255, 0.85); }
+.saas-hero__name {
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-weight: 700;
+  font-size: 1.75rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: #FFFFFF;
+  margin: 2px 0 4px;
+}
+.saas-hero__date { font-size: var(--fs-sm); font-weight: 500; color: rgba(255, 255, 255, 0.78); }
+.saas-hero__actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.saas-hero__clock { font-variant-numeric: tabular-nums; font-size: var(--fs-sm); color: rgba(255, 255, 255, 0.8); margin-right: 4px; }
+.hero-glass-btn {
+  width: 40px; height: 40px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--hero-glass);
+  border: 1px solid var(--hero-glass-border);
+  color: #FFFFFF;
+  cursor: pointer;
+  transition: background-color var(--transition);
+}
+.hero-glass-btn:hover { background: rgba(255, 255, 255, 0.22); }
+.hero-avatar {
+  width: 40px; height: 40px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #FFFFFF; color: var(--color-primary);
+  font-family: var(--font-ui); font-weight: 700;
+  flex-shrink: 0;
+}
+@media (max-width: 1024px) {
+  .saas-hero { grid-template-columns: 1fr auto; }
+  .saas-hero__spacer { display: none; }
+  .saas-hero__center { text-align: left; }
+}
+
+/* Top bars (POS / waiter): nav pills with icons */
+.nav-tab-btn .ui-icon, .saas-pill-btn .ui-icon { width: 16px; height: 16px; }
+.saas-pill-btn { display: inline-flex; align-items: center; gap: 8px; }
+
+/* POS totals & primary actions */
+.cart-breakdown-row.grand-total { font-family: var(--font-body); }
+.cart-breakdown-row.grand-total .amount { font-family: var(--font-body); font-size: 1.75rem; font-weight: 700; color: var(--color-heading); }
+.btn-checkout, .btn-hold, .btn-collect-payment, .btn-send-kot, .btn-request-bill { min-height: 52px; }
+
+/* Login: centred white card */
+.cafe-login-form-container {
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: 32px;
+}
+.cafe-login-heading { font-size: 1.5rem; font-weight: 700; }
+
+/* Skeleton loading blocks */
+.ui-skeleton {
+  background: linear-gradient(90deg, var(--color-surface-muted) 0%, var(--color-border) 50%, var(--color-surface-muted) 100%);
+  background-size: 200% 100%;
+  animation: ui-shimmer 1.2s ease-in-out infinite;
+  border-radius: var(--radius-sm);
+}
+@keyframes ui-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .ui-skeleton { animation: none; } }
+
+/* ==========================================================================
+   19. Full-screen workspace pages (e.g. cashier Invoices) — below the top bar
+   ========================================================================== */
+.invoice-history-page {
+  position: fixed;
+  top: var(--header-height);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 35; /* under the top bar (40) so its menus stay usable; dialogs (1000) sit above */
+  background: var(--color-bg);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.invoice-history-page__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: var(--page-padding);
+  min-height: 100%;
+}
+.invoice-history-table { margin-bottom: 0; overflow-x: auto; }
+.invoice-history-table .admin-table td:first-child { white-space: nowrap; }
+
+/* ==========================================================================
+   21. Legacy dialog markup (admin table details, waiter seating) -> standard modal
+   ========================================================================== */
+.cafe-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--color-overlay);
+}
+.cafe-modal-dialog {
+  width: 100%;
+  max-width: 480px;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-surface);
+  border-radius: 16px;
+  box-shadow: var(--shadow-pop);
+}
+.cafe-modal-dialog .modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+.cafe-modal-dialog .modal-title-wrap { display: flex; align-items: center; gap: 10px; }
+.cafe-modal-dialog .modal-title-wrap h3 { margin: 0; font-family: var(--font-ui); font-size: var(--fs-lg); font-weight: 700; color: var(--color-heading); }
+.cafe-modal-dialog .modal-title-icon { display: none; }
+.cafe-modal-dialog .modal-close-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 1rem;
+  cursor: pointer;
+}
+.cafe-modal-dialog .modal-close-btn:hover { background: var(--color-surface-muted); color: var(--color-heading); }
+.cafe-modal-dialog .modal-body { padding: 20px 24px; overflow-y: auto; }
+.cafe-modal-dialog .modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+.cafe-modal-dialog .btn-cancel {
+  height: var(--control-height);
+  padding: 0 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-weight: 600;
+  cursor: pointer;
+}
+.cafe-modal-dialog .btn-cancel:hover { background: var(--color-surface-muted); }
+
+/* ==========================================================================
+   22. Product photo upload
+   ========================================================================== */
+.product-image-upload { display: flex; align-items: center; gap: 16px; }
+.product-image-upload__preview {
+  width: 88px;
+  height: 88px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-border-strong);
+  background: var(--color-surface-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--color-text-muted);
+}
+.product-image-upload__preview img { width: 100%; height: 100%; object-fit: cover; }
+.product-image-upload__preview .ui-icon { width: 26px; height: 26px; }
+.product-image-upload__body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.product-image-upload__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ==========================================================================
+   23. Application-Wide Viewport, Fullscreen Fallback, Scrolling & Primitives
+   ========================================================================== */
+
+/* Authoritative viewport containment & vertical scroll shells */
+.app-shell,
+.admin-saas-layout {
+  width: 100%;
+  max-width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.saas-workspace {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-bg);
+}
+
+.saas-content-viewport {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  padding: var(--page-padding);
+  padding-bottom: calc(var(--page-padding) + env(safe-area-inset-bottom, 16px));
+  box-sizing: border-box;
+}
+
+/* CSS Fullscreen Fallback for iOS Safari / iPhone & Mobile Browsers */
+html.app-pseudo-fullscreen,
+body.app-pseudo-fullscreen {
+  overflow: hidden !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: var(--app-dvh, 100dvh) !important;
+  max-height: var(--app-dvh, 100dvh) !important;
+  position: fixed !important;
+  inset: 0 !important;
+  background: var(--color-bg);
+}
+
+html.app-pseudo-fullscreen #root,
+html.app-pseudo-fullscreen .app-shell,
+html.app-pseudo-fullscreen .admin-saas-layout,
+html.app-pseudo-fullscreen .waiter-app-shell {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: 100%;
+  height: var(--app-dvh, 100dvh);
+  max-height: var(--app-dvh, 100dvh);
+  min-height: 0;
+  overflow: hidden;
+  z-index: 900;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+}
+
+/* Reusable Page Primitives */
+.ui-page-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ui-page-heading-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ui-page-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* SearchBar Primitive */
+.ui-search-bar.saas-header-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+  max-width: 400px;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.ui-search-bar .saas-search-icon {
+  position: absolute;
+  left: 12px;
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-muted);
+  opacity: 0.75;
+  pointer-events: none;
+}
+.ui-search-bar .saas-search-input {
+  width: 100%;
+  min-height: var(--control-height);
+  padding: 0 36px 0 38px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.ui-search-bar .saas-search-clear {
+  position: absolute;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.ui-search-bar .saas-search-clear:hover {
+  background: var(--color-surface-muted);
+  color: var(--color-heading);
+}
+.ui-search-bar .saas-search-clear .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* ResponsiveTabs Primitive (Consolidated / 8it Cafe / Seri's Hub & sub-tabs) */
+.ui-responsive-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.ui-responsive-tabs::-webkit-scrollbar { display: none; }
+
+.ui-responsive-tab {
+  height: 36px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+.ui-responsive-tab:hover {
+  color: var(--color-heading);
+  background: var(--color-surface-muted);
+}
+.ui-responsive-tab.active {
+  background: var(--color-primary-soft);
+  color: var(--color-heading);
+  font-weight: 600;
+}
+
+/* EmptyState Primitive */
+.ui-empty-state {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 44px 24px;
+  text-align: center;
+}
+.ui-empty-state__icon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+.ui-empty-state__icon .ui-icon {
+  width: 22px;
+  height: 22px;
+}
+.ui-empty-state__desc {
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
+  max-width: 420px;
+}
+
+/* Orders & Cards Grid safe min-width so narrow 320px phones never overflow */
+.saas-orders-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+
+.saas-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* Reports View Container (no nested scroll container inside Admin workspace) */
+.reports-view-container {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.reports-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.reports-actions-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reports-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+}
+
+.reports-table-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Responsive Breakpoint Refinements (768px and below) */
+@media (max-width: 768px) {
+  :root {
+    --page-padding: 14px;
+    --card-padding: 16px;
+    --section-gap: 16px;
+  }
+
+  /* Mobile Typography Scale (Phase 3.2) */
+  .ui-page-title, .saas-page-title, .saas-header-title {
+    font-size: 1.375rem !important; /* 22px mobile */
+  }
+  .admin-toolbar h2, .admin-toolbar h3, .admin-toolbar h4,
+  .ui-section-title, .ui-section-heading {
+    font-size: 1.125rem !important; /* 18px mobile */
+  }
+  .saas-kpi-card > h4, .ui-card-heading {
+    font-size: 1rem !important; /* 16px mobile */
+  }
+  .stat-card-val, .saas-metric-value, .saas-kpi-value {
+    font-size: 1.625rem !important; /* 26px mobile */
+  }
+
+  .ui-search-bar.saas-header-search {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .saas-quick-reports-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 18px;
+    gap: 14px;
+  }
+  .saas-quick-reports-banner .saas-btn-primary {
+    width: 100%;
+    text-align: center;
+  }
+
+  .reports-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .reports-actions-group {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+  .reports-actions-group select,
+  .reports-actions-group .ui-btn,
+  .reports-actions-group a {
+    width: 100% !important;
+    justify-content: center;
+  }
+
+  .ui-tabs {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .ui-tabs::-webkit-scrollbar { display: none; }
+  .ui-tab { flex-shrink: 0; white-space: nowrap; }
+
+  .ui-modal-overlay,
+  .cafe-modal-backdrop {
+    padding: 12px;
+  }
+  .ui-modal,
+  .cafe-modal-dialog {
+    max-width: 100%;
+    max-height: 92dvh;
+  }
+  .ui-modal__header,
+  .cafe-modal-dialog .modal-header {
+    padding: 14px 16px;
+  }
+  .ui-modal__body,
+  .cafe-modal-dialog .modal-body {
+    padding: 16px;
+  }
+  .ui-modal__footer,
+  .cafe-modal-dialog .modal-footer {
+    padding: 12px 16px;
+    flex-wrap: wrap;
+  }
+
+  /* Login mobile polish */
+  .cafe-login-page {
+    min-height: 100dvh;
+    overflow-y: auto;
+    padding: 16px;
+    padding-top: max(16px, env(safe-area-inset-top));
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .cafe-login-form-container {
+    width: 100%;
+    max-width: 420px;
+    padding: 24px 20px;
+  }
+}
+
+/* Narrow Mobile (<= 360px & 320px) */
+@media (max-width: 360px) {
+  :root {
+    --page-padding: 12px;
+    --card-padding: 14px;
+  }
+  .saas-header-title {
+    font-size: 1.125rem !important;
+  }
+  .saas-top-right {
+    gap: 4px !important;
+  }
+  .saas-top-right .saas-pill-btn,
+  .saas-top-right .saas-fullscreen-btn {
+    width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+  }
+}
+
+/* ============================================================================
+   UNIFIED BUSINESS SUMMARY REPORT DESIGN SYSTEM (.rpt-*)
+   Pure white canvas, #111827 primary, #64748B secondary, #E2E8F0 borders.
+   ============================================================================ */
+
+.rpt-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  color: #111827;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.rpt-controls-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.rpt-controls-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rpt-type-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rpt-type-tab {
+  appearance: none;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #64748B;
+  font-size: 0.875rem;
+  font-weight: 500;
+  padding: 7px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.rpt-type-tab:hover {
+  color: #111827;
+  background: #F8FAFC;
+}
+
+.rpt-type-tab--active {
+  background: #111827;
+  color: #FFFFFF;
+  border-color: #111827;
+  font-weight: 600;
+}
+
+.rpt-type-tab--active:hover {
+  background: #111827;
+  color: #FFFFFF;
+}
+
+.rpt-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid #E2E8F0;
+}
+
+.rpt-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rpt-select,
+.rpt-date-input {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #E2E8F0;
+  border-radius: 7px;
+  background: #FFFFFF;
+  color: #111827;
+  font-size: 0.875rem;
+  font-weight: 500;
+  font-family: inherit;
+  min-width: 0;
+}
+
+.rpt-select:focus,
+.rpt-date-input:focus {
+  outline: none;
+  border-color: #111827;
+}
+
+.rpt-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rpt-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 16px;
+  background: #111827;
+  color: #FFFFFF;
+  border: 1px solid #111827;
+  border-radius: 7px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rpt-btn-primary:hover:not(:disabled) {
+  background: #1F2937;
+}
+
+.rpt-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.rpt-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 14px;
+  background: #FFFFFF;
+  color: #111827;
+  border: 1px solid #E2E8F0;
+  border-radius: 7px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.rpt-btn-secondary:hover:not(:disabled) {
+  background: #F8FAFC;
+  border-color: #CBD5E1;
+}
+
+.rpt-sheet {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.rpt-doc-header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.rpt-doc-brand-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+
+.rpt-doc-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rpt-doc-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  object-fit: contain;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  flex-shrink: 0;
+}
+
+.rpt-doc-business-name {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #111827;
+  line-height: 1.25;
+}
+
+.rpt-doc-submeta {
+  font-size: 0.8125rem;
+  color: #64748B;
+  margin-top: 2px;
+}
+
+.rpt-doc-period-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.8125rem;
+  color: #64748B;
+  text-align: right;
+}
+
+.rpt-meta-label {
+  color: #64748B;
+}
+
+.rpt-meta-val {
+  color: #111827;
+  font-weight: 600;
+}
+
+.rpt-doc-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #111827;
+  line-height: 1.2;
+}
+
+.rpt-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rpt-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rpt-section-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: #111827;
+  letter-spacing: -0.01em;
+}
+
+.rpt-section-hint {
+  font-size: 0.8125rem;
+  color: #64748B;
+}
+
+.rpt-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.rpt-kpi-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  padding: 16px 18px;
+  min-width: 0;
+}
+
+.rpt-kpi-card--featured {
+  background: #F8FAFC;
+  border-color: #CBD5E1;
+}
+
+.rpt-kpi-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #64748B;
+  margin-bottom: 6px;
+}
+
+.rpt-kpi-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.rpt-kpi-value--featured {
+  font-size: 1.75rem;
+}
+
+.rpt-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.rpt-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  background: #FFFFFF;
+}
+
+.rpt-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  color: #111827;
+}
+
+.rpt-table thead th {
+  background: #F8FAFC;
+  color: #64748B;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: left;
+  padding: 10px 14px;
+  border-bottom: 1px solid #E2E8F0;
+  white-space: nowrap;
+}
+
+.rpt-table tbody td {
+  padding: 10px 14px;
+  border-bottom: 1px solid #E2E8F0;
+  vertical-align: top;
+}
+
+.rpt-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.rpt-table tfoot td {
+  padding: 10px 14px;
+  background: #F8FAFC;
+  border-top: 1px solid #E2E8F0;
+  font-weight: 700;
+  color: #111827;
+}
+
+.rpt-num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rpt-cell-strong {
+  font-weight: 600;
+  color: #111827;
+}
+
+.rpt-cell-muted {
+  color: #64748B;
+  font-size: 0.8125rem;
+}
+
+.rpt-cell-danger {
+  color: #B91C1C;
+  font-weight: 600;
+}
+
+.rpt-notice {
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  border: 1px solid #E2E8F0;
+  background: #F8FAFC;
+  color: #64748B;
+}
+
+.rpt-notice--warning {
+  background: #FFFBEB;
+  border-color: #FDE68A;
+  color: #92400E;
+}
+
+.rpt-empty-cell {
+  padding: 18px 14px;
+  font-size: 0.875rem;
+  color: #64748B;
+  text-align: center;
+}
+
+.rpt-footer-note {
+  font-size: 0.78rem;
+  color: #64748B;
+  border-top: 1px solid #E2E8F0;
+  padding-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rpt-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  font-size: 0.8125rem;
+  color: #64748B;
+}
+
+@media (max-width: 900px) {
+  .rpt-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .rpt-sheet {
+    padding: 16px;
+    gap: 18px;
+  }
+  .rpt-doc-period-meta {
+    text-align: left;
+  }
+  .rpt-doc-title {
+    font-size: 1.25rem;
+  }
+  .rpt-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .rpt-kpi-card {
+    padding: 12px;
+  }
+  .rpt-kpi-value {
+    font-size: 1.25rem;
+  }
+  .rpt-kpi-value--featured {
+    font-size: 1.375rem;
+  }
+  .rpt-type-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .rpt-type-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .rpt-filter-group,
+  .rpt-action-group {
+    width: 100%;
+  }
+  .rpt-select,
+  .rpt-date-input,
+  .rpt-btn-primary,
+  .rpt-btn-secondary {
+    flex: 1 1 auto;
+  }
+  .rpt-table thead th,
+  .rpt-table tbody td,
+  .rpt-table tfoot td {
+    padding: 9px 10px;
+    font-size: 0.8125rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .rpt-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}

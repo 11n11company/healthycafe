@@ -1,0 +1,616 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { api } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { Alert } from '../common/Alert';
+import { Badge } from '../common/Badge';
+import { Button } from '../common/Button';
+import { Modal } from '../common/Modal';
+import { PageHeader, SearchBar, FilterGroup, TableScrollContainer, EmptyState } from '../common/PagePrimitives';
+import { UserPlus, Eye, Pencil, Power } from 'lucide-react';
+
+const STATUS_FILTERS = [
+  { value: 'all', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'inactive', label: 'Inactive' }
+];
+
+function formatDate(iso) {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleDateString('en-IN', {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit'
+    });
+  } catch {
+    return '—';
+  }
+}
+
+export function CustomerAdmin() {
+  const { hasPermission } = useAuth();
+  const canCreate = hasPermission('customer:create');
+  const canUpdate = hasPermission('customer:update');
+  const canManageStatus = hasPermission('customer:manage_status');
+  const canManageConsent = hasPermission('customer:manage_consent');
+
+  const [customers, setCustomers] = useState([]);
+  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [page, setPage] = useState(1);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState({ type: '', text: '' });
+
+  // Add Customer Modal
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [addForm, setAddForm] = useState({
+    fullName: '',
+    phone: '',
+    email: '',
+    loyaltyConsent: false,
+    whatsappConsent: false
+  });
+  const [addError, setAddError] = useState('');
+  const [savingAdd, setSavingAdd] = useState(false);
+
+  // Profile / Edit / Consent Modal
+  const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editForm, setEditForm] = useState({ fullName: '', phone: '', email: '' });
+  const [profileError, setProfileError] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const fetchCustomers = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.customers.list({
+        search: search.trim(),
+        status: statusFilter,
+        page,
+        limit: 20
+      });
+      setCustomers(res?.items || []);
+      setPagination(res?.pagination || { page: 1, limit: 20, total: 0, totalPages: 1 });
+    } catch (err) {
+      setError(err.message || 'Failed to load customers.');
+    } finally {
+      setLoading(false);
+    }
+  }, [search, statusFilter, page]);
+
+  useEffect(() => {
+    fetchCustomers();
+  }, [fetchCustomers]);
+
+  const handleSearchChange = (val) => {
+    setSearch(val);
+    setPage(1);
+  };
+
+  const handleStatusFilterChange = (val) => {
+    setStatusFilter(val);
+    setPage(1);
+  };
+
+  const handleOpenAdd = () => {
+    setAddForm({
+      fullName: '',
+      phone: '',
+      email: '',
+      loyaltyConsent: false,
+      whatsappConsent: false
+    });
+    setAddError('');
+    setShowAddModal(true);
+  };
+
+  const handleCreateCustomer = async (e) => {
+    e.preventDefault();
+    setAddError('');
+
+    if (!addForm.fullName.trim() || addForm.fullName.trim().length < 2) {
+      setAddError('Customer name must be at least 2 characters.');
+      return;
+    }
+    if (!addForm.phone.trim()) {
+      setAddError('Mobile number is required.');
+      return;
+    }
+
+    setSavingAdd(true);
+    try {
+      await api.customers.create({
+        fullName: addForm.fullName.trim(),
+        phone: addForm.phone.trim(),
+        email: addForm.email.trim() || null,
+        loyaltyConsent: Boolean(addForm.loyaltyConsent),
+        whatsappConsent: Boolean(addForm.whatsappConsent),
+        registrationSource: 'ADMIN',
+        collectionSource: 'ADMIN'
+      });
+      setShowAddModal(false);
+      setFeedback({ type: 'success', text: 'Customer registered successfully.' });
+      await fetchCustomers();
+    } catch (err) {
+      setAddError(err.message || 'Failed to register customer.');
+    } finally {
+      setSavingAdd(false);
+    }
+  };
+
+  const openProfile = async (customerId) => {
+    setLoadingProfile(true);
+    setProfileError('');
+    setEditingProfile(false);
+    try {
+      const detail = await api.customers.getById(customerId);
+      setSelectedCustomer(detail);
+      setEditForm({
+        fullName: detail.full_name || '',
+        phone: detail.phone_e164 || '',
+        email: detail.email || ''
+      });
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err.message || 'Failed to load customer profile.' });
+    } finally {
+      setLoadingProfile(false);
+    }
+  };
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault();
+    if (!selectedCustomer) return;
+    setProfileError('');
+    setSavingProfile(true);
+    try {
+      await api.customers.update(selectedCustomer.id, {
+        fullName: editForm.fullName.trim(),
+        phone: editForm.phone.trim(),
+        email: editForm.email.trim() || null
+      });
+      setEditingProfile(false);
+      setFeedback({ type: 'success', text: 'Customer details updated.' });
+      await openProfile(selectedCustomer.id);
+      await fetchCustomers();
+    } catch (err) {
+      setProfileError(err.message || 'Failed to update customer details.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleToggleStatus = async (customer) => {
+    if (!customer) return;
+    try {
+      await api.customers.updateStatus(customer.id, !customer.is_active);
+      setFeedback({
+        type: 'success',
+        text: `Customer ${!customer.is_active ? 'activated' : 'deactivated'} successfully.`
+      });
+      if (selectedCustomer?.id === customer.id) {
+        await openProfile(customer.id);
+      }
+      await fetchCustomers();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err.message || 'Failed to update customer status.' });
+    }
+  };
+
+  const handleConsentChange = async (consentType, nextGranted) => {
+    if (!selectedCustomer) return;
+    setProfileError('');
+    setSavingProfile(true);
+    try {
+      const updated = await api.customers.recordConsent(selectedCustomer.id, {
+        consentType,
+        isGranted: nextGranted,
+        collectionSource: 'ADMIN'
+      });
+      setSelectedCustomer(updated);
+      setFeedback({ type: 'success', text: 'Customer consent updated.' });
+      await fetchCustomers();
+    } catch (err) {
+      setProfileError(err.message || 'Failed to update consent.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  return (
+    <div className="ui-page-stack">
+      <PageHeader
+        title="Customers"
+        subtitle="Manage customer profiles, normalized mobile identities, and communication consents."
+        actions={
+          canCreate ? (
+            <Button variant="primary" onClick={handleOpenAdd}>
+              <UserPlus className="ui-icon" aria-hidden="true" />
+              Add Customer
+            </Button>
+          ) : null
+        }
+      />
+
+      {feedback.text && (
+        <Alert
+          type={feedback.type || 'info'}
+          onClose={() => setFeedback({ type: '', text: '' })}
+        >
+          {feedback.text}
+        </Alert>
+      )}
+
+      <div className="ui-card">
+        <div className="ui-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', justifyContent: 'space-between', marginBottom: '1rem' }}>
+          <SearchBar
+            value={search}
+            onChange={handleSearchChange}
+            placeholder="Search by customer name or mobile number..."
+          />
+          <FilterGroup
+            options={STATUS_FILTERS}
+            value={statusFilter}
+            onChange={handleStatusFilterChange}
+          />
+        </div>
+
+        {error && <Alert type="danger">{error}</Alert>}
+
+        {loading ? (
+          <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+            Loading customers...
+          </div>
+        ) : customers.length === 0 ? (
+          <EmptyState
+            title="No customers found"
+            description={
+              search || statusFilter !== 'all'
+                ? 'Try adjusting your search query or status filter.'
+                : 'Register your first customer to build the HealthyCafe CRM directory.'
+            }
+          />
+        ) : (
+          <TableScrollContainer>
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Mobile</th>
+                  <th>Source</th>
+                  <th>Registered</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {customers.map((c) => (
+                  <tr key={c.id}>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{c.full_name}</div>
+                      {c.email && (
+                        <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>{c.email}</div>
+                      )}
+                    </td>
+                    <td className="mono">{c.phone_e164}</td>
+                    <td>
+                      <Badge variant="neutral">{c.registration_source}</Badge>
+                    </td>
+                    <td>{formatDate(c.created_at)}</td>
+                    <td>
+                      <Badge variant={c.is_active ? 'success' : 'danger'}>
+                        {c.is_active ? 'Active' : 'Inactive'}
+                      </Badge>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                        <Button size="sm" variant="secondary" onClick={() => openProfile(c.id)}>
+                          <Eye className="ui-icon" aria-hidden="true" />
+                          Profile
+                        </Button>
+                        {canManageStatus && (
+                          <Button
+                            size="sm"
+                            variant={c.is_active ? 'ghost' : 'secondary'}
+                            onClick={() => handleToggleStatus(c)}
+                            title={c.is_active ? 'Deactivate customer' : 'Activate customer'}
+                          >
+                            <Power className="ui-icon" aria-hidden="true" />
+                            {c.is_active ? 'Deactivate' : 'Activate'}
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScrollContainer>
+        )}
+
+        {!loading && pagination.totalPages > 1 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem', fontSize: '0.85rem' }}>
+            <span style={{ color: 'var(--color-text-muted)' }}>
+              Page {pagination.page} of {pagination.totalPages} ({pagination.total} customers)
+            </span>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={pagination.page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={pagination.page >= pagination.totalPages}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Add Customer Modal */}
+      {showAddModal && (
+        <Modal
+          isOpen={showAddModal}
+          onClose={() => setShowAddModal(false)}
+          title="Add Customer"
+        >
+          <form onSubmit={handleCreateCustomer} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {addError && <Alert type="danger">{addError}</Alert>}
+
+            <div>
+              <label className="form-label" htmlFor="crm-add-name">Customer Name *</label>
+              <input
+                id="crm-add-name"
+                type="text"
+                className="form-control"
+                value={addForm.fullName}
+                onChange={(e) => setAddForm({ ...addForm, fullName: e.target.value })}
+                placeholder="Enter full name"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="form-label" htmlFor="crm-add-phone">Mobile Number *</label>
+              <input
+                id="crm-add-phone"
+                type="tel"
+                className="form-control"
+                value={addForm.phone}
+                onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })}
+                placeholder="10-digit Indian or E.164 (e.g. +919876543210)"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="form-label" htmlFor="crm-add-email">Email (Optional)</label>
+              <input
+                id="crm-add-email"
+                type="email"
+                className="form-control"
+                value={addForm.email}
+                onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
+                placeholder="customer@example.com"
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.75rem', background: 'var(--color-surface-subtle, #f7faf8)', borderRadius: '8px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={addForm.loyaltyConsent}
+                  onChange={(e) => setAddForm({ ...addForm, loyaltyConsent: e.target.checked })}
+                />
+                <span>Customer consents to loyalty program participation</span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={addForm.whatsappConsent}
+                  onChange={(e) => setAddForm({ ...addForm, whatsappConsent: e.target.checked })}
+                />
+                <span>Customer consents to WhatsApp promotional communication</span>
+              </label>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+              <Button type="button" variant="secondary" onClick={() => setShowAddModal(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={savingAdd}>
+                {savingAdd ? 'Saving...' : 'Register Customer'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Customer Profile Modal */}
+      {(selectedCustomer || loadingProfile) && (
+        <Modal
+          isOpen={Boolean(selectedCustomer || loadingProfile)}
+          onClose={() => setSelectedCustomer(null)}
+          title={selectedCustomer ? `Customer Profile — ${selectedCustomer.full_name}` : 'Loading Profile...'}
+        >
+          {loadingProfile ? (
+            <div style={{ padding: '1.5rem', textAlign: 'center' }}>Loading profile...</div>
+          ) : selectedCustomer && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {profileError && <Alert type="danger">{profileError}</Alert>}
+
+              {!editingProfile ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', fontSize: '0.9rem' }}>
+                  <div>
+                    <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>Full Name</div>
+                    <div style={{ fontWeight: 600 }}>{selectedCustomer.full_name}</div>
+                  </div>
+                  <div>
+                    <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>Mobile Number</div>
+                    <div className="mono">{selectedCustomer.phone_e164}</div>
+                  </div>
+                  <div>
+                    <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>Email</div>
+                    <div>{selectedCustomer.email || '—'}</div>
+                  </div>
+                  <div>
+                    <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>Status</div>
+                    <Badge variant={selectedCustomer.is_active ? 'success' : 'danger'}>
+                      {selectedCustomer.is_active ? 'Active' : 'Inactive'}
+                    </Badge>
+                  </div>
+                  <div>
+                    <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>Registration Source</div>
+                    <div>{selectedCustomer.registration_source}</div>
+                  </div>
+                  <div>
+                    <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>Registered On</div>
+                    <div>{formatDate(selectedCustomer.created_at)}</div>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <div>
+                    <label className="form-label" htmlFor="crm-edit-name">Customer Name</label>
+                    <input
+                      id="crm-edit-name"
+                      type="text"
+                      className="form-control"
+                      value={editForm.fullName}
+                      onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" htmlFor="crm-edit-phone">Mobile Number</label>
+                    <input
+                      id="crm-edit-phone"
+                      type="tel"
+                      className="form-control"
+                      value={editForm.phone}
+                      onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" htmlFor="crm-edit-email">Email</label>
+                    <input
+                      id="crm-edit-email"
+                      type="email"
+                      className="form-control"
+                      value={editForm.email}
+                      onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                    <Button type="button" variant="secondary" onClick={() => setEditingProfile(false)}>
+                      Cancel
+                    </Button>
+                    <Button type="submit" variant="primary" disabled={savingProfile}>
+                      {savingProfile ? 'Saving...' : 'Save Changes'}
+                    </Button>
+                  </div>
+                </form>
+              )}
+
+              {/* Consent Preferences */}
+              <div style={{ borderTop: '1px solid var(--color-border, #e2e8f0)', paddingTop: '0.75rem' }}>
+                <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Consent Preferences</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Loyalty Program Participation</span>
+                    {canManageConsent ? (
+                      <Button
+                        size="sm"
+                        variant={selectedCustomer.loyalty_consent ? 'secondary' : 'primary'}
+                        disabled={savingProfile}
+                        onClick={() => handleConsentChange('LOYALTY', !selectedCustomer.loyalty_consent)}
+                      >
+                        {selectedCustomer.loyalty_consent ? 'Withdraw Consent' : 'Grant Consent'}
+                      </Button>
+                    ) : (
+                      <Badge variant={selectedCustomer.loyalty_consent ? 'success' : 'neutral'}>
+                        {selectedCustomer.loyalty_consent ? 'Granted' : 'Not Granted'}
+                      </Badge>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>WhatsApp Promotional Communication</span>
+                    {canManageConsent ? (
+                      <Button
+                        size="sm"
+                        variant={selectedCustomer.whatsapp_consent ? 'secondary' : 'primary'}
+                        disabled={savingProfile}
+                        onClick={() => handleConsentChange('WHATSAPP_PROMOTIONAL', !selectedCustomer.whatsapp_consent)}
+                      >
+                        {selectedCustomer.whatsapp_consent ? 'Withdraw Consent' : 'Grant Consent'}
+                      </Button>
+                    ) : (
+                      <Badge variant={selectedCustomer.whatsapp_consent ? 'success' : 'neutral'}>
+                        {selectedCustomer.whatsapp_consent ? 'Granted' : 'Not Granted'}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Consent History */}
+              {Array.isArray(selectedCustomer.consent_history) && selectedCustomer.consent_history.length > 0 && (
+                <div style={{ borderTop: '1px solid var(--color-border, #e2e8f0)', paddingTop: '0.75rem' }}>
+                  <div style={{ fontWeight: 600, marginBottom: '0.4rem', fontSize: '0.85rem' }}>Consent History</div>
+                  <div style={{ maxHeight: '140px', overflowY: 'auto', fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                    {selectedCustomer.consent_history.map((h) => (
+                      <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-text-muted)' }}>
+                        <span>
+                          <strong>{h.consent_type}</strong> — {h.is_granted ? 'Granted' : 'Withdrawn'} ({h.collection_source})
+                        </span>
+                        <span>{formatDate(h.granted_at || h.withdrawn_at || h.created_at)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', borderTop: '1px solid var(--color-border, #e2e8f0)', paddingTop: '0.75rem' }}>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  {canUpdate && !editingProfile && (
+                    <Button size="sm" variant="secondary" onClick={() => setEditingProfile(true)}>
+                      <Pencil className="ui-icon" aria-hidden="true" />
+                      Edit Details
+                    </Button>
+                  )}
+                  {canManageStatus && (
+                    <Button
+                      size="sm"
+                      variant={selectedCustomer.is_active ? 'danger' : 'primary'}
+                      onClick={() => handleToggleStatus(selectedCustomer)}
+                    >
+                      {selectedCustomer.is_active ? 'Deactivate' : 'Activate'}
+                    </Button>
+                  )}
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => setSelectedCustomer(null)}>
+                  Close
+                </Button>
+              </div>
+            </div>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
+}

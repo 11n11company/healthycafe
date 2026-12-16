@@ -1,0 +1,50 @@
+{
+  "name": "healthycafe-pos",
+  "version": "0.1.0",
+  "description": "HealthyCafe Cloud POS - Multi-brand cloud POS",
+  "private": true,
+  "scripts": {
+    "build": "vite build",
+    "start": "node backend/src/server.js",
+    "db:up": "node database/migrate.js up",
+    "db:down": "node database/migrate.js down",
+    "db:status": "node database/migrate.js status",
+    "db:seed": "node database/seed.js",
+    "db:verify": "node database/verify.js",
+    "db:backup": "node backend/src/scripts/scheduled-backup.js",
+    "media:cleanup": "node backend/src/scripts/cleanup-orphan-media.js",
+    "docker:up": "docker compose -f deployment/docker-compose.yml up -d",
+    "docker:down": "docker compose -f deployment/docker-compose.yml down",
+    "backend:dev": "node --watch backend/src/server.js",
+    "backend:start": "node backend/src/server.js",
+    "backend:test": "node --test --test-concurrency=1 backend/tests/database-config.unit.test.js backend/tests/gst-calculation.unit.test.js backend/tests/tax-decimal.unit.test.js backend/tests/test-db-guard.unit.test.js backend/tests/security-headers-cors-proxy.unit.test.js backend/tests/migration-runner-transactions.unit.test.js backend/tests/health.test.js backend/tests/auth.test.js backend/tests/auth.integration.test.js backend/tests/gst-credit-note.integration.test.js backend/tests/partial-refund-concurrency.integration.test.js backend/tests/cafe-operating-day.integration.test.js backend/tests/reports.integration.test.js backend/tests/audit-immutability-migration-035.test.js backend/tests/advanced-payment-management.integration.test.js backend/tests/inventory.integration.test.js backend/tests/checkout-outbox-and-kot-concurrency.integration.test.js backend/tests/change-payment-mode.integration.test.js backend/tests/payment-sync.integration.test.js backend/tests/table.integration.test.js backend/tests/parcel-kot.integration.test.js backend/tests/parcel-kot-payment-guard.integration.test.js backend/tests/incremental-kot.integration.test.js backend/tests/admin-device-registration.integration.test.js backend/tests/printer-operations-and-kot-controls.integration.test.js backend/tests/print-agent.integration.test.js backend/tests/print-agent-security.integration.test.js backend/tests/print-reliability-and-deduplication.integration.test.js backend/tests/security-audit-and-recovery.integration.test.js backend/tests/item-code.integration.test.js backend/tests/invoice-delete.integration.test.js backend/tests/customer-name-invoice.integration.test.js backend/tests/invoice-edit.integration.test.js backend/tests/phase3_3.integration.test.js backend/tests/phase3_4.integration.test.js backend/tests/phase3_5.integration.test.js backend/tests/phase3_6.integration.test.js backend/tests/phase3_7.integration.test.js backend/tests/customer-crm.integration.test.js",
+    "backend:test:unit": "node --test backend/tests/database-config.unit.test.js backend/tests/gst-calculation.unit.test.js backend/tests/tax-decimal.unit.test.js backend/tests/test-db-guard.unit.test.js backend/tests/security-headers-cors-proxy.unit.test.js backend/tests/migration-runner-transactions.unit.test.js backend/tests/health.test.js backend/tests/auth.test.js backend/tests/customer-crm.unit.test.js",
+    "backend:test:integration": "node --test --test-concurrency=1 backend/tests/auth.integration.test.js backend/tests/gst-credit-note.integration.test.js backend/tests/partial-refund-concurrency.integration.test.js backend/tests/cafe-operating-day.integration.test.js backend/tests/reports.integration.test.js backend/tests/audit-immutability-migration-035.test.js backend/tests/advanced-payment-management.integration.test.js backend/tests/inventory.integration.test.js backend/tests/checkout-outbox-and-kot-concurrency.integration.test.js backend/tests/change-payment-mode.integration.test.js backend/tests/payment-sync.integration.test.js backend/tests/table.integration.test.js backend/tests/parcel-kot.integration.test.js backend/tests/parcel-kot-payment-guard.integration.test.js backend/tests/incremental-kot.integration.test.js backend/tests/admin-device-registration.integration.test.js backend/tests/printer-operations-and-kot-controls.integration.test.js backend/tests/print-agent.integration.test.js backend/tests/print-agent-security.integration.test.js backend/tests/print-reliability-and-deduplication.integration.test.js backend/tests/security-audit-and-recovery.integration.test.js backend/tests/item-code.integration.test.js backend/tests/invoice-delete.integration.test.js backend/tests/customer-name-invoice.integration.test.js backend/tests/invoice-edit.integration.test.js backend/tests/phase3_3.integration.test.js backend/tests/phase3_4.integration.test.js backend/tests/phase3_5.integration.test.js backend/tests/phase3_6.integration.test.js backend/tests/phase3_7.integration.test.js backend/tests/customer-crm.integration.test.js",
+    "frontend:dev": "vite",
+    "frontend:build": "vite build",
+    "frontend:preview": "vite preview",
+    "frontend:test": "node --test --test-concurrency=1 frontend/tests/frontend.unit.test.js",
+    "test": "npm run backend:test && npm run frontend:test"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^16.4.7",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.4",
+    "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "jspdf": "^4.2.1",
+    "lucide-react": "0.460.0",
+    "pg": "^8.13.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.0",
+    "supertest": "^7.3.2",
+    "vite": "^8.3.8"
+  }
+}
