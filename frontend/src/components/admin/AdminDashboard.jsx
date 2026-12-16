@@ -6,6 +6,7 @@ import { ProductCategoryAdmin } from './ProductCategoryAdmin';
 import { TaxAdmin } from './TaxAdmin';
 import { UserAdmin } from './UserAdmin';
 import { CustomerAdmin } from './CustomerAdmin';
+import { LoyaltyAdmin } from './LoyaltyAdmin';
 import { InventoryAdmin } from './InventoryAdmin';
 import { PrinterAgentAdmin } from './PrinterAgentAdmin';
 import { TableGrid } from '../tables/TableGrid';
@@ -30,6 +31,7 @@ import {
   Clock3,
   CreditCard,
   FolderTree,
+  Gift,
   Landmark,
   LayoutGrid,
   LogOut,
@@ -74,7 +76,8 @@ const PAGE_META = {
   roles: { title: 'Roles & Permissions', desc: 'Role-based access permissions across modules.' },
   payments: { title: 'Payment History', desc: 'Settled payments by mode and cashier.' },
   refunds: { title: 'Refunds', desc: 'Refunded and voided invoices.' },
-  customers: { title: 'Customers', desc: 'Customer CRM profiles, mobile identities, and consents.' }
+  customers: { title: 'Customers', desc: 'Customer CRM profiles, mobile identities, and consents.' },
+  loyalty: { title: 'Loyalty & Rewards', desc: 'Configure streak duration, minimum spend, reward product, and points.' }
 };
 
 export function AdminDashboard({ onOpenSwitchCashier }) {
@@ -738,6 +741,17 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
               >
                 <span className="saas-nav-icon"><UserCheck className="ui-icon" aria-hidden="true" /></span>
                 <span className="saas-nav-text">Customers</span>
+              </button>
+            )}
+
+            {hasPermission('loyalty:read') && (
+              <button
+                type="button"
+                className={`saas-nav-item ${activeTab === 'loyalty' ? 'active' : ''}`}
+                onClick={() => handleSelectTab('loyalty')}
+              >
+                <span className="saas-nav-icon"><Gift className="ui-icon" aria-hidden="true" /></span>
+                <span className="saas-nav-text">Loyalty &amp; Rewards</span>
               </button>
             )}
 
@@ -2048,6 +2062,7 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
           {activeTab === 'company_settings' && <CompanyBrandAdmin />}
           {activeTab === 'users' && <UserAdmin />}
           {activeTab === 'customers' && hasPermission('customer:read') && <CustomerAdmin />}
+          {activeTab === 'loyalty' && hasPermission('loyalty:read') && <LoyaltyAdmin />}
           {activeTab === 'devices' && <PrinterAgentAdmin />}
           {activeTab === 'reports' && (
             <ReportsScreen

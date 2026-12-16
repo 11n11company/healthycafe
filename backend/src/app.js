@@ -31,6 +31,7 @@ const { createPrinterRouter } = require('./routes/printer.routes');
 const { createAuditRouter } = require('./routes/audit.routes');
 const { createBackupRouter } = require('./routes/backup.routes');
 const { createCustomerRouter } = require('./routes/customer.routes');
+const { createLoyaltyRouter } = require('./routes/loyalty.routes');
 const { apiRateLimiter } = require('./middleware/rate-limiter');
 const path = require('path');
 const fs = require('fs');
@@ -220,6 +221,9 @@ function createApp(options = {}) {
 
   const customerRouter = createCustomerRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/customers`, customerRouter);
+
+  const loyaltyRouter = createLoyaltyRouter({ dbPool: options.dbPool });
+  app.use(`${config.API_PREFIX}/loyalty`, loyaltyRouter);
 
   // 1. Static dashboard UI (standalone operational dashboard)
   const dashboardPublicDir = path.join(__dirname, '../../frontend/public/dashboard');

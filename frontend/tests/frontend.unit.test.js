@@ -2027,4 +2027,98 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(crmCode.includes('ReceiptModal') && crmCode.includes('api.billing.getInvoice'), 'Links to existing invoice details view');
     });
   });
+
+  // ==========================================================================
+  describe('Suite 37: Feature 04 — Admin Loyalty Program Customization', () => {
+    it('37.1 api.js exposes loyalty settings, programs, draft save, publish, and version history endpoints', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      assert.ok(apiCode.includes('loyalty: {'), 'api.loyalty namespace exists');
+      assert.ok(apiCode.includes("request('/loyalty/settings')"), 'Exposes getSettings');
+      assert.ok(apiCode.includes("request('/loyalty/programs', { method: 'POST'"), 'Exposes createProgram');
+      assert.ok(apiCode.includes('/publish'), 'Exposes publishProgram');
+      assert.ok(apiCode.includes('/versions'), 'Exposes listVersions');
+    });
+
+    it('37.2 loyaltyConfig validates rules, generates dynamic offer previews, computes diffs, and builds consistent payloads', async () => {
+      const {
+        DEFAULT_LOYALTY_FORM,
+        validateLoyaltyForm,
+        buildLoyaltyOfferPreview,
+        computeLoyaltyConfigDiff,
+        buildLoyaltySavePayload,
+        mapVersionToForm
+      } = await import('../src/utils/loyaltyConfig.js');
+
+      const sampleProducts = [{ id: 'prod-tea', name: 'Masala Tea', base_price: '40.00' }];
+
+      const validForm = {
+        ...DEFAULT_LOYALTY_FORM,
+        requiredStreakDays: 5,
+        minQualifyingSpend: '150.00',
+        rewardProductId: 'prod-tea',
+        pointsEnabled: true,
+        pointsSpendAmount: '100.00',
+        pointsEarnedPerUnit: 10
+      };
+      assert.strictEqual(validateLoyaltyForm(validForm).valid, true);
+
+      const preview = buildLoyaltyOfferPreview(validForm, sampleProducts);
+      assert.ok(preview.includes('5 consecutive qualifying purchase days'));
+      assert.ok(preview.includes('1 × free Masala Tea'));
+      assert.ok(preview.includes('10 loyalty points for every ₹100.00 spent'));
+
+      assert.strictEqual(validateLoyaltyForm({ ...validForm, requiredStreakDays: 1 }).valid, false);
+      assert.strictEqual(validateLoyaltyForm({ ...validForm, minQualifyingSpend: '-10' }).valid, false);
+      assert.strictEqual(validateLoyaltyForm({ ...validForm, rewardProductId: '' }).valid, false);
+      assert.strictEqual(validateLoyaltyForm({ ...validForm, rewardType: 'PERCENT_DISCOUNT', rewardDiscountPercent: '120' }).valid, false);
+
+      const published = {
+        program_name: 'HealthyCafe Loyalty Rewards',
+        streak_enabled: true,
+        required_streak_days: 3,
+        min_qualifying_spend: '0.00',
+        spend_evaluation_basis: 'PER_INVOICE',
+        missed_day_policy: 'RESET_STREAK',
+        is_repeatable: true,
+        reward_type: 'FREE_PRODUCT',
+        reward_product_id: 'prod-tea',
+        reward_quantity: 1,
+        reward_validity_days: 30,
+        points_enabled: false,
+        points_spend_amount: '100.00',
+        points_earned_per_unit: 10,
+        points_rounding_mode: 'FLOOR'
+      };
+      const diffs = computeLoyaltyConfigDiff(validForm, published);
+      assert.ok(diffs.some((d) => d.field === 'requiredStreakDays' && d.publishedValue === '3' && d.draftValue === '5'));
+
+      const mapped = mapVersionToForm(published);
+      assert.strictEqual(mapped.requiredStreakDays, 3);
+
+      const payload = buildLoyaltySavePayload(validForm);
+      assert.strictEqual(payload.rewardProductId, 'prod-tea');
+      assert.strictEqual(payload.rewardDiscountPercent, null);
+    });
+
+    it('37.3 LoyaltyAdmin and AdminDashboard enforce permissions, loading/error states, confirmation, and version history', () => {
+      const loyaltyCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyAdmin.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+
+      assert.ok(dashCode.includes("import { LoyaltyAdmin } from './LoyaltyAdmin';"));
+      assert.ok(dashCode.includes("hasPermission('loyalty:read')"));
+      assert.ok(dashCode.includes("activeTab === 'loyalty'"));
+
+      assert.ok(loyaltyCode.includes("hasPermission('loyalty:configure')"));
+      assert.ok(loyaltyCode.includes("hasPermission('loyalty:publish')"));
+      assert.ok(loyaltyCode.includes('Loading loyalty settings...'));
+      assert.ok(loyaltyCode.includes('Save Draft'));
+      assert.ok(loyaltyCode.includes('Publish Loyalty Configuration'));
+      assert.ok(loyaltyCode.includes('Configuration History'));
+      assert.ok(loyaltyCode.includes('publishLockRef'));
+      assert.ok(loyaltyCode.includes('Pending Differences'));
+      assert.ok(loyaltyCode.includes('effectiveFrom') && loyaltyCode.includes('SCHEDULED'));
+      assert.ok(loyaltyCode.includes('Enable loyalty program immediately upon publishing'));
+      assert.ok(loyaltyCode.includes('expectedUpdatedAt') || loyaltyCode.includes('loadedUpdatedAt'));
+    });
+  });
 });

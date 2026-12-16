@@ -1071,5 +1071,18 @@ export const api = {
       request(`/customers/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: { isActive } }),
     recordConsent: (id, payload) =>
       request(`/customers/${encodeURIComponent(id)}/consents`, { method: 'POST', body: payload })
+  },
+
+  // Admin Loyalty Program Customization (Feature 04)
+  loyalty: {
+    getSettings: () => request('/loyalty/settings'),
+    updateSettings: (payload) => request('/loyalty/settings', { method: 'PATCH', body: payload }),
+    listPrograms: () => request('/loyalty/programs'),
+    getProgram: (id) => request(`/loyalty/programs/${encodeURIComponent(id)}`),
+    createProgram: (payload) => request('/loyalty/programs', { method: 'POST', body: payload }),
+    saveDraft: (id, payload) => request(`/loyalty/programs/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+    publishProgram: (id, payload = {}) =>
+      request(`/loyalty/programs/${encodeURIComponent(id)}/publish`, { method: 'POST', body: payload }),
+    listVersions: (id) => request(`/loyalty/programs/${encodeURIComponent(id)}/versions`)
   }
 };
