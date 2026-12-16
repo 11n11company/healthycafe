@@ -215,6 +215,25 @@ async function processGatewayWebhook(payload) {
         [payment.invoice_id]
       );
 
+      // Feature 08: Consume any reserved loyalty reward inside savepoint so external captures never roll back
+      try {
+        await client.query('SAVEPOINT sp_webhook_reward_consume');
+        const { consumeRewardOnInvoiceSettlementTx } = require('./loyalty-redemption.service');
+        await consumeRewardOnInvoiceSettlementTx(client, {
+          companyId: payment.company_id,
+          invoiceId: payment.invoice_id,
+          actorType: 'WEBHOOK',
+          allowReconciliationFallback: true
+        });
+        await client.query('RELEASE SAVEPOINT sp_webhook_reward_consume');
+      } catch (rewErr) {
+        await client.query('ROLLBACK TO SAVEPOINT sp_webhook_reward_consume').catch(() => {});
+        logger.warn('Webhook reward consumption deferred to reconciliation', {
+          invoiceId: payment.invoice_id,
+          error: rewErr.message
+        });
+      }
+
       // Preserve settlement-time eligibility/configuration evidence and execute
       // points + streak processing inside a savepoint so external captures never roll back.
       if (payment.customer_id) {

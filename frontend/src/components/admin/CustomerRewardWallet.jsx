@@ -168,6 +168,18 @@ export function CustomerRewardWallet({ customer }) {
                       </td>
                       <td>
                         <Badge variant={badge.variant}>{badge.label}</Badge>
+                        {rw.redemption_status === 'RECONCILIATION_REQUIRED' && (
+                          <div style={{ fontSize: '0.72rem', color: '#B45309', marginTop: '0.2rem' }}>
+                            Reconciliation Required{rw.reconciliation_reason ? `: ${rw.reconciliation_reason}` : ''}
+                          </div>
+                        )}
+                        {rw.redeemed_at && (
+                          <div style={{ fontSize: '0.72rem', color: '#4B5563', marginTop: '0.2rem' }}>
+                            Redeemed {formatDateTime(rw.redeemed_at)}
+                            {rw.redeemed_invoice_number ? ` · ${rw.redeemed_invoice_number}` : ''}
+                            {rw.applied_benefit_amount ? ` (₹${Number(rw.applied_benefit_amount).toFixed(2)})` : ''}
+                          </div>
+                        )}
                         {rw.blocked_reason && (
                           <div style={{ fontSize: '0.72rem', color: '#B45309', marginTop: '0.2rem' }}>{rw.blocked_reason}</div>
                         )}

@@ -28,6 +28,9 @@ const {
   listCustomerRewards,
   getCustomerRewardDetail
 } = require('../services/loyalty-rewards.service');
+const {
+  listCheckoutEligibleRewards
+} = require('../services/loyalty-redemption.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
 const { customerLookupRateLimiter } = require('../middleware/rate-limiter');
@@ -301,6 +304,26 @@ function createCustomerRouter(dependencies = {}) {
         return res.status(200).json({
           success: true,
           data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/loyalty/checkout-rewards (Cashier-safe minimal lookup)
+  router.get(
+    '/:id/loyalty/checkout-rewards',
+    authenticate,
+    requirePermission('loyalty:redeem_rewards'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const data = await listCheckoutEligibleRewards(companyId, req.params.id, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
           meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
         });
       } catch (err) {

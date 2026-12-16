@@ -680,10 +680,12 @@ describe('Feature 07 — Customizable Reward Management & Automatic Reward Issua
     const migClient = await pool.connect();
     try {
       await migClient.query('BEGIN');
+      await migClient.query(readMig('047_create_loyalty_reward_redemption.down.sql'));
       await migClient.query(readMig('046_create_loyalty_rewards.down.sql'));
       const gone = await migClient.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'loyalty_customer_rewards'`);
       assert.equal(gone.rows.length, 0);
       await migClient.query(readMig('046_create_loyalty_rewards.up.sql'));
+      await migClient.query(readMig('047_create_loyalty_reward_redemption.up.sql'));
       const back = await migClient.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'loyalty_customer_rewards'`);
       assert.equal(back.rows.length, 1);
       await migClient.query('ROLLBACK');

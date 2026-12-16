@@ -6,6 +6,8 @@
 export const REWARD_STATUS_FILTERS = [
   { value: '', label: 'All Rewards' },
   { value: 'AVAILABLE', label: 'Available' },
+  { value: 'RESERVED', label: 'Reserved at Checkout' },
+  { value: 'REDEEMED', label: 'Redeemed' },
   { value: 'FULFILLED', label: 'Fulfilled (Bonus Points)' },
   { value: 'BLOCKED', label: 'Blocked / Attention' },
   { value: 'EXPIRED', label: 'Expired' },
@@ -34,6 +36,10 @@ export function getRewardStatusBadge(reward) {
   switch (status) {
     case 'AVAILABLE':
       return { label: 'Available', variant: 'success' };
+    case 'RESERVED':
+      return { label: 'Reserved', variant: 'warning' };
+    case 'REDEEMED':
+      return { label: 'Redeemed', variant: 'neutral' };
     case 'FULFILLED':
       return { label: 'Points Credited', variant: 'success' };
     case 'BLOCKED':
@@ -57,6 +63,10 @@ export function getAchievementRewardStatusPresentation(achievement) {
   switch (eff) {
     case 'AVAILABLE':
       return { label: 'Reward issued', variant: 'success' };
+    case 'RESERVED':
+      return { label: 'Reserved at checkout', variant: 'warning' };
+    case 'REDEEMED':
+      return { label: 'Reward redeemed', variant: 'neutral' };
     case 'FULFILLED':
       return { label: 'Points credited', variant: 'success' };
     case 'BLOCKED':

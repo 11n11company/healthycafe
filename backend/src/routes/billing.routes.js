@@ -7,6 +7,7 @@
 const express = require('express');
 const billingService = require('../services/billing.service');
 const creditNoteService = require('../services/credit-note.service');
+const loyaltyRedemptionService = require('../services/loyalty-redemption.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, authorizeRoles } = require('../middleware/authorize');
 const { pool: defaultPool } = require('../config/database');
@@ -30,6 +31,17 @@ function createBillingRouter(dependencies = {}) {
 
       try {
         const companyId = req.tenant.companyId;
+        const requestedRewardId = req.body?.rewardId || req.body?.reward_id;
+        if (requestedRewardId) {
+          const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+          if (req.user?.role !== 'ADMIN' && !perms.includes('loyalty:redeem_rewards')) {
+            return res.status(403).json({
+              success: false,
+              error: { code: 'FORBIDDEN', message: 'Missing permission: loyalty:redeem_rewards' },
+              meta: { timestamp, requestId }
+            });
+          }
+        }
         const result = await billingService.calculateCartPreview(companyId, req.body);
 
         return res.status(200).json({
@@ -66,6 +78,16 @@ function createBillingRouter(dependencies = {}) {
       try {
         const companyId = req.tenant.companyId;
         const userId = req.user.id;
+        if (req.body?.rewardId || req.body?.reward_id) {
+          const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+          if (req.user?.role !== 'ADMIN' && !perms.includes('loyalty:redeem_rewards')) {
+            return res.status(403).json({
+              success: false,
+              error: { code: 'FORBIDDEN', message: 'Missing permission: loyalty:redeem_rewards' },
+              meta: { timestamp, requestId }
+            });
+          }
+        }
         const invoice = await billingService.createInvoice(companyId, userId, req.body, idempotencyKey);
 
         return res.status(201).json({
@@ -940,6 +962,82 @@ function createBillingRouter(dependencies = {}) {
           return res.status(err.statusCode).json({
             success: false,
             error: { code: err.code || 'ORPHAN_ERROR', message: err.message },
+            meta: { timestamp, requestId }
+          });
+        }
+        return next(err);
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/billing/rewards/reserve
+   * Reserves an eligible loyalty reward atomically for an active checkout session.
+   */
+  router.post(
+    '/rewards/reserve',
+    authenticate,
+    requirePermission('loyalty:redeem_rewards'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const idemKey = req.get('x-idempotency-key') || req.body?.idempotencyKey || null;
+        const data = await loyaltyRedemptionService.reserveReward(companyId, userId, req.body || {}, idemKey, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp, requestId }
+        });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({
+            success: false,
+            error: { code: err.code || 'REWARD_RESERVATION_ERROR', message: err.message },
+            meta: { timestamp, requestId }
+          });
+        }
+        return next(err);
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/billing/rewards/release
+   * Releases an active reward reservation safely.
+   */
+  router.post(
+    '/rewards/release',
+    authenticate,
+    requirePermission('loyalty:redeem_rewards'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const redemptionId = req.body?.redemptionId || req.body?.redemption_id;
+        const reason = req.body?.reason || 'Released by cashier at checkout';
+        const data = await loyaltyRedemptionService.releaseRewardReservation(
+          companyId,
+          redemptionId,
+          userId,
+          reason,
+          dbPool,
+          req.user?.role || null
+        );
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp, requestId }
+        });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({
+            success: false,
+            error: { code: err.code || 'REWARD_RELEASE_ERROR', message: err.message },
             meta: { timestamp, requestId }
           });
         }

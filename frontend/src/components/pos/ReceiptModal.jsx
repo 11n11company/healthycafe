@@ -214,6 +214,19 @@ export function ReceiptContent({ invoice, company, isReprint: forceReprint = und
           </div>
         )}
 
+        {invoice.loyalty_reward_snapshot && (
+          <div className="receipt-totals-row" style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+            <span>
+              Loyalty Reward ({invoice.loyalty_reward_snapshot.display_name || invoice.loyalty_reward_snapshot.reward_type}):
+            </span>
+            <span>
+              {Number(invoice.loyalty_reward_snapshot.applied_benefit_amount || 0) > 0
+                ? `-₹${Number(invoice.loyalty_reward_snapshot.applied_benefit_amount).toFixed(2)}`
+                : 'Applied'}
+            </span>
+          </div>
+        )}
+
         {cgstAmount > 0 && (
           <div className="receipt-totals-row">
             <span>CGST Amount:</span>

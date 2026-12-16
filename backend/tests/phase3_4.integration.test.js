@@ -375,7 +375,7 @@ describe('Phase 3.4 — Cashier PIN Authentication & Quick Switching Tests', () 
       assert.strictEqual(res.body.data.user.role.code, 'CASHIER');
       const basePerms = res.body.data.user.permissions.filter(p => !p.startsWith('tax:') && !p.startsWith('table:') && !p.startsWith('kot:') && !p.startsWith('orders:') && !p.startsWith('customer:'));
       assert.deepStrictEqual(basePerms, [
-        'brand:read', 'order:create', 'order:read', 'order:update', 'product:read'
+        'brand:read', 'order:create', 'order:read', 'order:update', 'product:read', 'loyalty:redeem_rewards'
       ]);
 
       const newBobToken = res.body.data.token;

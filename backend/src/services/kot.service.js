@@ -1196,6 +1196,9 @@ async function verifyParcelKotDispatched(companyId, payload = {}, existingClient
     }
 
     for (const item of items) {
+      if (item.isLoyaltyReward || item.is_loyalty_reward) {
+        continue;
+      }
       let itemName = item.itemName || item.item_name_snapshot || item.name;
       let isKitchen = item.isKitchenItem ?? item.is_kitchen_item_snapshot ?? item.is_kitchen_item;
 
@@ -1472,10 +1475,101 @@ async function listOrderCancellations(companyId, { userId, userRole, limit = 50 
   return res.rows;
 }
 
+/**
+ * Dispatches an idempotent KOT for any kitchen-eligible complimentary loyalty reward items
+ * attached to a settled invoice. Non-kitchen items produce no KOT.
+ */
+async function dispatchLoyaltyRewardKotTx(client, { companyId, invoiceId, userId = null }) {
+  const existing = await client.query(
+    `SELECT id, kot_number FROM kots
+     WHERE company_id = $1 AND invoice_id = $2 AND kot_number LIKE 'KOT-RWD-%'
+     LIMIT 1`,
+    [companyId, invoiceId]
+  );
+  if (existing.rows.length > 0) {
+    return { idempotentHit: true, kotId: existing.rows[0].id, kotNumber: existing.rows[0].kot_number };
+  }
+
+  const rewItemsRes = await client.query(
+    `SELECT ii.id AS invoice_item_id, ii.product_id, ii.brand_id, ii.brand_name_snapshot, ii.item_name_snapshot, ii.quantity,
+            i.invoice_number, i.order_type, i.parcel_order_number, i.cashier_id,
+            i.table_number_snapshot, i.cashier_name_snapshot
+     FROM invoice_items ii
+     JOIN invoices i ON i.id = ii.invoice_id AND i.company_id = ii.company_id
+     WHERE ii.invoice_id = $1 AND ii.company_id = $2
+       AND ii.is_loyalty_reward = TRUE AND ii.is_kitchen_item_snapshot = TRUE`,
+    [invoiceId, companyId]
+  );
+  if (rewItemsRes.rows.length === 0) return null;
+
+  const first = rewItemsRes.rows[0];
+  const kotId = crypto.randomUUID();
+  const kotNumber = `KOT-RWD-${String(first.invoice_number || invoiceId).slice(-8)}`;
+
+  await client.query(
+    `INSERT INTO kots (
+       id, company_id, invoice_id, kot_number, cashier_id, is_reprint, reprint_count,
+       order_type, parcel_order_number, table_number_snapshot, batch_number, status
+     ) VALUES ($1, $2, $3, $4, $5, FALSE, 0, $6, $7, $8, 1, 'ACTIVE')`,
+    [
+      kotId,
+      companyId,
+      invoiceId,
+      kotNumber,
+      userId || first.cashier_id,
+      first.order_type || 'PARCEL',
+      first.parcel_order_number || null,
+      first.table_number_snapshot || null
+    ]
+  );
+
+  const kotItemsForPrint = [];
+  for (const row of rewItemsRes.rows) {
+    await client.query(
+      `INSERT INTO kot_items (
+         id, kot_id, invoice_item_id, brand_id, brand_name_snapshot,
+         item_name_snapshot, quantity, preparation_notes
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'Loyalty Reward')`,
+      [crypto.randomUUID(), kotId, row.invoice_item_id, row.brand_id, row.brand_name_snapshot, row.item_name_snapshot, row.quantity]
+    );
+    kotItemsForPrint.push({
+      productId: row.product_id,
+      brandId: row.brand_id,
+      brandName: row.brand_name_snapshot,
+      itemName: row.item_name_snapshot,
+      quantity: row.quantity,
+      notes: 'Loyalty Reward'
+    });
+  }
+
+  try {
+    await client.query('SAVEPOINT sp_reward_kot_print');
+    await dispatchKotToKitchenPrinters(client, {
+      companyId,
+      kotId,
+      kotNumber,
+      orderType: first.order_type || 'PARCEL',
+      parcelOrderNumber: first.parcel_order_number || null,
+      tableNumber: first.table_number_snapshot || null,
+      cashierName: first.cashier_name_snapshot || 'Cashier',
+      invoiceNumber: first.invoice_number,
+      watermark: 'LOYALTY REWARD',
+      items: kotItemsForPrint,
+      createdBy: userId
+    });
+    await client.query('RELEASE SAVEPOINT sp_reward_kot_print');
+  } catch (err) {
+    await client.query('ROLLBACK TO SAVEPOINT sp_reward_kot_print').catch(() => {});
+  }
+
+  return { kotId, kotNumber, itemCount: kotItemsForPrint.length };
+}
+
 module.exports = {
   createKotForInvoice,
   createParcelKot,
   verifyParcelKotDispatched,
+  dispatchLoyaltyRewardKotTx,
   reprintKot,
   cancelKot,
   getKotForInvoice,

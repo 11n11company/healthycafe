@@ -468,6 +468,70 @@ async function reconcileRewardForAchievementTx(client, {
       return { idempotentHit: true, rewardId: reward.id, status: 'REVOKED' };
     }
 
+    if (reward.status === 'REDEEMED') {
+      const recReason = reason
+        ? `Achievement revoked after redemption: ${String(reason).slice(0, 220)}`
+        : 'Underlying streak achievement revoked after reward was already redeemed';
+
+      await client.query(
+        `UPDATE loyalty_reward_redemptions
+         SET status = 'RECONCILIATION_REQUIRED',
+             reconciliation_reason = $1,
+             updated_at = clock_timestamp()
+         WHERE company_id = $2 AND reward_id = $3 AND status = 'REDEEMED'`,
+        [recReason.slice(0, 300), companyId, reward.id]
+      );
+
+      await appendRewardEventTx(client, {
+        companyId,
+        rewardId: reward.id,
+        achievementId,
+        customerId: reward.customer_id,
+        eventType: 'REDEMPTION_RECONCILIATION_REQUIRED',
+        reason: recReason,
+        actorType,
+        actorUserId
+      });
+
+      await recordAuditEventTx(client, {
+        companyId,
+        userId: actorUserId,
+        action: 'LOYALTY_REWARD_RECONCILIATION_REQUIRED',
+        entityType: 'LOYALTY_REWARD',
+        entityId: reward.id,
+        newValues: {
+          customer_id: reward.customer_id,
+          achievement_id: achievementId,
+          redeemed_invoice_id: reward.redeemed_invoice_id || null,
+          reason: recReason
+        }
+      });
+
+      return { rewardId: reward.id, status: 'REDEEMED', reconciliationRequired: true };
+    }
+
+    if (reward.status === 'RESERVED') {
+      await client.query(
+        `UPDATE loyalty_reward_redemptions
+         SET status = 'RELEASED',
+             released_at = clock_timestamp(),
+             reversal_reason = 'Underlying streak achievement revoked',
+             updated_at = clock_timestamp()
+         WHERE company_id = $1 AND reward_id = $2 AND status = 'RESERVED'`,
+        [companyId, reward.id]
+      );
+      await appendRewardEventTx(client, {
+        companyId,
+        rewardId: reward.id,
+        achievementId,
+        customerId: reward.customer_id,
+        eventType: 'RESERVATION_RELEASED',
+        reason: 'Reservation released because underlying achievement was revoked',
+        actorType,
+        actorUserId
+      });
+    }
+
     let nextSeq = Number(reward.bonus_transition_seq || 0);
     if (reward.reward_type === 'BONUS_POINTS' && reward.status === 'FULFILLED') {
       const bonusPoints = Number(reward.reward_bonus_points || 0);
@@ -890,6 +954,15 @@ function formatRewardRow(row) {
     blocked_reason: row.blocked_reason || null,
     revoked_reason: row.revoked_reason || null,
     revoked_at: row.revoked_at || null,
+    redeemed_at: row.redeemed_at || null,
+    redeemed_invoice_id: row.redeemed_invoice_id || null,
+    redeemed_invoice_number: row.redeemed_invoice_number || null,
+    applied_benefit_amount: row.applied_benefit_amount !== null && row.applied_benefit_amount !== undefined
+      ? String(row.applied_benefit_amount)
+      : null,
+    redemption_id: row.redemption_id || null,
+    redemption_status: row.redemption_status || null,
+    reconciliation_reason: row.reconciliation_reason || null,
     created_at: row.created_at
   };
 }
@@ -931,9 +1004,19 @@ async function listCustomerRewards(companyId, customerId, query = {}, dbPool = p
   );
 
   const rowsRes = await dbPool.query(
-    `SELECT r.*, v.program_name, v.version_number
+    `SELECT r.*, v.program_name, v.version_number,
+            inv.invoice_number AS redeemed_invoice_number,
+            red.applied_benefit_amount, red.status AS redemption_status, red.reconciliation_reason
      FROM loyalty_customer_rewards r
      JOIN loyalty_program_versions v ON v.id = r.program_version_id AND v.company_id = r.company_id
+     LEFT JOIN invoices inv ON inv.id = r.redeemed_invoice_id AND inv.company_id = r.company_id
+     LEFT JOIN LATERAL (
+       SELECT id AS redemption_id, applied_benefit_amount, status, reconciliation_reason
+       FROM loyalty_reward_redemptions
+       WHERE company_id = r.company_id AND reward_id = r.id
+       ORDER BY created_at DESC
+       LIMIT 1
+     ) red ON TRUE
      WHERE r.company_id = $1 AND r.customer_id = $2 ${statusCondition}
      ORDER BY r.created_at DESC, r.id DESC
      LIMIT $3 OFFSET $4`,
@@ -958,6 +1041,10 @@ function buildEffectiveStatusSqlFilter(rawStatus) {
       return "AND r.status = 'AVAILABLE' AND (r.expires_at IS NULL OR r.expires_at > clock_timestamp())";
     case 'EXPIRED':
       return "AND r.status = 'AVAILABLE' AND r.expires_at IS NOT NULL AND r.expires_at <= clock_timestamp()";
+    case 'RESERVED':
+      return "AND r.status = 'RESERVED'";
+    case 'REDEEMED':
+      return "AND r.status = 'REDEEMED'";
     case 'FULFILLED':
       return "AND r.status = 'FULFILLED'";
     case 'BLOCKED':
@@ -1025,6 +1112,8 @@ async function listAdminLoyaltyRewards(companyId, query = {}, dbPool = pool) {
     `SELECT
        COUNT(*)::int AS total_rewards,
        COUNT(*) FILTER (WHERE status = 'AVAILABLE' AND (expires_at IS NULL OR expires_at > clock_timestamp()))::int AS available_rewards,
+       COUNT(*) FILTER (WHERE status = 'RESERVED')::int AS reserved_rewards,
+       COUNT(*) FILTER (WHERE status = 'REDEEMED')::int AS redeemed_rewards,
        COUNT(*) FILTER (WHERE status = 'AVAILABLE' AND expires_at IS NOT NULL AND expires_at <= clock_timestamp())::int AS expired_rewards,
        COUNT(*) FILTER (WHERE status = 'FULFILLED')::int AS fulfilled_bonus_rewards,
        COUNT(*) FILTER (WHERE status = 'BLOCKED')::int AS blocked_rewards,
@@ -1043,10 +1132,20 @@ async function listAdminLoyaltyRewards(companyId, query = {}, dbPool = pool) {
   const total = countRes.rows[0]?.total || 0;
 
   const rowsRes = await dbPool.query(
-    `SELECT r.*, v.program_name, v.version_number, c.full_name AS customer_name, c.phone_e164 AS customer_phone
+    `SELECT r.*, v.program_name, v.version_number, c.full_name AS customer_name, c.phone_e164 AS customer_phone,
+            inv.invoice_number AS redeemed_invoice_number,
+            red.applied_benefit_amount, red.status AS redemption_status, red.reconciliation_reason
      FROM loyalty_customer_rewards r
      JOIN loyalty_program_versions v ON v.id = r.program_version_id AND v.company_id = r.company_id
      JOIN customers c ON c.id = r.customer_id AND c.company_id = r.company_id
+     LEFT JOIN invoices inv ON inv.id = r.redeemed_invoice_id AND inv.company_id = r.company_id
+     LEFT JOIN LATERAL (
+       SELECT id AS redemption_id, applied_benefit_amount, status, reconciliation_reason
+       FROM loyalty_reward_redemptions
+       WHERE company_id = r.company_id AND reward_id = r.id
+       ORDER BY created_at DESC
+       LIMIT 1
+     ) red ON TRUE
      WHERE r.company_id = $1 ${statusCondition}
      ORDER BY r.created_at DESC, r.id DESC
      LIMIT $2 OFFSET $3`,

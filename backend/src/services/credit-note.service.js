@@ -16,6 +16,7 @@ const { recordAuditEventTx } = require('./audit.service');
 const { paiseToString, stringToPaise, roundDiv } = require('../utils/tax-decimal');
 const { reconcileInvoicePointsTx } = require('./loyalty-points.service');
 const { reconcileStreakForInvoiceTx } = require('./loyalty-streak.service');
+const { reconcileRewardForInvoiceLifecycleTx } = require('./loyalty-redemption.service');
 
 class CreditNoteError extends Error {
   constructor(message, code, statusCode = 400) {
@@ -517,6 +518,13 @@ async function issueCreditNote(companyId, userId, invoiceId, payload, idempotenc
       companyId,
       invoiceId,
       transactionType: 'CREDIT_NOTE_REVERSAL',
+      userId,
+      reason: reason.trim()
+    });
+    await reconcileRewardForInvoiceLifecycleTx(client, {
+      companyId,
+      invoiceId,
+      actionType: 'CREDIT_NOTE',
       userId,
       reason: reason.trim()
     });

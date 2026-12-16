@@ -973,7 +973,7 @@ async function reopenTableOrder(companyId, sessionId, userId, dbPool = pool) {
  * Atomically creates and settles the invoice, records payments, deducts inventory stock,
  * marks table session as COMPLETED, and safely sets table status back to AVAILABLE!
  */
-async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, idempotencyKey, counterCode = 'COUNTER-01', customerName, customer_name, customerId, customer_id }) {
+async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, idempotencyKey, counterCode = 'COUNTER-01', customerName, customer_name, customerId, customer_id, rewardId, reward_id }) {
   const client = await pool.connect();
 
   try {
@@ -1013,7 +1013,9 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
       throw new TableError('Cannot checkout an empty table order with 0 items.', 'EMPTY_ORDER', 400);
     }
 
-    if (!tenders || !Array.isArray(tenders) || tenders.length === 0) {
+    const resolvedRewardId = rewardId !== undefined ? rewardId : reward_id;
+    const hasReward = Boolean(resolvedRewardId);
+    if ((!tenders || !Array.isArray(tenders) || tenders.length === 0) && !hasReward) {
       throw new TableError('Payment tenders are required to complete table checkout.', 'PAYMENT_TENDERS_REQUIRED', 400);
     }
 
@@ -1035,6 +1037,7 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
       counterCode,
       customerId: resolvedCustomerId,
       customerName: customerName || customer_name || null,
+      rewardId: resolvedRewardId || null,
       notes: `Dine-In Settlement: ${session.table_name}`
     };
 

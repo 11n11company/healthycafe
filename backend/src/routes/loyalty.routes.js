@@ -20,6 +20,7 @@ const {
   retryRewardIssuance,
   retryQueueEntry
 } = require('../services/loyalty-rewards.service');
+const { resolveRedemptionReconciliation } = require('../services/loyalty-redemption.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
 
@@ -217,6 +218,34 @@ function createLoyaltyRouter(dependencies = {}) {
       try {
         const companyId = req.tenant.companyId;
         const data = await listAdminLoyaltyRewards(companyId, req.query || {}, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/loyalty/rewards/redemptions/:redemptionId/resolve
+  router.post(
+    '/rewards/redemptions/:redemptionId/resolve',
+    authenticate,
+    requirePermission('loyalty:manage_rewards'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const data = await resolveRedemptionReconciliation(
+          companyId,
+          req.params.redemptionId,
+          userId,
+          req.body || {},
+          dbPool
+        );
         return res.status(200).json({
           success: true,
           data,

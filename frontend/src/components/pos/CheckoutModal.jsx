@@ -10,6 +10,12 @@ import {
   createInitialCustomerCheckoutState,
   checkoutCustomerReducer
 } from '../../utils/checkoutCustomer';
+import {
+  createInitialCheckoutRewardState,
+  checkoutRewardReducer,
+  isZeroPayableWithReward,
+  formatCheckoutRewardSummary
+} from '../../utils/checkoutReward';
 
 /**
  * Pixel-accurate SVG icons conforming to 8it Cafe Complete Payment modal design
@@ -102,7 +108,15 @@ export function CheckoutModal({
   orderType = 'PARCEL',
   parcelOrderNumber = null
 }) {
-  const grandTotal = Number(calculation?.grandTotal || 0);
+  const [rewardState, dispatchReward] = useReducer(
+    checkoutRewardReducer,
+    undefined,
+    createInitialCheckoutRewardState
+  );
+  const rewardSeqRef = useRef(0);
+  const effectiveCalculation = rewardState.quotedCalculation || calculation;
+  const grandTotal = Number(effectiveCalculation?.grandTotal || 0);
+  const isZeroPayable = isZeroPayableWithReward(effectiveCalculation, rewardState.selectedRewardId);
 
   const [isSplitMode, setIsSplitMode] = useState(false);
   const [splitRows, setSplitRows] = useState([]);
@@ -140,6 +154,8 @@ export function CheckoutModal({
       lookupSeqRef.current += 1;
       registerLockRef.current = false;
       dispatchCustomer({ type: 'RESET' });
+      rewardSeqRef.current += 1;
+      dispatchReward({ type: 'RESET' });
       setPaymentMethod('CASH');
       setUpiRef('');
       setCardRef('');
@@ -280,6 +296,60 @@ export function CheckoutModal({
     lookupSeqRef.current += 1;
     registerLockRef.current = false;
     dispatchCustomer({ type: 'CLEAR_CUSTOMER' });
+    rewardSeqRef.current += 1;
+    dispatchReward({ type: 'RESET' });
+  };
+
+  useEffect(() => {
+    const selectedId = custState.selectedCustomer?.id;
+    const seq = ++rewardSeqRef.current;
+    if (!isOpen || !selectedId) {
+      dispatchReward({ type: 'RESET' });
+      return;
+    }
+    dispatchReward({ type: 'LOAD_START' });
+    api.customers.getCheckoutRewards(selectedId)
+      .then((res) => {
+        if (seq !== rewardSeqRef.current) return;
+        const payload = res?.data || res;
+        dispatchReward({ type: 'LOAD_SUCCESS', rewards: payload?.items || [] });
+      })
+      .catch((err) => {
+        if (seq !== rewardSeqRef.current) return;
+        dispatchReward({ type: 'LOAD_ERROR', error: err?.message || 'Unable to load customer rewards.' });
+      });
+  }, [isOpen, custState.selectedCustomer?.id]);
+
+  const handleSelectReward = async (reward) => {
+    if (!custState.selectedCustomer?.id || !reward?.id) return;
+    if (rewardState.selectedRewardId === reward.id) {
+      dispatchReward({ type: 'CLEAR_SELECTION' });
+      return;
+    }
+    const seq = ++rewardSeqRef.current;
+    dispatchReward({ type: 'QUOTE_START', rewardId: reward.id });
+    try {
+      const itemsPayload = cartItems.map((item) => ({
+        productId: item.product.id,
+        quantity: item.quantity,
+        discountAmount: item.discountAmount || 0
+      }));
+      const res = await api.billing.calculateCartPreview(itemsPayload, null, {
+        customerId: custState.selectedCustomer.id,
+        rewardId: reward.id
+      });
+      if (seq !== rewardSeqRef.current) return;
+      const calcData = res?.data || res;
+      dispatchReward({ type: 'QUOTE_SUCCESS', rewardId: reward.id, calculation: calcData });
+    } catch (err) {
+      if (seq !== rewardSeqRef.current) return;
+      dispatchReward({ type: 'QUOTE_ERROR', error: err?.message || 'Reward cannot be applied to this order.' });
+    }
+  };
+
+  const handleRemoveReward = () => {
+    rewardSeqRef.current += 1;
+    dispatchReward({ type: 'CLEAR_SELECTION' });
   };
 
   // Single cash change calculation
@@ -358,7 +428,9 @@ export function CheckoutModal({
 
       let tenders = [];
 
-      if (isSplitMode) {
+      if (isZeroPayable) {
+        tenders = [];
+      } else if (isSplitMode) {
         if (!isSplitBalanced) {
           throw new Error(`Split tender total (${formatINR(splitAllocated)}) must match invoice total (${formatINR(grandTotal)}). Difference: ${formatINR(Math.abs(splitRemaining))}`);
         }
@@ -419,6 +491,7 @@ export function CheckoutModal({
       const cleanCustomerName = customerName.trim() || null;
       const { customerId: selectedCustomerId, customerName: resolvedCustomerName } =
         buildCheckoutCustomerFields(custState.selectedCustomer, cleanCustomerName);
+      const selectedRewardId = rewardState.selectedRewardId || null;
 
       // If checking out an active table dining session
       if (activeTableSessionId) {
@@ -427,6 +500,7 @@ export function CheckoutModal({
           {
             tenders,
             ...(selectedCustomerId ? { customerId: selectedCustomerId } : {}),
+            ...(selectedRewardId ? { rewardId: selectedRewardId } : {}),
             customerName: resolvedCustomerName
           },
           idempotencyKey
@@ -459,6 +533,7 @@ export function CheckoutModal({
             orderType: orderType || 'PARCEL',
             parcelOrderNumber: parcelOrderNumber || null,
             ...(selectedCustomerId ? { customerId: selectedCustomerId } : {}),
+            ...(selectedRewardId ? { rewardId: selectedRewardId } : {}),
             customerName: resolvedCustomerName
           },
           idempotencyKey
@@ -534,9 +609,10 @@ export function CheckoutModal({
     loading ||
     isSendingKot ||
     kotDispatchRequired ||
+    rewardState.quoting ||
     hasUnresolvedCustomerState ||
-    (!isSplitMode && paymentMethod === 'CASH' && isCashInsufficient) ||
-    (isSplitMode && (!isSplitBalanced || hasInvalidSplitAmount || hasCashShortageInSplit));
+    (!isZeroPayable && !isSplitMode && paymentMethod === 'CASH' && isCashInsufficient) ||
+    (!isZeroPayable && isSplitMode && (!isSplitBalanced || hasInvalidSplitAmount || hasCashShortageInSplit));
 
   const PAYMENT_MODES = [
     { id: 'CASH', label: 'Cash', icon: CashNotesIcon },
@@ -1023,6 +1099,97 @@ export function CheckoutModal({
             </>
           )}
         </div>
+
+        {/* Loyalty Rewards Selector (only when a registered customer is selected) */}
+        {custState.selectedCustomer && (
+          <div
+            className="checkout-rewards-panel"
+            style={{
+              marginBottom: '14px',
+              padding: '12px',
+              borderRadius: '10px',
+              border: '1px solid #D1FAE5',
+              backgroundColor: '#F0FDF4'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#065F46' }}>
+                Loyalty Rewards
+              </span>
+              {rewardState.selectedRewardId && (
+                <button
+                  type="button"
+                  onClick={handleRemoveReward}
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    color: '#065F46',
+                    background: '#FFFFFF',
+                    border: '1px solid #A7F3D0',
+                    borderRadius: '6px',
+                    padding: '2px 8px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Remove Reward
+                </button>
+              )}
+            </div>
+            {rewardState.loading ? (
+              <div style={{ fontSize: '0.78rem', color: '#047857' }}>Checking eligible rewards...</div>
+            ) : rewardState.error ? (
+              <div style={{ fontSize: '0.78rem', color: '#B91C1C', marginBottom: '4px' }}>{rewardState.error}</div>
+            ) : null}
+            {!rewardState.loading && rewardState.rewards.length === 0 && !rewardState.error && (
+              <div style={{ fontSize: '0.78rem', color: '#475569' }}>No rewards available for this customer.</div>
+            )}
+            {rewardState.rewards.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {rewardState.rewards.map((rw) => {
+                  const isSelected = rewardState.selectedRewardId === rw.id;
+                  return (
+                    <button
+                      key={rw.id}
+                      type="button"
+                      disabled={!rw.is_redeemable || rewardState.quoting}
+                      onClick={() => handleSelectReward(rw)}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        border: isSelected ? '2px solid #059669' : '1px solid #CBD5E1',
+                        background: isSelected ? '#ECFDF5' : (rw.is_redeemable ? '#FFFFFF' : '#F1F5F9'),
+                        opacity: rw.is_redeemable ? 1 : 0.65,
+                        cursor: rw.is_redeemable ? 'pointer' : 'not-allowed',
+                        textAlign: 'left',
+                        width: '100%'
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0F172A' }}>
+                          {formatCheckoutRewardSummary(rw)}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: '#475569' }}>
+                          {rw.program_name} · {rw.is_redeemable ? (rw.expires_at ? `Exp ${new Date(rw.expires_at).toLocaleDateString('en-IN')}` : 'Available') : (rw.rejection_reason || rw.effective_availability)}
+                        </div>
+                      </div>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: isSelected ? '#059669' : '#334155' }}>
+                        {isSelected ? 'Applied ✓' : (rw.is_redeemable ? 'Apply' : rw.effective_availability)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {effectiveCalculation?.appliedReward && (
+              <div style={{ marginTop: '8px', fontSize: '0.78rem', fontWeight: 600, color: '#065F46' }}>
+                Applied: {effectiveCalculation.appliedReward.displayName} (Benefit {formatINR(effectiveCalculation.appliedReward.appliedBenefitAmount)})
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Payment mode toggle: Single vs Split */}
         <div className="pay-mode-toggle" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '16px' }}>

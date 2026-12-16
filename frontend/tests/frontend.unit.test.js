@@ -2246,4 +2246,66 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(loyaltyCode.includes('LoyaltyRewardsMonitor'), 'LoyaltyAdmin mounts LoyaltyRewardsMonitor');
     });
   });
+
+  describe('Suite 41: Feature 08 — POS Reward Redemption UI & Helpers', () => {
+    it('41.1 api.js exposes checkout reward lookup, quote extras, reserve, and release endpoints', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      assert.ok(apiCode.includes('getCheckoutRewards:') && apiCode.includes('/loyalty/checkout-rewards'));
+      assert.ok(apiCode.includes('reserveReward:') && apiCode.includes('/billing/rewards/reserve'));
+      assert.ok(apiCode.includes('releaseReward:') && apiCode.includes('/billing/rewards/release'));
+    });
+
+    it('41.2 checkoutRewardReducer handles loading, quote, stale/error reset, zero-payable detection, and summaries', async () => {
+      const {
+        createInitialCheckoutRewardState,
+        checkoutRewardReducer,
+        isZeroPayableWithReward,
+        formatCheckoutRewardSummary
+      } = await import('../src/utils/checkoutReward.js');
+
+      let state = createInitialCheckoutRewardState();
+      state = checkoutRewardReducer(state, { type: 'LOAD_START' });
+      assert.strictEqual(state.loading, true);
+
+      state = checkoutRewardReducer(state, {
+        type: 'LOAD_SUCCESS',
+        rewards: [{ id: 'r1', reward_type: 'FREE_PRODUCT', reward_quantity: 1, reward_product_name: 'Coffee' }]
+      });
+      assert.strictEqual(state.loading, false);
+      assert.strictEqual(state.rewards.length, 1);
+
+      state = checkoutRewardReducer(state, { type: 'QUOTE_START', rewardId: 'r1' });
+      assert.strictEqual(state.quoting, true);
+      state = checkoutRewardReducer(state, {
+        type: 'QUOTE_SUCCESS',
+        rewardId: 'r1',
+        calculation: { grandTotal: '0.00' }
+      });
+      assert.strictEqual(isZeroPayableWithReward(state.quotedCalculation, state.selectedRewardId), true);
+      assert.strictEqual(formatCheckoutRewardSummary({ reward_type: 'FIXED_DISCOUNT', reward_discount_amount: '50' }), '₹50.00 Off');
+
+      state = checkoutRewardReducer(state, { type: 'QUOTE_ERROR', error: 'REWARD_RESERVED' });
+      assert.strictEqual(state.selectedRewardId, null);
+      assert.strictEqual(state.error, 'REWARD_RESERVED');
+
+      state = checkoutRewardReducer(state, { type: 'RESET' });
+      assert.strictEqual(state.rewards.length, 0);
+      assert.strictEqual(state.selectedRewardId, null);
+    });
+
+    it('41.3 CheckoutModal, ReceiptModal, and Wallet/Monitor integrate redemption states safely', () => {
+      const checkoutCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/CheckoutModal.jsx'), 'utf8');
+      const receiptCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/ReceiptModal.jsx'), 'utf8');
+      const walletCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerRewardWallet.jsx'), 'utf8');
+      const monitorCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyRewardsMonitor.jsx'), 'utf8');
+
+      assert.ok(checkoutCode.includes('checkoutRewardReducer') && checkoutCode.includes('getCheckoutRewards'));
+      assert.ok(checkoutCode.includes('Remove Reward') && checkoutCode.includes('rewardSeqRef'));
+      assert.ok(checkoutCode.includes('isZeroPayable'));
+      assert.ok(receiptCode.includes('loyalty_reward_snapshot'));
+      assert.ok(walletCode.includes('RECONCILIATION_REQUIRED') && walletCode.includes('redeemed_invoice_number'));
+      assert.ok(monitorCode.includes('RECONCILIATION_REQUIRED') && monitorCode.includes('redeemed_invoice_number'));
+      assert.ok(monitorCode.includes('resolveRedemptionReconciliation') && monitorCode.includes('CONFIRM_REDEEMED'));
+    });
+  });
 });

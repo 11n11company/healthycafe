@@ -20,6 +20,14 @@ const {
   recordStreakForSettledInvoiceTx,
   reconcileStreakForInvoiceTx
 } = require('./loyalty-streak.service');
+const {
+  validateRewardForCheckoutTx,
+  applyRewardToCalculation,
+  reserveRewardTx,
+  consumeRewardOnInvoiceSettlementTx,
+  reconcileRewardForInvoiceLifecycleTx,
+  buildRewardDisplayName
+} = require('./loyalty-redemption.service');
 
 const ALLOWED_PAYMENT_METHODS = new Set(['CASH', 'UPI', 'CARD', 'OTHER']);
 const CUSTOMER_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -194,6 +202,9 @@ async function calculateCartPreview(companyId, payload, dbClient = null) {
   const brandBreakdown = {};
 
   for (const rawItem of items) {
+    if (rawItem.isLoyaltyReward === true || rawItem.is_loyalty_reward === true) {
+      throw new BillingError('Client-supplied complimentary reward lines are not permitted.', 'CLIENT_REWARD_TAMPERING_REJECTED', 400);
+    }
     const pid = rawItem.productId || rawItem.product_id;
     const prod = productMap.get(pid);
     if (!prod) {
@@ -297,7 +308,7 @@ async function calculateCartPreview(companyId, payload, dbClient = null) {
     };
   }
 
-  return {
+  const baseCalculation = {
     companyStateCode,
     placeOfSupplyStateCode: placeOfSupplyState,
     isInterstate,
@@ -313,6 +324,26 @@ async function calculateCartPreview(companyId, payload, dbClient = null) {
     items: calculatedItems,
     brandBreakdown: formattedBrandBreakdown
   };
+
+  const rawRewardId = payload.rewardId || payload.reward_id || null;
+  if (!rawRewardId) {
+    return baseCalculation;
+  }
+
+  const rawCustomerId = payload.customerId !== undefined ? payload.customerId : payload.customer_id;
+  if (!rawCustomerId) {
+    throw new BillingError('Customer must be selected to preview a loyalty reward.', 'REWARD_CUSTOMER_MISMATCH', 400);
+  }
+
+  const validatedReward = await validateRewardForCheckoutTx(client, {
+    companyId,
+    customerId: String(rawCustomerId),
+    rewardId: String(rawRewardId),
+    paidItems: items,
+    excludeRedemptionId: payload.redemptionId || payload.redemption_id || null
+  });
+
+  return applyRewardToCalculation(baseCalculation, validatedReward);
 }
 
 /**
@@ -370,6 +401,23 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
       customerName = resolvedCustomer.full_name;
     }
 
+    const appliedReward = calculation.appliedReward || null;
+    const loyaltyRewardId = appliedReward ? appliedReward.rewardId : null;
+    const loyaltyRewardDiscountAmount = appliedReward ? appliedReward.rewardDiscountAmount : '0.00';
+    const loyaltyRewardSnapshot = appliedReward
+      ? {
+          reward_type: appliedReward.rewardType,
+          display_name: appliedReward.displayName,
+          program_name: appliedReward.programName,
+          reward_product_name: appliedReward.rewardProductName,
+          reward_quantity: appliedReward.rewardQuantity,
+          configured_discount_percent: appliedReward.configuredDiscountPercent,
+          configured_discount_amount: appliedReward.configuredDiscountAmount,
+          applied_benefit_amount: appliedReward.appliedBenefitAmount,
+          reward_discount_amount: appliedReward.rewardDiscountAmount
+        }
+      : null;
+
     // 3. Insert into invoices as PENDING
     const invRes = await client.query(
       `INSERT INTO invoices (
@@ -380,7 +428,8 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
          total_cgst_amount, total_sgst_amount, total_igst_amount, total_cess_amount,
          rounding_adjustment, grand_total, is_interstate, place_of_supply_state,
          payment_status, notes, order_type, table_session_id, table_number_snapshot, parcel_order_number,
-         customer_name, customer_id
+         customer_name, customer_id,
+         loyalty_reward_id, loyalty_reward_discount_amount, loyalty_reward_snapshot
        ) VALUES (
          $1, $2, $3, $4, $5,
          $6, $7, $8,
@@ -388,8 +437,9 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
          $12, $13, $14,
          $15, $16, $17, $18,
          $19, $20, $21, $22,
-         'PENDING', $23, $24, $25, $26, $27, $28, $29
-       ) RETURNING id, invoice_number, financial_year, payment_status, grand_total, order_type, table_session_id, table_number_snapshot, parcel_order_number, customer_name, customer_id, created_at`,
+         'PENDING', $23, $24, $25, $26, $27, $28, $29,
+         $30, $31, $32::jsonb
+       ) RETURNING id, invoice_number, financial_year, payment_status, grand_total, order_type, table_session_id, table_number_snapshot, parcel_order_number, customer_name, customer_id, loyalty_reward_id, loyalty_reward_discount_amount, loyalty_reward_snapshot, created_at`,
       [
         companyId, userId, invoiceNumber, fy, counterCode,
         companyLegalName, companyTradeName, companyGstin,
@@ -397,11 +447,33 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
         calculation.subtotalGross, calculation.totalDiscountAmount, calculation.totalTaxableAmount,
         calculation.totalCgstAmount, calculation.totalSgstAmount, calculation.totalIgstAmount, calculation.totalCessAmount,
         calculation.roundingAdjustment, calculation.grandTotal, calculation.isInterstate, calculation.placeOfSupplyStateCode,
-        notes, orderType, tableSessionId, tableNumberSnapshot, parcelOrderNumber, customerName, customerId
+        notes, orderType, tableSessionId, tableNumberSnapshot, parcelOrderNumber, customerName, customerId,
+        loyaltyRewardId, loyaltyRewardDiscountAmount, loyaltyRewardSnapshot ? JSON.stringify(loyaltyRewardSnapshot) : null
       ]
     );
 
     const invoice = invRes.rows[0];
+
+    let loyaltyRedemptionId = null;
+    if (appliedReward && customerId) {
+      const reservation = await reserveRewardTx(client, {
+        companyId,
+        customerId,
+        rewardId: appliedReward.rewardId,
+        userId,
+        invoiceId: invoice.id,
+        tableSessionId,
+        parcelOrderNumber,
+        appliedBenefitAmount: appliedReward.appliedBenefitAmount,
+        idempotencyKey: idempotencyKey ? `redemp-${idempotencyKey}` : null
+      });
+      loyaltyRedemptionId = reservation.id;
+      await client.query(
+        `UPDATE invoices SET loyalty_redemption_id = $1 WHERE id = $2 AND company_id = $3`,
+        [loyaltyRedemptionId, invoice.id, companyId]
+      );
+      invoice.loyalty_redemption_id = loyaltyRedemptionId;
+    }
 
     // 4. Insert invoice_items
     for (const item of calculation.items) {
@@ -413,7 +485,8 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
            gross_amount, discount_amount, taxable_value, tax_rate_percentage,
            cgst_rate, cgst_amount, sgst_rate, sgst_amount,
            igst_rate, igst_amount, cess_rate, cess_amount,
-           rounding_residual, line_total, notes
+           rounding_residual, line_total, notes,
+           is_loyalty_reward, loyalty_reward_id, loyalty_redemption_id, loyalty_discount_amount, catalog_unit_price_snapshot
          ) VALUES (
            $1, $2, $3, $4,
            $5, $6, $7, $8,
@@ -421,7 +494,8 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
            $13, $14, $15, $16,
            $17, $18, $19, $20,
            $21, $22, $23, $24,
-           $25, $26, $27
+           $25, $26, $27,
+           $28, $29, $30, $31, $32
          )`,
         [
           companyId, invoice.id, item.productId, item.brandId,
@@ -430,7 +504,11 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
           item.grossAmount, item.discountAmount, item.taxableValue, item.taxRatePercentage,
           item.cgstRate, item.cgstAmount, item.sgstRate, item.sgstAmount,
           item.igstRate, item.igstAmount, item.cessRate, item.cessAmount,
-          item.roundingResidual, item.lineTotal, item.notes
+          item.roundingResidual, item.lineTotal, item.notes,
+          Boolean(item.isLoyaltyReward), item.loyaltyRewardId || null,
+          item.isLoyaltyReward || stringToPaise(item.loyaltyDiscountAmount || '0.00') > 0n ? loyaltyRedemptionId : null,
+          item.loyaltyDiscountAmount || '0.00',
+          item.catalogUnitPriceSnapshot || item.unitPrice
         ]
       );
     }
@@ -449,9 +527,10 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
       }
     });
 
-    // 6. Immediate checkout if payment tenders are supplied
+    // 6. Immediate checkout if payment tenders are supplied OR zero-payable reward checkout
     const tenders = payload.tenders || (payload.payment ? [payload.payment] : null);
-    if (tenders && Array.isArray(tenders) && tenders.length > 0) {
+    const isZeroPayableRewardCheckout = stringToPaise(invoice.grand_total) === 0n && Boolean(invoice.loyalty_reward_id) && Boolean(payload.settleZeroPayable !== false);
+    if ((tenders && Array.isArray(tenders) && tenders.length > 0) || isZeroPayableRewardCheckout) {
       // Revalidate KOT dispatch state immediately before parcel payment completion
       if (orderType === 'PARCEL' && parcelOrderNumber) {
         const dispatchCheck = await kotService.verifyParcelKotDispatched(
@@ -739,7 +818,7 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
 
   // Row lock on invoice
   const invRes = await client.query(
-    `SELECT id, company_id, invoice_number, payment_status, is_active, grand_total, table_session_id, order_type, parcel_order_number, customer_name, customer_id
+    `SELECT id, company_id, invoice_number, payment_status, is_active, grand_total, table_session_id, order_type, parcel_order_number, customer_name, customer_id, loyalty_reward_id, loyalty_redemption_id
      FROM invoices
      WHERE id = $1 AND company_id = $2
      FOR UPDATE`,
@@ -785,14 +864,18 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
     }
   }
 
-  if (!Array.isArray(tenders) || tenders.length === 0) {
+  const grandTotalPaise = stringToPaise(invoice.grand_total);
+  const isZeroPayableReward = grandTotalPaise === 0n && Boolean(invoice.loyalty_reward_id);
+  const normalizedTenders = Array.isArray(tenders) ? tenders : [];
+
+  if (normalizedTenders.length === 0 && !isZeroPayableReward) {
     throw new BillingError('Payment tenders required for checkout.', 'PAYMENT_TENDERS_REQUIRED', 400);
   }
 
   let totalTenderPaise = 0n;
   const validatedTenders = [];
 
-  for (const t of tenders) {
+  for (const t of normalizedTenders) {
     const method = String(t.payment_method || t.paymentMethod || t.method || '').toUpperCase();
     if (!ALLOWED_PAYMENT_METHODS.has(method)) {
       throw new BillingError(`Invalid payment method "${method}". Allowed: ${Array.from(ALLOWED_PAYMENT_METHODS).join(', ')}`, 'INVALID_PAYMENT_METHOD', 400);
@@ -842,7 +925,6 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
   }
 
   // Exact grand_total reconciliation
-  const grandTotalPaise = stringToPaise(invoice.grand_total);
   if (totalTenderPaise !== grandTotalPaise) {
     throw new BillingError(`TOTAL_TENDER_MISMATCH (Tendered: ${paiseToString(totalTenderPaise)}, GrandTotal: ${invoice.grand_total})`, 'TOTAL_TENDER_MISMATCH', 400);
   }
@@ -942,6 +1024,21 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
 
   // Atomically consume inventory for settled invoice items (packaged mapping or recipe BOM)
   await consumeStockForInvoiceTx(client, { companyId, invoiceId, userId });
+
+  // Feature 08: Consume reserved loyalty reward on authoritative settlement
+  await consumeRewardOnInvoiceSettlementTx(client, {
+    companyId,
+    invoiceId,
+    userId,
+    actorType: 'CASHIER'
+  });
+
+  // Feature 08: Dispatch KOT for any complimentary kitchen reward items
+  await kotService.dispatchLoyaltyRewardKotTx(client, {
+    companyId,
+    invoiceId,
+    userId
+  });
 
   // Feature 05 & 06: Atomically snapshot rule version, award points, and advance daily streak
   await recordPointsForSettledInvoiceTx(client, {
@@ -1135,6 +1232,13 @@ async function voidInvoice(companyId, userId, invoiceId, payload) {
       userId,
       reason: reason.trim()
     });
+    await reconcileRewardForInvoiceLifecycleTx(client, {
+      companyId,
+      invoiceId,
+      actionType: 'VOID',
+      userId,
+      reason: reason.trim()
+    });
 
     await recordAuditEventTx(client, {
       companyId,
@@ -1222,6 +1326,13 @@ async function deleteInvoice(companyId, userId, invoiceId, payload = {}) {
       companyId,
       invoiceId,
       transactionType: 'DELETE_REVERSAL',
+      userId,
+      reason: reason.trim()
+    });
+    await reconcileRewardForInvoiceLifecycleTx(client, {
+      companyId,
+      invoiceId,
+      actionType: 'DELETE',
       userId,
       reason: reason.trim()
     });
@@ -1317,6 +1428,13 @@ async function restoreInvoice(companyId, userId, invoiceId, payload = {}) {
       companyId,
       invoiceId,
       transactionType: 'RESTORE_CREDIT',
+      userId,
+      reason: (reason || '').trim() || 'Invoice restored'
+    });
+    await reconcileRewardForInvoiceLifecycleTx(client, {
+      companyId,
+      invoiceId,
+      actionType: 'RESTORE',
       userId,
       reason: (reason || '').trim() || 'Invoice restored'
     });
@@ -1821,6 +1939,13 @@ async function refundInvoice(companyId, userId, invoiceId, payload, idempotencyK
       userId,
       reason: reason.trim()
     });
+    await reconcileRewardForInvoiceLifecycleTx(client, {
+      companyId,
+      invoiceId,
+      actionType: isFullyRefunded ? 'FULL_REFUND' : 'PARTIAL_REFUND',
+      userId,
+      reason: reason.trim()
+    });
 
     // 5. Audit log
     await recordAuditEventTx(client, {
@@ -1906,7 +2031,8 @@ async function getInvoiceById(companyId, invoiceId) {
             item_name_snapshot, sku_snapshot, hsn_sac_code_snapshot, is_kitchen_item_snapshot,
             quantity, unit_price, gross_amount, discount_amount, taxable_value, tax_rate_percentage,
             cgst_rate, cgst_amount, sgst_rate, sgst_amount, igst_rate, igst_amount,
-            cess_rate, cess_amount, rounding_residual, line_total, notes
+            cess_rate, cess_amount, rounding_residual, line_total, notes,
+            is_loyalty_reward, loyalty_reward_id, loyalty_redemption_id, loyalty_discount_amount, catalog_unit_price_snapshot
      FROM invoice_items
      WHERE invoice_id = $1
      ORDER BY id ASC`,
@@ -2278,6 +2404,13 @@ async function recordPartialPayment({ companyId, userId, invoiceId, payment, ide
       }
 
       await consumeStockForInvoiceTx(client, { companyId, invoiceId, userId });
+
+      await consumeRewardOnInvoiceSettlementTx(client, {
+        companyId,
+        invoiceId,
+        userId,
+        actorType: 'CASHIER'
+      });
 
       await recordPointsForSettledInvoiceTx(client, {
         companyId,

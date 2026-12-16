@@ -11,6 +11,7 @@ const { dispatchKotToKitchenPrinters, dispatchCancellationKot } = require('./kot
 const { DEFAULT_BUSINESS_NAME } = require('../config/branding');
 const { reconcileInvoicePointsTx } = require('./loyalty-points.service');
 const { reconcileStreakForInvoiceTx } = require('./loyalty-streak.service');
+const { reconcileRewardForInvoiceLifecycleTx } = require('./loyalty-redemption.service');
 
 class ParcelOrderError extends Error {
   constructor(message, code = 'PARCEL_ORDER_ERROR', statusCode = 400) {
@@ -1798,6 +1799,13 @@ async function cancelParcelOrder(companyId, userId, userRole, parcelOrderId, { r
         companyId,
         invoiceId: inv.id,
         transactionType: 'VOID_REVERSAL',
+        userId,
+        reason: cleanReason
+      });
+      await reconcileRewardForInvoiceLifecycleTx(client, {
+        companyId,
+        invoiceId: inv.id,
+        actionType: 'PARCEL_CANCEL',
         userId,
         reason: cleanReason
       });

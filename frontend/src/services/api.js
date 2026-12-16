@@ -524,12 +524,19 @@ export const api = {
 
   // Billing, Invoicing & Checkout
   billing: {
-    // Live Server-Authoritative Cart Calculation Preview
-    calculateCartPreview: (items, placeOfSupplyState = null) =>
+    // Live Server-Authoritative Cart Calculation Preview (supports optional customerId + rewardId)
+    calculateCartPreview: (items, placeOfSupplyState = null, extras = {}) =>
       request('/billing/calculate', {
         method: 'POST',
-        body: { items, placeOfSupplyState }
+        body: { items, placeOfSupplyState, ...(extras || {}) }
       }),
+    reserveReward: (data, idempotencyKey = null) => {
+      const headers = {};
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      return request('/billing/rewards/reserve', { method: 'POST', headers, body: data });
+    },
+    releaseReward: (data) =>
+      request('/billing/rewards/release', { method: 'POST', body: data }),
 
     // Create Draft or Immediate-Settled Invoice
     createInvoice: (data, idempotencyKey = null) => {
@@ -1071,6 +1078,8 @@ export const api = {
       const q = qs(params);
       return request(`/customers/${encodeURIComponent(id)}/loyalty/rewards${q ? `?${q}` : ''}`);
     },
+    getCheckoutRewards: (id) =>
+      request(`/customers/${encodeURIComponent(id)}/loyalty/checkout-rewards`),
     getLoyaltyRewardDetail: (id, rewardId) =>
       request(`/customers/${encodeURIComponent(id)}/loyalty/rewards/${encodeURIComponent(rewardId)}`),
     getLoyaltyTransactions: (id, params = {}) => {
@@ -1110,6 +1119,8 @@ export const api = {
       request(`/loyalty/rewards/${encodeURIComponent(rewardId)}/retry`, { method: 'POST' }),
     retryRewardQueue: (queueId) =>
       request(`/loyalty/rewards/queue/${encodeURIComponent(queueId)}/retry`, { method: 'POST' }),
+    resolveRedemptionReconciliation: (redemptionId, payload) =>
+      request(`/loyalty/rewards/redemptions/${encodeURIComponent(redemptionId)}/resolve`, { method: 'POST', body: payload }),
     processRecoveries: () => request('/loyalty/recoveries/process', { method: 'POST' })
   }
 };

@@ -48,6 +48,9 @@ export function LoyaltyRewardsMonitor() {
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState({ type: '', text: '' });
   const [retryingId, setRetryingId] = useState(null);
+  const [resolvingRedemptionId, setResolvingRedemptionId] = useState(null);
+  const [resolveChoice, setResolveChoice] = useState('CONFIRM_REDEEMED');
+  const [resolveReason, setResolveReason] = useState('');
 
   const loadRewards = useCallback(async (targetPage = page, filter = statusFilter) => {
     setLoading(true);
@@ -109,6 +112,30 @@ export function LoyaltyRewardsMonitor() {
       await loadRewards(page, statusFilter);
     } catch (err) {
       setFeedback({ type: 'danger', text: err.message || 'Failed to retry queue entry.' });
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
+  const handleResolveReconciliation = async (redemptionId) => {
+    const cleanReason = resolveReason.trim();
+    if (cleanReason.length < 3) {
+      setFeedback({ type: 'danger', text: 'Please enter a reconciliation reason (at least 3 characters).' });
+      return;
+    }
+    setRetryingId(redemptionId);
+    setFeedback({ type: '', text: '' });
+    try {
+      await api.loyalty.resolveRedemptionReconciliation(redemptionId, {
+        resolution: resolveChoice,
+        reason: cleanReason
+      });
+      setResolvingRedemptionId(null);
+      setResolveReason('');
+      setFeedback({ type: 'success', text: `Redemption reconciliation resolved (${resolveChoice}).` });
+      await loadRewards(page, statusFilter);
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err.message || 'Failed to resolve redemption reconciliation.' });
     } finally {
       setRetryingId(null);
     }
@@ -214,6 +241,30 @@ export function LoyaltyRewardsMonitor() {
     }
   };
 
+  const handleResolveReconciliation = async (redemptionId) => {
+    const cleanReason = resolveReason.trim();
+    if (cleanReason.length < 3) {
+      setFeedback({ type: 'danger', text: 'Please enter a reconciliation reason (at least 3 characters).' });
+      return;
+    }
+    setRetryingId(redemptionId);
+    setFeedback({ type: '', text: '' });
+    try {
+      await api.loyalty.resolveRedemptionReconciliation(redemptionId, {
+        resolution: resolveChoice,
+        reason: cleanReason
+      });
+      setResolvingRedemptionId(null);
+      setResolveReason('');
+      setFeedback({ type: 'success', text: `Redemption reconciliation resolved (${resolveChoice}).` });
+      await loadRewards(page, statusFilter);
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err.message || 'Failed to resolve redemption reconciliation.' });
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
   return (
                     <tr key={rw.id}>
                       <td>
@@ -230,6 +281,16 @@ export function LoyaltyRewardsMonitor() {
                       </td>
                       <td>
                         <Badge variant={badge.variant}>{badge.label}</Badge>
+                        {rw.redemption_status === 'RECONCILIATION_REQUIRED' && (
+                          <div style={{ fontSize: '0.72rem', color: '#B45309', marginTop: '0.2rem' }}>
+                            Reconciliation Required{rw.reconciliation_reason ? `: ${rw.reconciliation_reason}` : ''}
+                          </div>
+                        )}
+                        {rw.redeemed_at && (
+                          <div style={{ fontSize: '0.72rem', color: '#4B5563', marginTop: '0.2rem' }}>
+                            {rw.redeemed_invoice_number || 'Invoice'} · ₹{Number(rw.applied_benefit_amount || 0).toFixed(2)}
+                          </div>
+                        )}
                         {rw.blocked_reason && (
                           <div style={{ fontSize: '0.72rem', color: '#B45309', marginTop: '0.2rem' }}>{rw.blocked_reason}</div>
                         )}
@@ -244,6 +305,59 @@ export function LoyaltyRewardsMonitor() {
                           >
                             {retryingId === rw.id ? 'Retrying...' : 'Retry Issuance'}
                           </Button>
+                        ) : canManageRewards && rw.redemption_status === 'RECONCILIATION_REQUIRED' && rw.redemption_id ? (
+                          resolvingRedemptionId === rw.redemption_id ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: '210px' }}>
+                              <select
+                                className="form-control"
+                                value={resolveChoice}
+                                onChange={(e) => setResolveChoice(e.target.value)}
+                                style={{ fontSize: '0.75rem', padding: '0.25rem 0.4rem' }}
+                              >
+                                <option value="CONFIRM_REDEEMED">Confirm Redeemed</option>
+                                <option value="RESTORE_AVAILABLE">Restore Available</option>
+                              </select>
+                              <input
+                                type="text"
+                                className="form-control"
+                                placeholder="Audit reason (min 3 chars)"
+                                value={resolveReason}
+                                onChange={(e) => setResolveReason(e.target.value)}
+                                style={{ fontSize: '0.75rem', padding: '0.25rem 0.4rem' }}
+                              />
+                              <div style={{ display: 'flex', gap: '0.35rem' }}>
+                                <Button
+                                  size="sm"
+                                  disabled={retryingId === rw.redemption_id}
+                                  onClick={() => handleResolveReconciliation(rw.redemption_id)}
+                                >
+                                  {retryingId === rw.redemption_id ? 'Saving...' : 'Confirm'}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setResolvingRedemptionId(null);
+                                    setResolveReason('');
+                                  }}
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setResolvingRedemptionId(rw.redemption_id);
+                                setResolveChoice('CONFIRM_REDEEMED');
+                                setResolveReason('');
+                              }}
+                            >
+                              Resolve
+                            </Button>
+                          )
                         ) : '—'}
                       </td>
                     </tr>
