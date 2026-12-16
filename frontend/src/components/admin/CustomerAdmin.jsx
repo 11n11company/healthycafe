@@ -8,6 +8,7 @@ import { Modal } from '../common/Modal';
 import { PageHeader, SearchBar, FilterGroup, TableScrollContainer, EmptyState } from '../common/PagePrimitives';
 import { ReceiptModal } from '../pos/ReceiptModal';
 import { CustomerPointsSection } from './CustomerPointsSection';
+import { CustomerRewardWallet } from './CustomerRewardWallet';
 import {
   CUSTOMER_PROFILE_TABS,
   formatINRCurrency,
@@ -653,7 +654,7 @@ export function CustomerAdmin() {
                     flexWrap: 'wrap'
                   }}
                 >
-                  {[...CUSTOMER_PROFILE_TABS, { id: 'points', label: 'Points Ledger' }].map((tab) => (
+                  {[...CUSTOMER_PROFILE_TABS, { id: 'points', label: 'Points Ledger' }, { id: 'rewards', label: 'Reward Wallet' }].map((tab) => (
                     <Button
                       key={tab.id}
                       type="button"
@@ -827,6 +828,10 @@ export function CustomerAdmin() {
                     canViewInvoiceDetails={canViewInvoiceDetails}
                     onOpenInvoice={handleOpenInvoice}
                   />
+                )}
+
+                {profileTab === 'rewards' && (
+                  <CustomerRewardWallet customer={selectedCustomer} />
                 )}
 
                 {profileTab === 'purchases' && (

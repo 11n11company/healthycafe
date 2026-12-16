@@ -15,6 +15,11 @@ const {
   listLoyaltyProgramVersions
 } = require('../services/loyalty.service');
 const { processPendingLoyaltyRecoveries, listLoyaltyRecoveries } = require('../services/loyalty-streak.service');
+const {
+  listAdminLoyaltyRewards,
+  retryRewardIssuance,
+  retryQueueEntry
+} = require('../services/loyalty-rewards.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
 
@@ -195,6 +200,70 @@ function createLoyaltyRouter(dependencies = {}) {
         return res.status(200).json({
           success: true,
           data: versions,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/loyalty/rewards
+  router.get(
+    '/rewards',
+    authenticate,
+    requirePermission('loyalty:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const data = await listAdminLoyaltyRewards(companyId, req.query || {}, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/loyalty/rewards/queue/:queueId/retry
+  router.post(
+    '/rewards/queue/:queueId/retry',
+    authenticate,
+    requirePermission('loyalty:manage_rewards'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const data = await retryQueueEntry(companyId, req.params.queueId, userId, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/loyalty/rewards/:rewardId/retry
+  router.post(
+    '/rewards/:rewardId/retry',
+    authenticate,
+    requirePermission('loyalty:manage_rewards'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const userId = req.user.id;
+        const data = await retryRewardIssuance(companyId, req.params.rewardId, userId, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
           meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
         });
       } catch (err) {

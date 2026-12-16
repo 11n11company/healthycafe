@@ -20,6 +20,13 @@ const { recordAuditEventTx } = require('./audit.service');
 const { promoteDueScheduledVersionsTx } = require('./loyalty.service');
 const { getStoreTimezone } = require('./customer-activity.service');
 const { recordPointsForSettledInvoiceTx } = require('./loyalty-points.service');
+const {
+  issueRewardForAchievementTx,
+  reconcileRewardForAchievementTx,
+  enqueueRewardIssuanceTx,
+  processPendingRewardIssuanceQueue,
+  computeEffectiveRewardStatus
+} = require('./loyalty-rewards.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -559,6 +566,33 @@ async function recordStreakForSettledInvoiceTx(client, {
             reward_type: cycleVersion.reward_type
           }
         });
+
+        if (achievementId) {
+          try {
+            await client.query('SAVEPOINT sp_auto_reward_issue');
+            await issueRewardForAchievementTx(client, {
+              companyId,
+              achievementId,
+              actorType: 'SYSTEM',
+              actorUserId: userId
+            });
+            await client.query('RELEASE SAVEPOINT sp_auto_reward_issue');
+          } catch (rewErr) {
+            await client.query('ROLLBACK TO SAVEPOINT sp_auto_reward_issue').catch(() => {});
+            await enqueueRewardIssuanceTx(client, {
+              companyId,
+              achievementId,
+              customerId,
+              status: 'FAILED_RETRYABLE',
+              errorCode: rewErr.code || 'ISSUANCE_ERROR'
+            });
+            logger.warn('Deferred automatic reward issuance to durable queue', {
+              achievementId,
+              companyId,
+              error: rewErr.message
+            });
+          }
+        }
       }
 
       return {
@@ -911,6 +945,15 @@ async function recomputeCycleByIdTx(client, {
           recomputed_days: uninterruptedCount
         }
       });
+
+      await reconcileRewardForAchievementTx(client, {
+        companyId,
+        achievementId: ach.id,
+        targetStatus: 'REVOKED',
+        reason: reason || `Streak day ${changedBusinessDate || ''} invalidated`,
+        actorType: 'SYSTEM',
+        actorUserId: userId
+      });
     } else if (meetsCompletion && ach.status === 'REVOKED') {
       await client.query(
         `UPDATE loyalty_streak_achievements
@@ -933,6 +976,15 @@ async function recomputeCycleByIdTx(client, {
           restored_business_date: changedBusinessDate || lastDate,
           recomputed_days: uninterruptedCount
         }
+      });
+
+      await reconcileRewardForAchievementTx(client, {
+        companyId,
+        achievementId: ach.id,
+        targetStatus: 'RECORDED',
+        reason: reason || 'Streak achievement restored',
+        actorType: 'SYSTEM',
+        actorUserId: userId
       });
     }
   } else if (meetsCompletion) {
@@ -965,6 +1017,26 @@ async function recomputeCycleByIdTx(client, {
         entityId: insAch.rows[0].id,
         newValues: { customer_id: customerId, cycle_id: cycle.id, restored_business_date: lastDate }
       });
+
+      try {
+        await client.query('SAVEPOINT sp_recompute_reward_issue');
+        await issueRewardForAchievementTx(client, {
+          companyId,
+          achievementId: insAch.rows[0].id,
+          actorType: 'SYSTEM',
+          actorUserId: userId
+        });
+        await client.query('RELEASE SAVEPOINT sp_recompute_reward_issue');
+      } catch (rewErr) {
+        await client.query('ROLLBACK TO SAVEPOINT sp_recompute_reward_issue').catch(() => {});
+        await enqueueRewardIssuanceTx(client, {
+          companyId,
+          achievementId: insAch.rows[0].id,
+          customerId,
+          status: 'FAILED_RETRYABLE',
+          errorCode: rewErr.code || 'ISSUANCE_ERROR'
+        });
+      }
     }
   }
 
@@ -1251,7 +1323,9 @@ async function runLoyaltyRecoveryWorkerTick(dbPool = pool) {
     const lockRes = await lockClient.query(`SELECT pg_try_advisory_lock($1) AS locked`, [RECOVERY_ADVISORY_LOCK_KEY]);
     acquired = Boolean(lockRes.rows[0]?.locked);
     if (!acquired) return [];
-    return await processPendingLoyaltyRecoveries(null, dbPool, { ignoreBackoff: false });
+    const settlementRecoveries = await processPendingLoyaltyRecoveries(null, dbPool, { ignoreBackoff: false });
+    await processPendingRewardIssuanceQueue(null, dbPool, { ignoreBackoff: false });
+    return settlementRecoveries;
   } finally {
     if (acquired) {
       await lockClient.query(`SELECT pg_advisory_unlock($1)`, [RECOVERY_ADVISORY_LOCK_KEY]).catch(() => {});
@@ -1330,9 +1404,12 @@ async function getCustomerStreakStatus(companyId, customerId, dbPool = pool) {
   );
 
   const achRes = await dbPool.query(
-    `SELECT a.*, a.achieved_business_date::text AS achieved_business_date_str, v.program_name, v.version_number
+    `SELECT a.*, a.achieved_business_date::text AS achieved_business_date_str, v.program_name, v.version_number,
+            r.id AS reward_id, r.status AS reward_status, r.expires_at AS reward_expires_at,
+            r.blocked_reason AS reward_blocked_reason
      FROM loyalty_streak_achievements a
      JOIN loyalty_program_versions v ON v.id = a.program_version_id AND v.company_id = a.company_id
+     LEFT JOIN loyalty_customer_rewards r ON r.achievement_id = a.id AND r.company_id = a.company_id
      WHERE a.company_id = $1 AND a.customer_id = $2
      ORDER BY a.achieved_at DESC
      LIMIT 20`,
@@ -1398,7 +1475,12 @@ async function getCustomerStreakStatus(companyId, customerId, dbPool = pool) {
     active_cycle: activeCyclePayload,
     recorded_achievements_count: recordedCount,
     cycle_history: cycleHistRes.rows,
-    achievements: achRes.rows,
+    achievements: achRes.rows.map((a) => ({
+      ...a,
+      reward_effective_status: a.reward_id
+        ? computeEffectiveRewardStatus({ status: a.reward_status, expires_at: a.reward_expires_at })
+        : null
+    })),
     recent_day_logs: dayRes.rows
   };
 }

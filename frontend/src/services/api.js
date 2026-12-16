@@ -1067,6 +1067,12 @@ export const api = {
     },
     getLoyalty: (id) => request(`/customers/${encodeURIComponent(id)}/loyalty`),
     getLoyaltyStreak: (id) => request(`/customers/${encodeURIComponent(id)}/loyalty/streak`),
+    getLoyaltyRewards: (id, params = {}) => {
+      const q = qs(params);
+      return request(`/customers/${encodeURIComponent(id)}/loyalty/rewards${q ? `?${q}` : ''}`);
+    },
+    getLoyaltyRewardDetail: (id, rewardId) =>
+      request(`/customers/${encodeURIComponent(id)}/loyalty/rewards/${encodeURIComponent(rewardId)}`),
     getLoyaltyTransactions: (id, params = {}) => {
       const q = qs(params);
       return request(`/customers/${encodeURIComponent(id)}/loyalty/transactions${q ? `?${q}` : ''}`);
@@ -1096,6 +1102,14 @@ export const api = {
     publishProgram: (id, payload = {}) =>
       request(`/loyalty/programs/${encodeURIComponent(id)}/publish`, { method: 'POST', body: payload }),
     listVersions: (id) => request(`/loyalty/programs/${encodeURIComponent(id)}/versions`),
+    listRewards: (params = {}) => {
+      const q = qs(params);
+      return request(`/loyalty/rewards${q ? `?${q}` : ''}`);
+    },
+    retryReward: (rewardId) =>
+      request(`/loyalty/rewards/${encodeURIComponent(rewardId)}/retry`, { method: 'POST' }),
+    retryRewardQueue: (queueId) =>
+      request(`/loyalty/rewards/queue/${encodeURIComponent(queueId)}/retry`, { method: 'POST' }),
     processRecoveries: () => request('/loyalty/recoveries/process', { method: 'POST' })
   }
 };

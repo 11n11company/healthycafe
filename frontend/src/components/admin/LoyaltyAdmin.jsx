@@ -14,6 +14,7 @@ import {
   buildLoyaltyOfferPreview,
   computeLoyaltyConfigDiff
 } from '../../utils/loyaltyConfig';
+import { LoyaltyRewardsMonitor } from './LoyaltyRewardsMonitor';
 import { Gift, Save, CheckCircle2, Power, History, RefreshCw } from 'lucide-react';
 
 function formatDateTime(iso) {
@@ -721,6 +722,9 @@ export function LoyaltyAdmin() {
           </TableScrollContainer>
         )}
       </div>
+
+      {/* Issued Customer Rewards Overview (Feature 07) */}
+      <LoyaltyRewardsMonitor />
 
       {/* Publish Confirmation Modal */}
       {showPublishModal && (

@@ -12,6 +12,7 @@ import {
   mapLoyaltyAccountOverview,
   validateManualAdjustmentForm
 } from '../../utils/customerPointsLedger';
+import { getAchievementRewardStatusPresentation } from '../../utils/loyaltyRewards';
 import { RefreshCw } from 'lucide-react';
 
 function formatDateTime(iso) {
@@ -268,19 +269,22 @@ export function CustomerPointsSection({
           {streakStatus?.achievements?.length > 0 && (
             <div style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid #E2E8F0', background: '#FFFFFF' }}>
               <div style={{ fontWeight: 600, fontSize: '0.85rem', marginBottom: '0.4rem' }}>
-                Streak Achievements (Recorded — Reward Issuance Pending Feature 07)
+                Streak Achievements
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', fontSize: '0.8rem' }}>
-                {streakStatus.achievements.map((ach) => (
-                  <div key={ach.id} style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', borderBottom: '1px solid #F1F5F9', paddingBottom: '0.3rem' }}>
-                    <div>
-                      <strong>{ach.program_name}</strong> v{ach.version_number} ({ach.required_streak_days} days on {ach.achieved_business_date_str || ach.achieved_business_date}) • Reward Preview: {ach.reward_type}
+                {streakStatus.achievements.map((ach) => {
+                  const achBadge = getAchievementRewardStatusPresentation(ach);
+                  return (
+                    <div key={ach.id} style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', borderBottom: '1px solid #F1F5F9', paddingBottom: '0.3rem' }}>
+                      <div>
+                        <strong>{ach.program_name}</strong> v{ach.version_number} ({ach.required_streak_days} days on {ach.achieved_business_date_str || ach.achieved_business_date}) • Reward: {ach.reward_type}
+                      </div>
+                      <Badge variant={achBadge.variant}>
+                        {achBadge.label}
+                      </Badge>
                     </div>
-                    <Badge variant={ach.status === 'RECORDED' ? 'success' : 'danger'}>
-                      {ach.status === 'RECORDED' ? 'Recorded (Not Issued)' : 'Revoked'}
-                    </Badge>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

@@ -2194,4 +2194,56 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(pointsCode.includes('streak achievement(s) recorded'), 'Displays recorded streak achievements count');
     });
   });
+
+  // ==========================================================================
+  describe('Suite 40: Feature 07 — Reward Management & Automatic Issuance UI', () => {
+    it('40.1 api.js exposes customer reward wallet and admin reward overview/retry endpoints', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      assert.ok(apiCode.includes('getLoyaltyRewards:'), 'Exposes getLoyaltyRewards');
+      assert.ok(apiCode.includes('getLoyaltyRewardDetail:'), 'Exposes getLoyaltyRewardDetail');
+      assert.ok(apiCode.includes('listRewards:'), 'Exposes admin listRewards');
+      assert.ok(apiCode.includes('retryReward:'), 'Exposes admin retryReward');
+    });
+
+    it('40.2 loyaltyRewards helper formats all 4 reward types, badges, and achievement-to-reward mapping', async () => {
+      const {
+        REWARD_STATUS_FILTERS,
+        formatRewardValue,
+        getRewardStatusBadge,
+        getAchievementRewardStatusPresentation
+      } = await import('../src/utils/loyaltyRewards.js');
+
+      assert.ok(REWARD_STATUS_FILTERS.some((f) => f.value === 'AVAILABLE'));
+      assert.strictEqual(formatRewardValue({ reward_type: 'FREE_PRODUCT', reward_quantity: 2, reward_product_name: 'Filter Coffee' }), '2 × Filter Coffee');
+      assert.strictEqual(formatRewardValue({ reward_type: 'PERCENT_DISCOUNT', reward_discount_percent: '15.00' }), '15.00% Off');
+      assert.strictEqual(formatRewardValue({ reward_type: 'FIXED_DISCOUNT', reward_discount_amount: '75.00' }), '₹75.00 Off');
+      assert.strictEqual(formatRewardValue({ reward_type: 'BONUS_POINTS', reward_bonus_points: 50 }), '50 Bonus Points');
+
+      assert.strictEqual(getRewardStatusBadge({ effective_status: 'AVAILABLE' }).label, 'Available');
+      assert.strictEqual(getRewardStatusBadge({ effective_status: 'FULFILLED' }).label, 'Points Credited');
+      assert.strictEqual(getRewardStatusBadge({ effective_status: 'BLOCKED' }).label, 'Blocked');
+      assert.strictEqual(getRewardStatusBadge({ effective_status: 'EXPIRED' }).label, 'Expired');
+      assert.strictEqual(getRewardStatusBadge({ effective_status: 'REVOKED' }).label, 'Revoked');
+
+      assert.strictEqual(getAchievementRewardStatusPresentation({ status: 'RECORDED', reward_effective_status: null }).label, 'Awaiting issuance');
+      assert.strictEqual(getAchievementRewardStatusPresentation({ status: 'RECORDED', reward_effective_status: 'AVAILABLE' }).label, 'Reward issued');
+      assert.strictEqual(getAchievementRewardStatusPresentation({ status: 'RECORDED', reward_effective_status: 'FULFILLED' }).label, 'Points credited');
+      assert.strictEqual(getAchievementRewardStatusPresentation({ status: 'RECORDED', reward_effective_status: 'BLOCKED' }).label, 'Issuance requires attention');
+      assert.strictEqual(getAchievementRewardStatusPresentation({ status: 'REVOKED' }).label, 'Reward revoked');
+    });
+
+    it('40.3 CustomerRewardWallet, LoyaltyRewardsMonitor, CustomerAdmin, and LoyaltyAdmin enforce permissions, states, and exclude redemption', () => {
+      const walletCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerRewardWallet.jsx'), 'utf8');
+      const monitorCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyRewardsMonitor.jsx'), 'utf8');
+      const crmCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+      const loyaltyCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyAdmin.jsx'), 'utf8');
+
+      assert.ok(walletCode.includes('Available Rewards:') && walletCode.includes('Loading customer rewards...'), 'Wallet shows available count and loading state');
+      assert.ok(walletCode.includes('Lifecycle History'), 'Wallet renders lifecycle history');
+      assert.ok(!walletCode.includes('Redeem Now'), 'Does not expose premature POS redemption button');
+      assert.ok(monitorCode.includes("hasPermission('loyalty:manage_rewards')") && monitorCode.includes('Retry Issuance'), 'Monitor gates retry on loyalty:manage_rewards');
+      assert.ok(crmCode.includes("id: 'rewards', label: 'Reward Wallet'") && crmCode.includes('CustomerRewardWallet'), 'CustomerAdmin mounts Reward Wallet tab');
+      assert.ok(loyaltyCode.includes('LoyaltyRewardsMonitor'), 'LoyaltyAdmin mounts LoyaltyRewardsMonitor');
+    });
+  });
 });

@@ -160,6 +160,7 @@ async function appendLedgerEntryTx(client, {
   invoiceId = null,
   refundVoucherId = null,
   creditNoteId = null,
+  achievementId = null,
   transactionType,
   pointsDelta,
   eligibleAmount = '0.00',
@@ -199,14 +200,14 @@ async function appendLedgerEntryTx(client, {
   const insRes = await client.query(
     `INSERT INTO loyalty_point_transactions (
        company_id, loyalty_account_id, customer_id, program_id, program_version_id,
-       invoice_id, refund_voucher_id, credit_note_id,
+       invoice_id, refund_voucher_id, credit_note_id, achievement_id,
        transaction_type, points_delta, balance_after, eligible_amount,
        idempotency_key, reason, metadata, created_by
      ) VALUES (
        $1, $2, $3, $4, $5,
-       $6, $7, $8,
-       $9, $10, $11, $12,
-       $13, $14, $15::jsonb, $16
+       $6, $7, $8, $9,
+       $10, $11, $12, $13,
+       $14, $15, $16::jsonb, $17
      )
      ON CONFLICT (company_id, idempotency_key) DO NOTHING
      RETURNING id, points_delta, balance_after, created_at`,
@@ -219,6 +220,7 @@ async function appendLedgerEntryTx(client, {
       invoiceId,
       refundVoucherId,
       creditNoteId,
+      achievementId,
       transactionType,
       deltaBig.toString(),
       newBalance.toString(),
@@ -252,7 +254,7 @@ async function appendLedgerEntryTx(client, {
       newBalance.toString(),
       nextEarned.toString(),
       nextReversed.toString(),
-      deltaBig > 0n && transactionType === 'EARN',
+      deltaBig > 0n && (transactionType === 'EARN' || transactionType === 'STREAK_REWARD_BONUS' || transactionType === 'STREAK_REWARD_BONUS_REINSTATEMENT'),
       accountRow.id,
       companyId
     ]
@@ -914,6 +916,8 @@ async function listCustomerLoyaltyTransactions(companyId, customerId, query = {}
 module.exports = {
   LoyaltyPointsError,
   calculatePointsFromSpendPaise,
+  getOrCreateLoyaltyAccountForUpdateTx,
+  appendLedgerEntryTx,
   recordPointsForSettledInvoiceTx,
   reconcileInvoicePointsTx,
   adjustCustomerPointsManually,

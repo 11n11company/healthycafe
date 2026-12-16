@@ -24,6 +24,10 @@ const {
   adjustCustomerPointsManually
 } = require('../services/loyalty-points.service');
 const { getCustomerStreakStatus } = require('../services/loyalty-streak.service');
+const {
+  listCustomerRewards,
+  getCustomerRewardDetail
+} = require('../services/loyalty-rewards.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
 const { customerLookupRateLimiter } = require('../middleware/rate-limiter');
@@ -195,6 +199,48 @@ function createCustomerRouter(dependencies = {}) {
       try {
         const companyId = req.tenant.companyId;
         const result = await getCustomerStreakStatus(companyId, req.params.id, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/loyalty/rewards
+  router.get(
+    '/:id/loyalty/rewards',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const result = await listCustomerRewards(companyId, req.params.id, req.query || {}, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/loyalty/rewards/:rewardId
+  router.get(
+    '/:id/loyalty/rewards/:rewardId',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const result = await getCustomerRewardDetail(companyId, req.params.id, req.params.rewardId, dbPool);
 
         return res.status(200).json({
           success: true,
