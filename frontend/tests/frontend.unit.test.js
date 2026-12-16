@@ -1821,4 +1821,210 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(dashCode.includes("activeTab === 'customers'"), 'Renders CustomerAdmin on customers tab');
     });
   });
+
+  // ==========================================================================
+  describe('Suite 35: Feature 02 — Checkout Customer Association & Privacy', () => {
+    it('35.1 checkoutCustomer helpers validate phone formats, mask phone numbers, and build authoritative payloads', async () => {
+      const {
+        validateCheckoutPhoneInput,
+        maskCheckoutPhone,
+        buildCheckoutCustomerFields
+      } = await import('../src/utils/checkoutCustomer.js');
+
+      assert.deepStrictEqual(validateCheckoutPhoneInput('98765 43210'), {
+        valid: true,
+        normalized: '+919876543210'
+      });
+      assert.deepStrictEqual(validateCheckoutPhoneInput('00447911123456'), {
+        valid: true,
+        normalized: '+447911123456'
+      });
+      assert.strictEqual(validateCheckoutPhoneInput('abc123').valid, false);
+      assert.strictEqual(maskCheckoutPhone('+919876543210'), '+91 ******3210');
+
+      assert.deepStrictEqual(
+        buildCheckoutCustomerFields({ id: 'cust-1', full_name: 'Rohan Sharma' }, 'Ignored Name'),
+        { customerId: 'cust-1', customerName: 'Rohan Sharma' }
+      );
+      assert.deepStrictEqual(
+        buildCheckoutCustomerFields(null, '  Walk-in Guest  '),
+        { customerId: null, customerName: 'Walk-in Guest' }
+      );
+      assert.deepStrictEqual(
+        buildCheckoutCustomerFields(null, '   '),
+        { customerId: null, customerName: null }
+      );
+    });
+
+    it('35.2 checkoutCustomerReducer guards against stale async lookup responses and preserves state on checkout error', async () => {
+      const {
+        createInitialCustomerCheckoutState,
+        checkoutCustomerReducer
+      } = await import('../src/utils/checkoutCustomer.js');
+
+      let state = createInitialCustomerCheckoutState();
+      state = checkoutCustomerReducer(state, { type: 'SET_PHONE_INPUT', phoneInput: '9811100001' });
+      state = checkoutCustomerReducer(state, { type: 'LOOKUP_START', seq: 1 });
+      assert.strictEqual(state.status, 'loading');
+
+      // Newer lookup started before first resolves (seq 2 supersedes seq 1)
+      state = checkoutCustomerReducer(state, { type: 'SET_PHONE_INPUT', phoneInput: '9811100002' });
+      state = checkoutCustomerReducer(state, { type: 'LOOKUP_START', seq: 2 });
+
+      // Stale seq 1 resolves late -> MUST be ignored!
+      state = checkoutCustomerReducer(state, {
+        type: 'LOOKUP_FOUND_ACTIVE',
+        seq: 1,
+        customer: { id: 'wrong-cust', full_name: 'Wrong Customer', phone_masked: '+91 ******0001' }
+      });
+      assert.strictEqual(state.selectedCustomer, null);
+      assert.strictEqual(state.status, 'loading');
+
+      // Authoritative seq 2 resolves
+      state = checkoutCustomerReducer(state, {
+        type: 'LOOKUP_FOUND_ACTIVE',
+        seq: 2,
+        customer: { id: 'cust-2', full_name: 'Ananya Iyer', phone_masked: '+91 ******0002' }
+      });
+      assert.strictEqual(state.status, 'selected');
+      assert.strictEqual(state.selectedCustomer.id, 'cust-2');
+
+      // Unknown action (like a failed checkout) leaves selected customer intact
+      state = checkoutCustomerReducer(state, { type: 'NOOP_ERROR' });
+      assert.strictEqual(state.selectedCustomer.id, 'cust-2');
+
+      // Removal & post-checkout reset clear selection cleanly
+      state = checkoutCustomerReducer(state, { type: 'CLEAR_CUSTOMER' });
+      assert.strictEqual(state.status, 'idle');
+      assert.strictEqual(state.selectedCustomer, null);
+      assert.strictEqual(state.phoneInput, '');
+    });
+
+    it('35.3 checkoutCustomerReducer handles inactive, not_found, registration, duplicate conflict, and lookup errors cleanly', async () => {
+      const {
+        createInitialCustomerCheckoutState,
+        checkoutCustomerReducer
+      } = await import('../src/utils/checkoutCustomer.js');
+
+      let state = createInitialCustomerCheckoutState();
+      state = checkoutCustomerReducer(state, { type: 'LOOKUP_START', seq: 1 });
+      state = checkoutCustomerReducer(state, {
+        type: 'LOOKUP_FOUND_INACTIVE',
+        seq: 1,
+        customer: { id: 'cust-inact', full_name: 'Old Member', is_active: false }
+      });
+      assert.strictEqual(state.status, 'inactive');
+      assert.strictEqual(state.selectedCustomer, null);
+
+      state = checkoutCustomerReducer(state, { type: 'LOOKUP_START', seq: 2 });
+      state = checkoutCustomerReducer(state, { type: 'LOOKUP_NOT_FOUND', seq: 2 });
+      assert.strictEqual(state.status, 'not_found');
+
+      state = checkoutCustomerReducer(state, { type: 'OPEN_REGISTER', initialName: 'Kavya' });
+      assert.strictEqual(state.status, 'registering');
+      assert.strictEqual(state.registerLoyaltyConsent, false);
+      assert.strictEqual(state.registerWhatsappConsent, false);
+
+      state = checkoutCustomerReducer(state, { type: 'REGISTER_START' });
+      assert.strictEqual(state.isRegistering, true);
+
+      state = checkoutCustomerReducer(state, { type: 'REGISTER_DUPLICATE', message: 'Duplicate phone' });
+      assert.strictEqual(state.status, 'duplicate_conflict');
+      assert.strictEqual(state.isRegistering, false);
+
+      state = checkoutCustomerReducer(state, { type: 'LOOKUP_START', seq: 3 });
+      state = checkoutCustomerReducer(state, { type: 'LOOKUP_ERROR', seq: 3, message: 'Network down' });
+      assert.strictEqual(state.status, 'error');
+
+      state = checkoutCustomerReducer(state, { type: 'RESET' });
+      assert.strictEqual(state.status, 'idle');
+    });
+
+    it('35.4 CheckoutModal wires POS_CHECKOUT customer lookup, inline registration, masked display, and ReceiptModal never prints customer phone', () => {
+      const modalCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/CheckoutModal.jsx'), 'utf8');
+      const receiptCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/ReceiptModal.jsx'), 'utf8');
+
+      assert.ok(modalCode.includes('api.customers.lookup'), 'CheckoutModal calls api.customers.lookup');
+      assert.ok(modalCode.includes("registrationSource: 'POS_CHECKOUT'"), 'CheckoutModal registers with POS_CHECKOUT source');
+      assert.ok(modalCode.includes('lookupSeqRef'), 'CheckoutModal prevents stale async lookup responses');
+      assert.ok(modalCode.includes('registerLockRef'), 'CheckoutModal prevents duplicate registration submissions');
+      assert.ok(modalCode.includes('selectedCustomerId'), 'CheckoutModal forwards customerId to checkout APIs');
+      assert.ok(modalCode.includes('hasUnresolvedCustomerState'), 'CheckoutModal guards unresolved customer states until cleared');
+      assert.ok(!receiptCode.includes('customer_phone') && !receiptCode.includes('phone_e164'), 'ReceiptModal does not print customer mobile numbers');
+    });
+  });
+
+  // ==========================================================================
+  describe('Suite 36: Feature 03 — Customer Visit & Purchase History UI & Helpers', () => {
+    it('36.1 api.js exposes getSummary, getPurchases, and getActivity customer endpoints', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      assert.ok(apiCode.includes('getSummary:'), 'api.customers.getSummary exists');
+      assert.ok(apiCode.includes('getPurchases:'), 'api.customers.getPurchases exists');
+      assert.ok(apiCode.includes('getActivity:'), 'api.customers.getActivity exists');
+      assert.ok(apiCode.includes('/summary'), 'Binds to /summary');
+      assert.ok(apiCode.includes('/purchases'), 'Binds to /purchases');
+      assert.ok(apiCode.includes('/activity'), 'Binds to /activity');
+    });
+
+    it('36.2 customerProfile helpers normalize empty/valid summaries, status badges, and date range validation', async () => {
+      const {
+        CUSTOMER_PROFILE_TABS,
+        mapCustomerOverview,
+        validateProfileDateRange,
+        getPurchaseStatusBadge,
+        buildCustomerHistoryQuery
+      } = await import('../src/utils/customerProfile.js');
+
+      assert.deepStrictEqual(
+        CUSTOMER_PROFILE_TABS.map((t) => t.id),
+        ['overview', 'purchases', 'activity', 'consents']
+      );
+
+      const empty = mapCustomerOverview(null);
+      assert.strictEqual(empty.completedPurchases, 0);
+      assert.strictEqual(empty.distinctPurchaseDays, 0);
+      assert.strictEqual(empty.netSpend, '0.00');
+      assert.strictEqual(empty.firstPurchaseDate, null);
+
+      const populated = mapCustomerOverview({
+        total_valid_purchases: 4,
+        distinct_purchase_days: 3,
+        gross_purchase_amount: '500.00',
+        total_refund_adjustments: '50.00',
+        net_lifetime_spending: '450.00',
+        average_net_order_value: '112.50',
+        first_purchase_date: '2026-12-10',
+        last_purchase_date: '2026-12-16',
+        days_since_last_purchase: 1
+      });
+      assert.strictEqual(populated.completedPurchases, 4);
+      assert.strictEqual(populated.netSpend, '450.00');
+      assert.strictEqual(populated.averageOrderValue, '112.50');
+
+      assert.strictEqual(validateProfileDateRange('2026-12-10', '2026-12-16').valid, true);
+      assert.strictEqual(validateProfileDateRange('2026-12-18', '2026-12-10').valid, false);
+
+      assert.strictEqual(getPurchaseStatusBadge({ invoice_status: 'PAID', refund_adjustment: '20.00' }).label, 'Paid (Partial Refund)');
+      assert.strictEqual(getPurchaseStatusBadge({ invoice_status: 'REFUNDED', refund_adjustment: '100.00' }).label, 'Refunded');
+      assert.strictEqual(getPurchaseStatusBadge({ invoice_status: 'DELETED', is_deleted: true }).label, 'Deleted');
+
+      assert.deepStrictEqual(
+        buildCustomerHistoryQuery({ startDate: '2026-12-01', endDate: '2026-12-16', status: 'PAID', page: 2, limit: 10 }),
+        { page: 2, limit: 10, startDate: '2026-12-01', endDate: '2026-12-16', status: 'PAID' }
+      );
+    });
+
+    it('36.3 CustomerAdmin profile modal renders Overview, Purchase History, Activity History, Consent History, loading/empty/error/retry, and invoice viewer', () => {
+      const crmCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+      assert.ok(crmCode.includes('CUSTOMER_PROFILE_TABS'), 'Uses structured profile tabs');
+      assert.ok(crmCode.includes('Completed Purchases') && crmCode.includes('Distinct Purchase Days'), 'Renders overview purchase & day metrics');
+      assert.ok(crmCode.includes('Net Lifetime Spending') && crmCode.includes('Average Order Value'), 'Renders spending metrics');
+      assert.ok(crmCode.includes('Lifetime Refunds'), 'Displays historical lifetime refunds metric');
+      assert.ok(crmCode.includes('canViewInvoiceDetails'), 'Respects invoice read permission for invoice detail view');
+      assert.ok(crmCode.includes('Loading purchase summary...') && crmCode.includes('Loading purchase history...'), 'Handles loading states');
+      assert.ok(crmCode.includes('No purchase history') && crmCode.includes('No activity history'), 'Handles empty states');
+      assert.ok(crmCode.includes('Retry'), 'Provides retry action on error');
+      assert.ok(crmCode.includes('ReceiptModal') && crmCode.includes('api.billing.getInvoice'), 'Links to existing invoice details view');
+    });
+  });
 });

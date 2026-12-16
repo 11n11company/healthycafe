@@ -14,6 +14,7 @@ const { consumeStockForInvoiceTx } = require('./inventory.service');
 const kotService = require('./kot.service');
 
 const ALLOWED_PAYMENT_METHODS = new Set(['CASH', 'UPI', 'CARD', 'OTHER']);
+const CUSTOMER_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class BillingError extends Error {
   constructor(message, code, statusCode = 400, details = null) {
@@ -23,6 +24,44 @@ class BillingError extends Error {
     this.statusCode = statusCode;
     this.details = details;
   }
+}
+
+/**
+ * Validates and loads an active customer inside the authenticated tenant's scope.
+ * Never trusts client-provided companyId and rejects inactive or cross-tenant customers.
+ */
+async function resolveAndValidateCheckoutCustomer(client, companyId, rawCustomerId) {
+  if (typeof rawCustomerId !== 'string' || !CUSTOMER_UUID_REGEX.test(rawCustomerId.trim())) {
+    throw new BillingError('Invalid customer identifier format.', 'INVALID_CUSTOMER_ID', 400);
+  }
+
+  const normalizedId = rawCustomerId.trim();
+  const custRes = await client.query(
+    `SELECT id, company_id, full_name, is_active
+     FROM customers
+     WHERE id = $1 AND company_id = $2
+     LIMIT 1`,
+    [normalizedId, companyId]
+  );
+
+  if (custRes.rows.length === 0) {
+    throw new BillingError(
+      'Customer not found in this company.',
+      'CUSTOMER_NOT_FOUND',
+      404
+    );
+  }
+
+  const customer = custRes.rows[0];
+  if (!customer.is_active) {
+    throw new BillingError(
+      'Selected customer profile is inactive and cannot be associated with an invoice.',
+      'CUSTOMER_INACTIVE',
+      400
+    );
+  }
+
+  return customer;
 }
 
 /**
@@ -310,10 +349,18 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
     const tableSessionId = payload.tableSessionId || payload.table_session_id || null;
     const tableNumberSnapshot = payload.tableNumberSnapshot || payload.table_number_snapshot || null;
     const parcelOrderNumber = payload.parcelOrderNumber || payload.parcel_order_number || null;
+    const rawCustomerId = payload.customerId !== undefined ? payload.customerId : payload.customer_id;
+    let customerId = null;
     const rawCustomerName = payload.customerName || payload.customer_name;
-    const customerName = typeof rawCustomerName === 'string' && rawCustomerName.trim().length > 0
+    let customerName = typeof rawCustomerName === 'string' && rawCustomerName.trim().length > 0
       ? rawCustomerName.trim().slice(0, 150)
       : null;
+
+    if (rawCustomerId !== undefined && rawCustomerId !== null && rawCustomerId !== '') {
+      const resolvedCustomer = await resolveAndValidateCheckoutCustomer(client, companyId, rawCustomerId);
+      customerId = resolvedCustomer.id;
+      customerName = resolvedCustomer.full_name;
+    }
 
     // 3. Insert into invoices as PENDING
     const invRes = await client.query(
@@ -325,7 +372,7 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
          total_cgst_amount, total_sgst_amount, total_igst_amount, total_cess_amount,
          rounding_adjustment, grand_total, is_interstate, place_of_supply_state,
          payment_status, notes, order_type, table_session_id, table_number_snapshot, parcel_order_number,
-         customer_name
+         customer_name, customer_id
        ) VALUES (
          $1, $2, $3, $4, $5,
          $6, $7, $8,
@@ -333,8 +380,8 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
          $12, $13, $14,
          $15, $16, $17, $18,
          $19, $20, $21, $22,
-         'PENDING', $23, $24, $25, $26, $27, $28
-       ) RETURNING id, invoice_number, financial_year, payment_status, grand_total, order_type, table_session_id, table_number_snapshot, parcel_order_number, customer_name, created_at`,
+         'PENDING', $23, $24, $25, $26, $27, $28, $29
+       ) RETURNING id, invoice_number, financial_year, payment_status, grand_total, order_type, table_session_id, table_number_snapshot, parcel_order_number, customer_name, customer_id, created_at`,
       [
         companyId, userId, invoiceNumber, fy, counterCode,
         companyLegalName, companyTradeName, companyGstin,
@@ -342,7 +389,7 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
         calculation.subtotalGross, calculation.totalDiscountAmount, calculation.totalTaxableAmount,
         calculation.totalCgstAmount, calculation.totalSgstAmount, calculation.totalIgstAmount, calculation.totalCessAmount,
         calculation.roundingAdjustment, calculation.grandTotal, calculation.isInterstate, calculation.placeOfSupplyStateCode,
-        notes, orderType, tableSessionId, tableNumberSnapshot, parcelOrderNumber, customerName
+        notes, orderType, tableSessionId, tableNumberSnapshot, parcelOrderNumber, customerName, customerId
       ]
     );
 
@@ -423,7 +470,8 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
         invoiceId: invoice.id,
         idempotencyKey: idempotencyKey || `auto-${invoice.id}`,
         tenders,
-        customerName
+        customerName,
+        customerId
       });
 
       if (tableSessionId) {
@@ -644,8 +692,12 @@ async function updateDraftInvoiceItems(companyId, userId, invoiceId, payload) {
  * Transactional POS Checkout implementation with advisory locks, idempotency,
  * row locks, tender validation, atomic settlement, and DB trigger reconciliation.
  */
-async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempotencyKey, tenders, customerName }) {
-  const payloadCanonical = JSON.stringify({ invoiceId, tenders });
+async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempotencyKey, tenders, customerName, customerId }) {
+  const payloadCanonical = JSON.stringify({
+    invoiceId,
+    tenders,
+    ...(customerId ? { customerId } : {})
+  });
   const payloadHash = crypto.createHash('sha256').update(payloadCanonical).digest('hex');
 
   // Transaction advisory lock on idempotency key
@@ -679,7 +731,7 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
 
   // Row lock on invoice
   const invRes = await client.query(
-    `SELECT id, company_id, invoice_number, payment_status, is_active, grand_total, table_session_id, order_type, parcel_order_number, customer_name
+    `SELECT id, company_id, invoice_number, payment_status, is_active, grand_total, table_session_id, order_type, parcel_order_number, customer_name, customer_id
      FROM invoices
      WHERE id = $1 AND company_id = $2
      FOR UPDATE`,
@@ -808,16 +860,35 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
     paymentRows.push(pRes.rows[0]);
   }
 
+  // Resolve optional customer association for PENDING checkout
+  let finalCustomerId = invoice.customer_id || null;
+  let finalCustomerName = invoice.customer_name || cleanCustomerName || null;
+
+  if (customerId !== undefined) {
+    if (customerId === null || customerId === '') {
+      finalCustomerId = null;
+      finalCustomerName = cleanCustomerName || null;
+    } else {
+      const resolvedCustomer = await resolveAndValidateCheckoutCustomer(client, companyId, customerId);
+      finalCustomerId = resolvedCustomer.id;
+      finalCustomerName = resolvedCustomer.full_name;
+    }
+  } else if (finalCustomerId) {
+    const resolvedCustomer = await resolveAndValidateCheckoutCustomer(client, companyId, finalCustomerId);
+    finalCustomerId = resolvedCustomer.id;
+    finalCustomerName = resolvedCustomer.full_name;
+  }
+
   // Settle invoice to PAID (fires fn_invoices_validate_status_transition)
-  // Preserves existing customer_name if already set, or saves cleanCustomerName if provided
   await client.query(
     `UPDATE invoices
      SET payment_status = 'PAID',
-         customer_name = COALESCE(invoices.customer_name, $3),
+         customer_id = $3,
+         customer_name = $4,
          settled_at = clock_timestamp(),
          updated_at = clock_timestamp()
      WHERE id = $1 AND company_id = $2`,
-    [invoiceId, companyId, cleanCustomerName]
+    [invoiceId, companyId, finalCustomerId, finalCustomerName]
   );
 
   // If this invoice is associated with an active dining table session, safely close the table session!
@@ -851,7 +922,7 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
         parcelOrderNumber: invoice.parcel_order_number,
         invoiceId,
         paymentStatus: 'PAID',
-        customerName: invoice.customer_name || cleanCustomerName,
+        customerName: finalCustomerName,
         grandTotal: invoice.grand_total
       });
       await client.query('RELEASE SAVEPOINT sp_parcel_inv_checkout');
@@ -874,6 +945,7 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
     newValues: {
       invoice_number: invoice.invoice_number,
       grand_total: invoice.grand_total,
+      customer_id: finalCustomerId,
       payments: paymentRows.map(p => ({ id: p.id, method: p.payment_method, amount: p.amount }))
     }
   });
@@ -897,7 +969,8 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
     invoice_number: invoice.invoice_number,
     payment_status: 'PAID',
     grand_total: invoice.grand_total,
-    customer_name: invoice.customer_name || cleanCustomerName || null,
+    customer_id: finalCustomerId,
+    customer_name: finalCustomerName,
     payments: paymentRows,
     receipt_outbox_id: outboxId
   };
@@ -940,7 +1013,8 @@ async function checkoutInvoice(companyId, userId, invoiceId, payload, idempotenc
       invoiceId,
       idempotencyKey,
       tenders: payload.tenders || (Array.isArray(payload) ? payload : [payload]),
-      customerName: payload.customerName || payload.customer_name
+      customerName: payload.customerName || payload.customer_name,
+      customerId: payload.customerId !== undefined ? payload.customerId : payload.customer_id
     });
     await client.query('COMMIT');
   } catch (err) {
@@ -1236,7 +1310,7 @@ async function adminUpdateInvoice(companyId, userId, invoiceId, payload = {}) {
     // 1. Fetch & lock invoice for tenant
     const invRes = await client.query(
       `SELECT id, company_id, cashier_id, invoice_number, payment_status, is_active, is_deleted,
-              order_type, table_number_snapshot, parcel_order_number, customer_name, notes,
+              order_type, table_number_snapshot, parcel_order_number, customer_id, customer_name, notes,
               subtotal_gross, total_discount_amount, total_taxable_amount, total_cgst_amount,
               total_sgst_amount, total_igst_amount, total_cess_amount, rounding_adjustment, grand_total,
               place_of_supply_state, updated_at, created_at
@@ -1251,6 +1325,15 @@ async function adminUpdateInvoice(companyId, userId, invoiceId, payload = {}) {
     }
 
     const inv = invRes.rows[0];
+
+    // Prevent arbitrary customer_id reassignment through invoice update
+    if (payload.customer_id !== undefined || payload.customerId !== undefined) {
+      throw new BillingError(
+        'Customer reassignment on existing invoices is not permitted.',
+        'CUSTOMER_REASSIGNMENT_NOT_ALLOWED',
+        403
+      );
+    }
 
     // 2. Terminal state & deletion guards
     if (inv.is_deleted) {
@@ -1842,7 +1925,7 @@ async function listInvoices(companyId, query = {}) {
             i.company_legal_name_snapshot, i.company_trade_name_snapshot,
             i.cashier_name_snapshot, i.grand_total, i.payment_status,
             i.order_type, i.table_number_snapshot, i.parcel_order_number,
-            i.customer_name,
+            i.customer_id, i.customer_name,
             i.settled_at, i.voided_at, i.void_reason, i.created_at,
             i.is_deleted, i.deleted_at, i.deleted_by_user_id, i.delete_reason,
             COALESCE(

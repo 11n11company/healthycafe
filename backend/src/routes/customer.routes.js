@@ -13,8 +13,14 @@ const {
   updateCustomerStatus,
   recordCustomerConsent
 } = require('../services/customer.service');
+const {
+  getCustomerSummary,
+  listCustomerPurchases,
+  listCustomerActivity
+} = require('../services/customer-activity.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
+const { customerLookupRateLimiter } = require('../middleware/rate-limiter');
 
 function createCustomerRouter(dependencies = {}) {
   const router = express.Router();
@@ -73,6 +79,7 @@ function createCustomerRouter(dependencies = {}) {
     '/lookup',
     authenticate,
     requirePermission('customer:lookup'),
+    customerLookupRateLimiter,
     async (req, res, next) => {
       try {
         const companyId = req.tenant.companyId;
@@ -81,6 +88,69 @@ function createCustomerRouter(dependencies = {}) {
         return res.status(200).json({
           success: true,
           data: customer,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/summary
+  router.get(
+    '/:id/summary',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const summary = await getCustomerSummary(companyId, req.params.id, req.query || {}, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: summary,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/purchases
+  router.get(
+    '/:id/purchases',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const result = await listCustomerPurchases(companyId, req.params.id, req.query || {}, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/activity
+  router.get(
+    '/:id/activity',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const result = await listCustomerActivity(companyId, req.params.id, req.query || {}, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: result,
           meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
         });
       } catch (err) {

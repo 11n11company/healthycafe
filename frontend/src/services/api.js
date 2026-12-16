@@ -1048,11 +1048,23 @@ export const api = {
     getDownloadUrl: (filename) => `/api/v1/backups/download/${encodeURIComponent(filename)}`
   },
 
-  // Customer CRM Foundation (Feature 01)
+  // Customer CRM Foundation (Feature 01 & Feature 03)
   customers: {
     list: (params = {}) => request(`/customers?${qs(params)}`),
     lookup: (phone) => request(`/customers/lookup?phone=${encodeURIComponent(phone || '')}`),
     getById: (id) => request(`/customers/${encodeURIComponent(id)}`),
+    getSummary: (id, params = {}) => {
+      const q = qs(params);
+      return request(`/customers/${encodeURIComponent(id)}/summary${q ? `?${q}` : ''}`);
+    },
+    getPurchases: (id, params = {}) => {
+      const q = qs(params);
+      return request(`/customers/${encodeURIComponent(id)}/purchases${q ? `?${q}` : ''}`);
+    },
+    getActivity: (id, params = {}) => {
+      const q = qs(params);
+      return request(`/customers/${encodeURIComponent(id)}/activity${q ? `?${q}` : ''}`);
+    },
     create: (payload) => request('/customers', { method: 'POST', body: payload }),
     update: (id, payload) => request(`/customers/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
     updateStatus: (id, isActive) =>

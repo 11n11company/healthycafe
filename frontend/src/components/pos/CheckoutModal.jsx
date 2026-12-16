@@ -1,8 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useReducer, useRef } from 'react';
 import { Modal } from '../common/Modal';
 import { Alert } from '../common/Alert';
-import { Check, Printer } from 'lucide-react';
+import { Check, Printer, Search, UserPlus, X } from 'lucide-react';
 import { api, generateUUID, getToken } from '../../services/api';
+import {
+  validateCheckoutPhoneInput,
+  maskCheckoutPhone,
+  buildCheckoutCustomerFields,
+  createInitialCustomerCheckoutState,
+  checkoutCustomerReducer
+} from '../../utils/checkoutCustomer';
 
 /**
  * Pixel-accurate SVG icons conforming to 8it Cafe Complete Payment modal design
@@ -101,6 +108,13 @@ export function CheckoutModal({
   const [splitRows, setSplitRows] = useState([]);
 
   const [customerName, setCustomerName] = useState('');
+  const [custState, dispatchCustomer] = useReducer(
+    checkoutCustomerReducer,
+    undefined,
+    createInitialCustomerCheckoutState
+  );
+  const lookupSeqRef = useRef(0);
+  const registerLockRef = useRef(false);
   const [paymentMethod, setPaymentMethod] = useState('CASH'); // 'CASH', 'UPI', 'CARD'
   const [cashTendered, setCashTendered] = useState('');
   const [upiRef, setUpiRef] = useState('');
@@ -123,7 +137,9 @@ export function CheckoutModal({
     if (isOpen) {
       setIdempotencyKey(generateUUID());
       setCustomerName('');
-      setCashTendered(grandTotal > 0 ? grandTotal.toFixed(2) : '');
+      lookupSeqRef.current += 1;
+      registerLockRef.current = false;
+      dispatchCustomer({ type: 'RESET' });
       setPaymentMethod('CASH');
       setUpiRef('');
       setCardRef('');
@@ -131,19 +147,140 @@ export function CheckoutModal({
       setKotDispatchRequired(false);
       setIsSendingKot(false);
       setKotError(null);
+      setShowOrderSummary(false);
+      setError(null);
+      setLoading(false);
+    }
+  }, [isOpen]);
 
+  useEffect(() => {
+    if (isOpen) {
+      setCashTendered(grandTotal > 0 ? grandTotal.toFixed(2) : '');
       const half = grandTotal > 0 ? (grandTotal / 2).toFixed(2) : '0.00';
       const rem = grandTotal > 0 ? (grandTotal - parseFloat(half)).toFixed(2) : '0.00';
       setSplitRows([
         { id: '1', method: 'CASH', amount: half, tenderedAmount: half, ref: '' },
         { id: '2', method: 'UPI', amount: rem, tenderedAmount: rem, ref: '' }
       ]);
-
-      setShowOrderSummary(false);
-      setError(null);
-      setLoading(false);
     }
   }, [isOpen, grandTotal]);
+
+  const handleCustomerLookup = async (overridePhone = null) => {
+    const raw = overridePhone !== null ? overridePhone : custState.phoneInput;
+    const validation = validateCheckoutPhoneInput(raw);
+    if (!validation.valid) {
+      lookupSeqRef.current += 1;
+      dispatchCustomer({ type: 'SET_INVALID_PHONE', message: validation.error });
+      return;
+    }
+
+    const seq = ++lookupSeqRef.current;
+    dispatchCustomer({ type: 'LOOKUP_START', seq });
+
+    try {
+      const res = await api.customers.lookup(validation.normalized);
+      const found = res?.data || res;
+      if (!found || !found.id) {
+        dispatchCustomer({ type: 'LOOKUP_NOT_FOUND', seq });
+        return;
+      }
+      if (found.is_active === false) {
+        dispatchCustomer({ type: 'LOOKUP_FOUND_INACTIVE', seq, customer: found });
+        return;
+      }
+      dispatchCustomer({
+        type: 'LOOKUP_FOUND_ACTIVE',
+        seq,
+        customer: {
+          id: found.id,
+          full_name: found.full_name,
+          phone_masked: found.phone_masked || maskCheckoutPhone(validation.normalized),
+          is_active: true
+        }
+      });
+    } catch (err) {
+      if (err?.status === 404 || err?.code === 'CUSTOMER_NOT_FOUND') {
+        dispatchCustomer({ type: 'LOOKUP_NOT_FOUND', seq });
+      } else {
+        dispatchCustomer({
+          type: 'LOOKUP_ERROR',
+          seq,
+          message: err?.message || 'Customer lookup failed. Clear customer selection to continue anonymously.'
+        });
+      }
+    }
+  };
+
+  const handleOpenCustomerRegister = () => {
+    dispatchCustomer({
+      type: 'OPEN_REGISTER',
+      initialName: customerName.trim()
+    });
+  };
+
+  const handleCustomerRegister = async (e) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (registerLockRef.current || custState.isRegistering) return;
+
+    const cleanName = custState.registerName.trim();
+    if (cleanName.length < 2 || cleanName.length > 150) {
+      dispatchCustomer({
+        type: 'REGISTER_ERROR',
+        message: 'Customer name must be between 2 and 150 characters.'
+      });
+      return;
+    }
+
+    const validation = validateCheckoutPhoneInput(custState.phoneInput);
+    if (!validation.valid) {
+      dispatchCustomer({ type: 'REGISTER_ERROR', message: validation.error });
+      return;
+    }
+
+    registerLockRef.current = true;
+    dispatchCustomer({ type: 'REGISTER_START' });
+
+    try {
+      const res = await api.customers.create({
+        fullName: cleanName,
+        phone: validation.normalized,
+        registrationSource: 'POS_CHECKOUT',
+        loyaltyConsent: Boolean(custState.registerLoyaltyConsent),
+        whatsappConsent: Boolean(custState.registerWhatsappConsent)
+      });
+      const created = res?.data || res;
+      lookupSeqRef.current += 1;
+      dispatchCustomer({
+        type: 'REGISTER_SUCCESS',
+        customer: {
+          id: created.id,
+          full_name: created.full_name || cleanName,
+          phone_masked: created.phone_masked || maskCheckoutPhone(created.phone_e164 || validation.normalized),
+          is_active: created.is_active !== false
+        }
+      });
+    } catch (err) {
+      if (err?.status === 409 || err?.code === 'DUPLICATE_CUSTOMER') {
+        dispatchCustomer({
+          type: 'REGISTER_DUPLICATE',
+          message: err?.message || 'This mobile number is already registered. Use existing customer below.'
+        });
+      } else {
+        dispatchCustomer({
+          type: 'REGISTER_ERROR',
+          message: err?.message || 'Unable to register customer. Please check details and try again.'
+        });
+      }
+    } finally {
+      registerLockRef.current = false;
+    }
+  };
+
+  const handleClearCustomer = () => {
+    lookupSeqRef.current += 1;
+    registerLockRef.current = false;
+    dispatchCustomer({ type: 'CLEAR_CUSTOMER' });
+  };
 
   // Single cash change calculation
   const cashTenderedNum = parseFloat(cashTendered) || 0;
@@ -280,12 +417,18 @@ export function CheckoutModal({
 
       let settledInvoice = null;
       const cleanCustomerName = customerName.trim() || null;
+      const { customerId: selectedCustomerId, customerName: resolvedCustomerName } =
+        buildCheckoutCustomerFields(custState.selectedCustomer, cleanCustomerName);
 
       // If checking out an active table dining session
       if (activeTableSessionId) {
         const checkoutRes = await api.tables.checkout(
           activeTableSessionId,
-          { tenders, customerName: cleanCustomerName },
+          {
+            tenders,
+            ...(selectedCustomerId ? { customerId: selectedCustomerId } : {}),
+            customerName: resolvedCustomerName
+          },
           idempotencyKey
         );
         settledInvoice = checkoutRes.data?.invoice || checkoutRes.invoice || checkoutRes.data || checkoutRes;
@@ -293,7 +436,11 @@ export function CheckoutModal({
         // If checking out an existing resumed draft invoice
         const checkoutRes = await api.billing.checkoutInvoice(
           activeDraftInvoiceId,
-          { tenders, customerName: cleanCustomerName },
+          {
+            tenders,
+            customerId: selectedCustomerId,
+            customerName: resolvedCustomerName
+          },
           idempotencyKey
         );
         settledInvoice = checkoutRes.data || checkoutRes;
@@ -311,7 +458,8 @@ export function CheckoutModal({
             tenders,
             orderType: orderType || 'PARCEL',
             parcelOrderNumber: parcelOrderNumber || null,
-            customerName: cleanCustomerName
+            ...(selectedCustomerId ? { customerId: selectedCustomerId } : {}),
+            customerName: resolvedCustomerName
           },
           idempotencyKey
         );
@@ -322,6 +470,8 @@ export function CheckoutModal({
         if (!settledInvoice.id && settledInvoice.invoice_id) {
           settledInvoice.id = settledInvoice.invoice_id;
         }
+        handleClearCustomer();
+        setCustomerName('');
         window.dispatchEvent(new CustomEvent('sale_completed', { detail: settledInvoice }));
         onCheckoutSuccess(settledInvoice);
       }
@@ -373,10 +523,18 @@ export function CheckoutModal({
     }
   };
 
+  const hasUnresolvedCustomerState =
+    custState.status === 'loading' ||
+    custState.status === 'registering' ||
+    custState.status === 'inactive' ||
+    custState.status === 'error' ||
+    custState.status === 'duplicate_conflict';
+
   const isCheckoutDisabled =
     loading ||
     isSendingKot ||
     kotDispatchRequired ||
+    hasUnresolvedCustomerState ||
     (!isSplitMode && paymentMethod === 'CASH' && isCashInsufficient) ||
     (isSplitMode && (!isSplitBalanced || hasInvalidSplitAmount || hasCashShortageInSplit));
 
@@ -463,38 +621,407 @@ export function CheckoutModal({
           <strong>{formatINR(grandTotal)}</strong>
         </div>
 
-        {/* Customer Name input: directly below Total Payable and above the Single Payment / Split Tender Payment selector */}
-        <div className="customer-name-field" style={{ marginBottom: '14px' }}>
-          <label
-            htmlFor="checkout-customer-name"
-            style={{
-              display: 'block',
-              fontSize: '0.82rem',
-              fontWeight: 600,
-              color: '#334155',
-              marginBottom: '6px'
-            }}
-          >
-            Customer Name
-          </label>
-          <input
-            id="checkout-customer-name"
-            type="text"
-            className="input"
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            placeholder="Enter customer name (optional)"
-            style={{
-              width: '100%',
-              minHeight: '44px',
-              padding: '10px 14px',
-              fontSize: '0.95rem',
-              borderRadius: '8px',
-              border: '1px solid #CBD5E1',
-              backgroundColor: '#FFFFFF',
-              boxSizing: 'border-box'
-            }}
-          />
+        {/* Customer Association & Optional Name: directly below Total Payable and above Single Payment / Split Tender Payment selector */}
+        <div
+          className="customer-name-field"
+          style={{
+            marginBottom: '14px',
+            padding: '12px',
+            borderRadius: '10px',
+            border: '1px solid #E2E8F0',
+            backgroundColor: '#F8FAFC'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1E293B' }}>
+              Customer (Optional)
+            </span>
+            {custState.status !== 'idle' && (
+              <button
+                type="button"
+                onClick={handleClearCustomer}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  color: '#475569',
+                  background: '#FFFFFF',
+                  border: '1px solid #CBD5E1',
+                  borderRadius: '6px',
+                  padding: '3px 8px',
+                  cursor: 'pointer'
+                }}
+              >
+                <X size={13} aria-hidden="true" />
+                {custState.status === 'selected' ? 'Remove Customer' : 'Clear'}
+              </button>
+            )}
+          </div>
+
+          {custState.status === 'selected' && custState.selectedCustomer ? (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                backgroundColor: '#EBF8EE',
+                border: '1px solid #86EFAC',
+                flexWrap: 'wrap'
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0A3D29' }}>
+                  {custState.selectedCustomer.full_name}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#166534' }}>
+                  {custState.selectedCustomer.phone_masked}
+                </div>
+              </div>
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  padding: '3px 8px',
+                  borderRadius: '999px',
+                  backgroundColor: '#0A3D29',
+                  color: '#FFFFFF'
+                }}
+              >
+                Linked to Bill
+              </span>
+            </div>
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch', marginBottom: '8px', flexWrap: 'wrap' }}>
+                <input
+                  id="checkout-customer-phone"
+                  type="tel"
+                  inputMode="tel"
+                  className="input"
+                  value={custState.phoneInput}
+                  onChange={(e) => dispatchCustomer({ type: 'SET_PHONE_INPUT', phoneInput: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleCustomerLookup();
+                    }
+                  }}
+                  placeholder="Customer mobile (e.g. 9876543210)"
+                  aria-label="Customer mobile number"
+                  disabled={custState.status === 'loading' || custState.isRegistering}
+                  style={{
+                    flex: '1 1 180px',
+                    minHeight: '42px',
+                    padding: '8px 12px',
+                    fontSize: '0.9rem',
+                    borderRadius: '8px',
+                    border: '1px solid #CBD5E1',
+                    backgroundColor: '#FFFFFF',
+                    boxSizing: 'border-box'
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => handleCustomerLookup()}
+                  disabled={custState.status === 'loading' || custState.isRegistering}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    minHeight: '42px',
+                    padding: '8px 14px',
+                    borderRadius: '8px',
+                    border: '1px solid #0A3D29',
+                    backgroundColor: '#0A3D29',
+                    color: '#FFFFFF',
+                    fontWeight: 700,
+                    fontSize: '0.85rem',
+                    cursor: custState.status === 'loading' ? 'wait' : 'pointer'
+                  }}
+                >
+                  <Search size={15} aria-hidden="true" />
+                  {custState.status === 'loading' ? 'Searching...' : 'Find'}
+                </button>
+              </div>
+
+              {custState.status === 'invalid_phone' && custState.statusMessage && (
+                <div style={{ fontSize: '0.8rem', color: '#DC2626', marginBottom: '8px', fontWeight: 500 }}>
+                  {custState.statusMessage}
+                </div>
+              )}
+
+              {custState.status === 'inactive' && custState.statusMessage && (
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    backgroundColor: '#FEF3C7',
+                    border: '1px solid #F59E0B',
+                    color: '#92400E',
+                    fontSize: '0.8rem',
+                    marginBottom: '8px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '8px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <span>{custState.statusMessage}</span>
+                  <button
+                    type="button"
+                    onClick={handleClearCustomer}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid #D97706',
+                      backgroundColor: '#FFFFFF',
+                      color: '#92400E',
+                      fontWeight: 700,
+                      fontSize: '0.75rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Continue Anonymous
+                  </button>
+                </div>
+              )}
+
+              {custState.status === 'error' && custState.statusMessage && (
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    backgroundColor: '#FEF2F2',
+                    border: '1px solid #FECACA',
+                    color: '#B91C1C',
+                    fontSize: '0.8rem',
+                    marginBottom: '8px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '8px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <span>{custState.statusMessage}</span>
+                  <button
+                    type="button"
+                    onClick={handleClearCustomer}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid #FCA5A5',
+                      backgroundColor: '#FFFFFF',
+                      color: '#B91C1C',
+                      fontWeight: 700,
+                      fontSize: '0.75rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Clear & Continue Anonymous
+                  </button>
+                </div>
+              )}
+
+              {custState.status === 'not_found' && (
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid #CBD5E1',
+                    marginBottom: '8px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '8px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <span style={{ fontSize: '0.8rem', color: '#475569' }}>
+                    {custState.statusMessage}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleOpenCustomerRegister}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '6px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid #0A3D29',
+                      backgroundColor: '#EBF8EE',
+                      color: '#0A3D29',
+                      fontWeight: 700,
+                      fontSize: '0.8rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <UserPlus size={14} aria-hidden="true" />
+                    Register Customer
+                  </button>
+                </div>
+              )}
+
+              {(custState.status === 'registering' || custState.status === 'duplicate_conflict') && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid #CBD5E1',
+                    marginBottom: '8px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px'
+                  }}
+                >
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#0F172A' }}>
+                    Quick Customer Registration ({maskCheckoutPhone(validateCheckoutPhoneInput(custState.phoneInput).normalized || custState.phoneInput)})
+                  </div>
+                  {custState.registerError && (
+                    <div style={{ fontSize: '0.78rem', color: '#DC2626', fontWeight: 500 }}>
+                      {custState.registerError}
+                    </div>
+                  )}
+                  <input
+                    id="checkout-register-name"
+                    type="text"
+                    className="input"
+                    value={custState.registerName}
+                    onChange={(e) => dispatchCustomer({ type: 'UPDATE_REGISTER_FIELD', field: 'registerName', value: e.target.value })}
+                    placeholder="Full name *"
+                    disabled={custState.isRegistering}
+                    style={{
+                      width: '100%',
+                      minHeight: '38px',
+                      padding: '7px 10px',
+                      fontSize: '0.88rem',
+                      borderRadius: '6px',
+                      border: '1px solid #CBD5E1',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.78rem', color: '#475569' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={custState.registerLoyaltyConsent}
+                        onChange={(e) => dispatchCustomer({ type: 'UPDATE_REGISTER_FIELD', field: 'registerLoyaltyConsent', value: e.target.checked })}
+                        disabled={custState.isRegistering}
+                      />
+                      Loyalty program participation consent (optional)
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={custState.registerWhatsappConsent}
+                        onChange={(e) => dispatchCustomer({ type: 'UPDATE_REGISTER_FIELD', field: 'registerWhatsappConsent', value: e.target.checked })}
+                        disabled={custState.isRegistering}
+                      />
+                      WhatsApp updates &amp; offers consent (optional)
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={handleClearCustomer}
+                      disabled={custState.isRegistering}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid #CBD5E1',
+                        backgroundColor: '#FFFFFF',
+                        color: '#475569',
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    {custState.status === 'duplicate_conflict' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleCustomerLookup()}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: '#0A3D29',
+                          color: '#FFFFFF',
+                          fontSize: '0.8rem',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Use Existing Customer
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleCustomerRegister}
+                        disabled={custState.isRegistering}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor: '#0A3D29',
+                          color: '#FFFFFF',
+                          fontSize: '0.8rem',
+                          fontWeight: 700,
+                          cursor: custState.isRegistering ? 'wait' : 'pointer'
+                        }}
+                      >
+                        {custState.isRegistering ? 'Saving...' : 'Save & Link Customer'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="checkout-customer-name"
+                  style={{
+                    display: 'block',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    color: '#475569',
+                    marginBottom: '4px'
+                  }}
+                >
+                  Customer Name
+                </label>
+                <input
+                  id="checkout-customer-name"
+                  type="text"
+                  className="input"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Enter customer name (optional)"
+                  style={{
+                    width: '100%',
+                    minHeight: '44px',
+                    padding: '10px 14px',
+                    fontSize: '0.95rem',
+                    borderRadius: '8px',
+                    border: '1px solid #CBD5E1',
+                    backgroundColor: '#FFFFFF',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {/* Payment mode toggle: Single vs Split */}

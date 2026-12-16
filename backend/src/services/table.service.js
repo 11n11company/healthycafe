@@ -973,7 +973,7 @@ async function reopenTableOrder(companyId, sessionId, userId, dbPool = pool) {
  * Atomically creates and settles the invoice, records payments, deducts inventory stock,
  * marks table session as COMPLETED, and safely sets table status back to AVAILABLE!
  */
-async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, idempotencyKey, counterCode = 'COUNTER-01', customerName, customer_name }) {
+async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, idempotencyKey, counterCode = 'COUNTER-01', customerName, customer_name, customerId, customer_id }) {
   const client = await pool.connect();
 
   try {
@@ -1026,12 +1026,14 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
 
     // 3. Create and atomically settle customer invoice using billing service
     // Pass counterCode & notes linking Table #
+    const resolvedCustomerId = customerId !== undefined ? customerId : customer_id;
     const invoicePayload = {
       orderType: 'DINE_IN',
       tableNumberSnapshot: session.table_name,
       items: itemsPayload,
       tenders,
       counterCode,
+      customerId: resolvedCustomerId,
       customerName: customerName || customer_name || null,
       notes: `Dine-In Settlement: ${session.table_name}`
     };

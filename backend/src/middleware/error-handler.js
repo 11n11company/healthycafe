@@ -7,17 +7,37 @@
 const logger = require('../utils/logger');
 const { config } = require('../config/env');
 
+function sanitizeLogPath(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const qIndex = rawUrl.indexOf('?');
+  if (qIndex === -1) return rawUrl;
+  const basePath = rawUrl.slice(0, qIndex);
+  try {
+    const params = new URLSearchParams(rawUrl.slice(qIndex + 1));
+    for (const key of ['phone', 'mobile', 'email', 'search']) {
+      if (params.has(key)) {
+        params.set(key, '[REDACTED]');
+      }
+    }
+    const qs = params.toString();
+    return qs ? `${basePath}?${qs}` : basePath;
+  } catch (_) {
+    return basePath;
+  }
+}
+
 // eslint-disable-next-line no-unused-vars
 function errorHandler(err, req, res, next) {
   const isProduction = (process.env.NODE_ENV || config.NODE_ENV) === 'production';
   const requestId = req.id || null;
   const timestamp = new Date().toISOString();
+  const safePath = sanitizeLogPath(req.originalUrl);
 
   // 1. Handle JSON parse errors from body-parser / express.json()
   if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
     logger.warn('Malformed JSON received in request body', {
       method: req.method,
-      path: req.originalUrl,
+      path: safePath,
       requestId
     });
 
@@ -39,7 +59,7 @@ function errorHandler(err, req, res, next) {
     logger.warn('CORS policy violation', {
       origin: req.headers.origin,
       method: req.method,
-      path: req.originalUrl,
+      path: safePath,
       requestId
     });
 
@@ -60,7 +80,7 @@ function errorHandler(err, req, res, next) {
   if (err.code === '57014') {
     logger.warn('Database statement timeout returned 504 to client', {
       method: req.method,
-      path: req.originalUrl,
+      path: safePath,
       requestId
     });
 
@@ -109,7 +129,7 @@ function errorHandler(err, req, res, next) {
       stack: err.stack,
       statusCode,
       method: req.method,
-      path: req.originalUrl,
+      path: safePath,
       requestId
     });
   } else {
@@ -118,7 +138,7 @@ function errorHandler(err, req, res, next) {
       message: err.message,
       statusCode,
       method: req.method,
-      path: req.originalUrl,
+      path: safePath,
       requestId
     });
   }

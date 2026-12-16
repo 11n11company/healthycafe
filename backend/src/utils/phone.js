@@ -62,6 +62,25 @@ function normalizePhoneNumber(rawPhone, defaultCountryCode = '91') {
   };
 }
 
+/**
+ * Masks an E.164 phone number for privacy-preserving display (e.g. +91******3210).
+ * @param {string|null|undefined} phoneE164
+ * @returns {string}
+ */
+function maskPhoneNumber(phoneE164) {
+  if (typeof phoneE164 !== 'string' || !phoneE164.trim()) return '';
+  const s = phoneE164.trim();
+  if (s.length <= 4) return '*'.repeat(s.length);
+  const last4 = s.slice(-4);
+  if (s.startsWith('+91') && s.length === 13) {
+    return `+91 ******${last4}`;
+  }
+  const prefix = s.startsWith('+') ? s.slice(0, Math.min(3, s.length - 4)) : '';
+  const maskLen = Math.max(4, s.length - prefix.length - 4);
+  return `${prefix}${'*'.repeat(maskLen)}${last4}`;
+}
+
 module.exports = {
-  normalizePhoneNumber
+  normalizePhoneNumber,
+  maskPhoneNumber
 };

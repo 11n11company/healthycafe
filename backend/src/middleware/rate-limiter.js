@@ -196,6 +196,46 @@ function createMediaUploadRateLimiter(options = {}) {
 
 const defaultMediaUploadRateLimiter = createMediaUploadRateLimiter();
 
+/**
+ * Creates customer phone lookup rate limiter per authenticated user and IP
+ * to prevent enumeration of customer mobile numbers at checkout.
+ * @param {Object} [options]
+ * @returns {import('express').RequestHandler}
+ */
+function createCustomerLookupRateLimiter(options = {}) {
+  const { multiInstance: _multiInstance, ...rateLimitOptions } = options;
+  const windowMs = rateLimitOptions.windowMs || 5 * 60 * 1000;
+  const max = rateLimitOptions.max || (process.env.NODE_ENV === 'test' ? 10000 : 120);
+  const store = resolveOptionalStore(options);
+
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    ...(store ? { store } : {}),
+    validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
+    keyGenerator: (req) => {
+      const userId = req.user?.id || 'anonymous';
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+      return `cust-lookup:${ip}:${userId}`;
+    },
+    handler: (req, res) => {
+      res.status(429).json({
+        success: false,
+        error: {
+          code: 'TOO_MANY_REQUESTS',
+          message: 'Too many customer lookup requests. Please slow down.'
+        },
+        meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+      });
+    },
+    ...rateLimitOptions
+  });
+}
+
+const defaultCustomerLookupRateLimiter = createCustomerLookupRateLimiter();
+
 module.exports = {
   createLoginRateLimiter,
   loginRateLimiter: defaultLoginRateLimiter,
@@ -204,5 +244,7 @@ module.exports = {
   createApiRateLimiter,
   apiRateLimiter: defaultApiRateLimiter,
   createMediaUploadRateLimiter,
-  mediaUploadRateLimiter: defaultMediaUploadRateLimiter
+  mediaUploadRateLimiter: defaultMediaUploadRateLimiter,
+  createCustomerLookupRateLimiter,
+  customerLookupRateLimiter: defaultCustomerLookupRateLimiter
 };

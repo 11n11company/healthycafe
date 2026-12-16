@@ -7,7 +7,7 @@
  */
 
 const { pool } = require('../config/database');
-const { normalizePhoneNumber } = require('../utils/phone');
+const { normalizePhoneNumber, maskPhoneNumber } = require('../utils/phone');
 const { recordAuditEvent } = require('./audit.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -246,7 +246,8 @@ async function lookupCustomerByPhone(companyId, rawPhone, dbPool = pool) {
   }
 
   const res = await dbPool.query(
-    `SELECT * FROM customers
+    `SELECT id, full_name, phone_e164, is_active
+     FROM customers
      WHERE company_id = $1 AND phone_e164 = $2
      LIMIT 1`,
     [companyId, phoneCheck.normalized]
@@ -256,7 +257,13 @@ async function lookupCustomerByPhone(companyId, rawPhone, dbPool = pool) {
     throw new CustomerError('Customer not found for the provided mobile number.', 'CUSTOMER_NOT_FOUND', 404);
   }
 
-  return mapCustomerRow(res.rows[0]);
+  const row = res.rows[0];
+  return {
+    id: row.id,
+    full_name: row.full_name,
+    phone_masked: maskPhoneNumber(row.phone_e164),
+    is_active: row.is_active
+  };
 }
 
 /**
@@ -543,6 +550,7 @@ async function recordCustomerConsent(companyId, userId, customerId, payload = {}
 
 module.exports = {
   CustomerError,
+  validateUuid,
   createCustomer,
   listCustomers,
   lookupCustomerByPhone,
