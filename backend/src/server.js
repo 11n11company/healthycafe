@@ -7,6 +7,7 @@ const { app } = require('./app');
 const { config } = require('./config/env');
 const { closePool } = require('./config/database');
 const { startScheduledBackups, stopScheduledBackups } = require('./services/backup.service');
+const { startLoyaltyRecoveryWorker, stopLoyaltyRecoveryWorker } = require('./services/loyalty-streak.service');
 const logger = require('./utils/logger');
 
 const PORT = config.PORT;
@@ -22,6 +23,7 @@ const server = app.listen(PORT, HOST, () => {
   });
 
   startScheduledBackups();
+  startLoyaltyRecoveryWorker();
 });
 
 server.on('error', (err) => {
@@ -46,6 +48,7 @@ async function handleShutdown(signal) {
   }
   isShuttingDown = true;
   stopScheduledBackups();
+  stopLoyaltyRecoveryWorker();
   logger.info(`Received ${signal}. Initiating graceful shutdown...`);
 
   // Force shutdown if cleanup takes longer than 10 seconds

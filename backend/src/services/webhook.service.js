@@ -7,7 +7,7 @@
 const crypto = require('crypto');
 const { pool } = require('../config/database');
 const logger = require('../utils/logger');
-const { recordPointsForSettledInvoiceTx } = require('./loyalty-points.service');
+const { preserveAndProcessGatewayLoyaltyTx } = require('./loyalty-streak.service');
 
 class WebhookError extends Error {
   constructor(message, code, statusCode = 400) {
@@ -215,26 +215,15 @@ async function processGatewayWebhook(payload) {
         [payment.invoice_id]
       );
 
-      // Award loyalty points inside a savepoint so an external gateway capture
-      // NEVER rolls back if loyalty processing encounters a transient error.
+      // Preserve settlement-time eligibility/configuration evidence and execute
+      // points + streak processing inside a savepoint so external captures never roll back.
       if (payment.customer_id) {
-        try {
-          await client.query('SAVEPOINT sp_webhook_loyalty_points');
-          await recordPointsForSettledInvoiceTx(client, {
-            companyId: payment.company_id,
-            invoiceId: payment.invoice_id,
-            customerId: payment.customer_id,
-            userId: null
-          });
-          await client.query('RELEASE SAVEPOINT sp_webhook_loyalty_points');
-        } catch (loyaltyErr) {
-          await client.query('ROLLBACK TO SAVEPOINT sp_webhook_loyalty_points').catch(() => {});
-          logger.error('Deferred loyalty points award after gateway webhook settlement', {
-            invoiceId: payment.invoice_id,
-            companyId: payment.company_id,
-            error: loyaltyErr.message
-          });
-        }
+        await preserveAndProcessGatewayLoyaltyTx(client, {
+          companyId: payment.company_id,
+          invoiceId: payment.invoice_id,
+          customerId: payment.customer_id,
+          source: 'GATEWAY_WEBHOOK'
+        });
       }
 
       await client.query(

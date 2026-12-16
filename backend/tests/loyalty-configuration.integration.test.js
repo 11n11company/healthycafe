@@ -720,26 +720,22 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
   });
 
   it('30: migration 043 down and up scripts execute cleanly inside an isolated rollback transaction', async () => {
-    const down044Sql = fs
-      .readFileSync(path.join(__dirname, '../../database/migrations/044_create_loyalty_points_engine.down.sql'), 'utf8')
+    const readMig = (file) => fs
+      .readFileSync(path.join(__dirname, `../../database/migrations/${file}`), 'utf8')
       .replace(/^\s*BEGIN;\s*/i, '')
       .replace(/\s*COMMIT;\s*$/i, '');
-    const up044Sql = fs
-      .readFileSync(path.join(__dirname, '../../database/migrations/044_create_loyalty_points_engine.up.sql'), 'utf8')
-      .replace(/^\s*BEGIN;\s*/i, '')
-      .replace(/\s*COMMIT;\s*$/i, '');
-    const downSql = fs
-      .readFileSync(path.join(__dirname, '../../database/migrations/043_create_loyalty_configuration.down.sql'), 'utf8')
-      .replace(/^\s*BEGIN;\s*/i, '')
-      .replace(/\s*COMMIT;\s*$/i, '');
-    const upSql = fs
-      .readFileSync(path.join(__dirname, '../../database/migrations/043_create_loyalty_configuration.up.sql'), 'utf8')
-      .replace(/^\s*BEGIN;\s*/i, '')
-      .replace(/\s*COMMIT;\s*$/i, '');
+
+    const down045Sql = readMig('045_create_loyalty_streak_engine.down.sql');
+    const up045Sql = readMig('045_create_loyalty_streak_engine.up.sql');
+    const down044Sql = readMig('044_create_loyalty_points_engine.down.sql');
+    const up044Sql = readMig('044_create_loyalty_points_engine.up.sql');
+    const downSql = readMig('043_create_loyalty_configuration.down.sql');
+    const upSql = readMig('043_create_loyalty_configuration.up.sql');
 
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query(down045Sql);
       await client.query(down044Sql);
       await client.query(downSql);
 
@@ -750,6 +746,7 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
 
       await client.query(upSql);
       await client.query(up044Sql);
+      await client.query(up045Sql);
 
       const tblBack = await client.query(
         `SELECT 1 FROM information_schema.tables WHERE table_name IN ('loyalty_programs', 'loyalty_program_versions', 'loyalty_settings')`

@@ -39,6 +39,7 @@ export function CustomerPointsSection({
   const canAdjustPoints = hasPermission('loyalty:adjust_points');
 
   const [overview, setOverview] = useState(null);
+  const [streakStatus, setStreakStatus] = useState(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [overviewError, setOverviewError] = useState('');
 
@@ -61,8 +62,12 @@ export function CustomerPointsSection({
     setLoadingOverview(true);
     setOverviewError('');
     try {
-      const res = await api.customers.getLoyalty(customer.id);
-      setOverview(res?.data || res);
+      const [loyRes, streakRes] = await Promise.all([
+        api.customers.getLoyalty(customer.id),
+        api.customers.getLoyaltyStreak(customer.id)
+      ]);
+      setOverview(loyRes?.data || loyRes);
+      setStreakStatus(streakRes?.data || streakRes);
     } catch (err) {
       setOverviewError(err.message || 'Failed to load loyalty points summary.');
     } finally {
@@ -183,6 +188,22 @@ export function CustomerPointsSection({
               <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Reversed / Debited</div>
               <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>{mapped.lifetimeReversed.toLocaleString('en-IN')} pts</div>
             </div>
+            <div style={{ padding: '0.65rem', borderRadius: '8px', background: '#EFF6FF', border: '1px solid #BFDBFE' }}>
+              <div style={{ fontSize: '0.72rem', color: '#1E40AF' }}>Daily Streak Progress</div>
+              <div data-testid="customer-streak-progress" style={{ fontWeight: 700, fontSize: '1.05rem', color: '#1E3A8A' }}>
+                {streakStatus?.active_cycle
+                  ? `${streakStatus.active_cycle.effective_completed_days ?? streakStatus.active_cycle.completed_days} / ${streakStatus.active_cycle.required_streak_days} days`
+                  : '0 active days'}
+              </div>
+              <div style={{ fontSize: '0.7rem', color: '#1E40AF' }}>
+                {streakStatus?.active_cycle?.is_expired
+                  ? 'Streak expired (resets on next purchase) • '
+                  : streakStatus?.active_cycle?.in_grace_window
+                    ? 'Grace day active today • '
+                    : ''}
+                {Number(streakStatus?.recorded_achievements_count || 0)} streak achievement(s) recorded
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -212,7 +233,59 @@ export function CustomerPointsSection({
           <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Total Reversed</div>
           <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>{mapped.lifetimeReversed.toLocaleString('en-IN')} pts</div>
         </div>
+        <div style={{ padding: '0.65rem', borderRadius: '8px', background: '#EFF6FF', border: '1px solid #BFDBFE' }}>
+          <div style={{ fontSize: '0.72rem', color: '#1E40AF' }}>Active Daily Streak</div>
+          <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#1E3A8A' }}>
+            {streakStatus?.active_cycle
+              ? `${streakStatus.active_cycle.effective_completed_days ?? streakStatus.active_cycle.completed_days} / ${streakStatus.active_cycle.required_streak_days} days (${streakStatus.active_cycle.remaining_days} left)`
+              : 'No active cycle'}
+          </div>
+          <div style={{ fontSize: '0.72rem', color: '#1E40AF' }}>
+            Today&apos;s spend: ₹{streakStatus?.today_qualifying_spend || '0.00'}
+            {streakStatus?.active_cycle ? ` • Min ₹${streakStatus.active_cycle.min_qualifying_spend}` : ''}
+          </div>
+        </div>
       </div>
+
+      {streakStatus?.active_cycle && (
+        <div style={{ padding: '0.75rem', borderRadius: '8px', background: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: '0.82rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
+            <div>
+              <strong>{streakStatus.active_cycle.program_name}</strong> (v{streakStatus.active_cycle.version_number}) •{' '}
+              {streakStatus.active_cycle.spend_evaluation_basis} • {streakStatus.active_cycle.missed_day_policy}
+            </div>
+            <div>
+              Last Qualifying Date: <strong>{streakStatus.active_cycle.last_qualifying_date || '—'}</strong>
+              {streakStatus.active_cycle.in_grace_window && <Badge variant="warning">Grace Day Active</Badge>}
+              {streakStatus.active_cycle.is_expired && <Badge variant="danger">Expired</Badge>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(streakStatus?.achievements?.length > 0 || streakStatus?.cycle_history?.length > 0) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+          {streakStatus?.achievements?.length > 0 && (
+            <div style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid #E2E8F0', background: '#FFFFFF' }}>
+              <div style={{ fontWeight: 600, fontSize: '0.85rem', marginBottom: '0.4rem' }}>
+                Streak Achievements (Recorded — Reward Issuance Pending Feature 07)
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', fontSize: '0.8rem' }}>
+                {streakStatus.achievements.map((ach) => (
+                  <div key={ach.id} style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', borderBottom: '1px solid #F1F5F9', paddingBottom: '0.3rem' }}>
+                    <div>
+                      <strong>{ach.program_name}</strong> v{ach.version_number} ({ach.required_streak_days} days on {ach.achieved_business_date_str || ach.achieved_business_date}) • Reward Preview: {ach.reward_type}
+                    </div>
+                    <Badge variant={ach.status === 'RECORDED' ? 'success' : 'danger'}>
+                      {ach.status === 'RECORDED' ? 'Recorded (Not Issued)' : 'Revoked'}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {!mapped.loyaltyConsent && (
         <Alert type="warning">

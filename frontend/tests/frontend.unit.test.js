@@ -2178,4 +2178,20 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(loyaltyCode.includes('settings?.scheduled_version') && loyaltyCode.includes('no earning gap'), 'Displays continuous transition notice for scheduled versions');
     });
   });
+
+  // ==========================================================================
+  describe('Suite 39: Feature 06 — Daily Streak Progression UI & API Contracts', () => {
+    it('39.1 api.js exposes getLoyaltyStreak and processRecoveries endpoints', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      assert.ok(apiCode.includes('getLoyaltyStreak: (id)'), 'Exposes customer getLoyaltyStreak endpoint');
+      assert.ok(apiCode.includes('/loyalty/recoveries/process'), 'Exposes loyalty recovery replay endpoint');
+    });
+
+    it('39.2 CustomerPointsSection renders daily streak progress and recorded achievements count without issuing redeemable vouchers', () => {
+      const pointsCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerPointsSection.jsx'), 'utf8');
+      assert.ok(pointsCode.includes('api.customers.getLoyaltyStreak'), 'Fetches customer streak progression');
+      assert.ok(pointsCode.includes('Daily Streak Progress'), 'Displays Daily Streak Progress card');
+      assert.ok(pointsCode.includes('streak achievement(s) recorded'), 'Displays recorded streak achievements count');
+    });
+  });
 });

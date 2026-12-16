@@ -284,7 +284,8 @@ async function recordPointsForSettledInvoiceTx(client, {
   companyId,
   invoiceId,
   customerId,
-  userId = null
+  userId = null,
+  forcedVersionId = null
 }) {
   if (!customerId) {
     return null;
@@ -304,7 +305,8 @@ async function recordPointsForSettledInvoiceTx(client, {
     return null;
   }
 
-  // Enforce explicit loyalty participation consent (never checks whatsapp_consent)
+  // Enforce explicit loyalty participation consent at settlement (never checks whatsapp_consent).
+  // During durable recovery replay (forcedVersionId), settlement-time consent was already verified & snapshotted.
   const custRes = await client.query(
     `SELECT id, is_active, loyalty_consent
      FROM customers
@@ -314,52 +316,66 @@ async function recordPointsForSettledInvoiceTx(client, {
   );
   if (custRes.rows.length === 0) return null;
   const cust = custRes.rows[0];
-  if (!cust.is_active || cust.loyalty_consent !== true) {
+  if (!forcedVersionId && (!cust.is_active || cust.loyalty_consent !== true)) {
     return null;
   }
 
-  // Lock company-level loyalty settings to serialize rule evaluation against publication
-  await client.query(
-    `INSERT INTO loyalty_settings (company_id, is_loyalty_enabled)
-     VALUES ($1, FALSE)
-     ON CONFLICT (company_id) DO NOTHING`,
-    [companyId]
-  );
-  const settingsRes = await client.query(
-    `SELECT company_id, is_loyalty_enabled, active_program_id
-     FROM loyalty_settings
-     WHERE company_id = $1
-     FOR UPDATE`,
-    [companyId]
-  );
-  const settings = settingsRes.rows[0];
-  if (!settings || !settings.is_loyalty_enabled || !settings.active_program_id) {
-    return null;
+  let activeVersion = null;
+  if (forcedVersionId) {
+    const fRes = await client.query(
+      `SELECT id, program_id, version_number, program_name, points_enabled,
+              points_spend_amount, points_earned_per_unit, points_rounding_mode,
+              effective_from, published_at
+       FROM loyalty_program_versions
+       WHERE id = $1 AND company_id = $2
+       LIMIT 1
+       FOR SHARE`,
+      [forcedVersionId, companyId]
+    );
+    activeVersion = fRes.rows[0] || null;
+  } else {
+    // Lock company-level loyalty settings to serialize rule evaluation against publication
+    await client.query(
+      `INSERT INTO loyalty_settings (company_id, is_loyalty_enabled)
+       VALUES ($1, FALSE)
+       ON CONFLICT (company_id) DO NOTHING`,
+      [companyId]
+    );
+    const settingsRes = await client.query(
+      `SELECT company_id, is_loyalty_enabled, active_program_id
+       FROM loyalty_settings
+       WHERE company_id = $1
+       FOR UPDATE`,
+      [companyId]
+    );
+    const settings = settingsRes.rows[0];
+    if (!settings || !settings.is_loyalty_enabled || !settings.active_program_id) {
+      return null;
+    }
+
+    const settlementRefTime = inv.settled_at || null;
+    await promoteDueScheduledVersionsTx(client, companyId, settings.active_program_id, settlementRefTime);
+
+    const verRes = await client.query(
+      `SELECT id, program_id, version_number, program_name, points_enabled,
+              points_spend_amount, points_earned_per_unit, points_rounding_mode,
+              effective_from, published_at
+       FROM loyalty_program_versions
+       WHERE company_id = $1
+         AND program_id = $2
+         AND status = 'PUBLISHED'
+         AND (effective_from IS NULL OR effective_from <= COALESCE($3::timestamptz, clock_timestamp()))
+       ORDER BY version_number DESC
+       LIMIT 1
+       FOR SHARE`,
+      [companyId, settings.active_program_id, settlementRefTime]
+    );
+    activeVersion = verRes.rows[0] || null;
   }
 
-  const settlementRefTime = inv.settled_at || null;
-  await promoteDueScheduledVersionsTx(client, companyId, settings.active_program_id, settlementRefTime);
-
-  const verRes = await client.query(
-    `SELECT id, program_id, version_number, program_name, points_enabled,
-            points_spend_amount, points_earned_per_unit, points_rounding_mode,
-            effective_from, published_at
-     FROM loyalty_program_versions
-     WHERE company_id = $1
-       AND program_id = $2
-       AND status = 'PUBLISHED'
-       AND (effective_from IS NULL OR effective_from <= COALESCE($3::timestamptz, clock_timestamp()))
-     ORDER BY version_number DESC
-     LIMIT 1
-     FOR SHARE`,
-    [companyId, settings.active_program_id, settlementRefTime]
-  );
-
-  if (verRes.rows.length === 0) {
-    // Only a future SCHEDULED version exists (no prior active version)
+  if (!activeVersion) {
     return null;
   }
-  const activeVersion = verRes.rows[0];
 
   // Snapshot the authoritative configuration version directly on the invoice at settlement time
   await client.query(

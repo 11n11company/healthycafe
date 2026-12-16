@@ -1066,6 +1066,7 @@ export const api = {
       return request(`/customers/${encodeURIComponent(id)}/activity${q ? `?${q}` : ''}`);
     },
     getLoyalty: (id) => request(`/customers/${encodeURIComponent(id)}/loyalty`),
+    getLoyaltyStreak: (id) => request(`/customers/${encodeURIComponent(id)}/loyalty/streak`),
     getLoyaltyTransactions: (id, params = {}) => {
       const q = qs(params);
       return request(`/customers/${encodeURIComponent(id)}/loyalty/transactions${q ? `?${q}` : ''}`);
@@ -1094,6 +1095,7 @@ export const api = {
     saveDraft: (id, payload) => request(`/loyalty/programs/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
     publishProgram: (id, payload = {}) =>
       request(`/loyalty/programs/${encodeURIComponent(id)}/publish`, { method: 'POST', body: payload }),
-    listVersions: (id) => request(`/loyalty/programs/${encodeURIComponent(id)}/versions`)
+    listVersions: (id) => request(`/loyalty/programs/${encodeURIComponent(id)}/versions`),
+    processRecoveries: () => request('/loyalty/recoveries/process', { method: 'POST' })
   }
 };

@@ -14,6 +14,7 @@ const {
   publishLoyaltyProgram,
   listLoyaltyProgramVersions
 } = require('../services/loyalty.service');
+const { processPendingLoyaltyRecoveries, listLoyaltyRecoveries } = require('../services/loyalty-streak.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
 
@@ -194,6 +195,47 @@ function createLoyaltyRouter(dependencies = {}) {
         return res.status(200).json({
           success: true,
           data: versions,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/loyalty/recoveries
+  router.get(
+    '/recoveries',
+    authenticate,
+    requirePermission('loyalty:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const items = await listLoyaltyRecoveries(companyId, req.query || {}, dbPool);
+        return res.status(200).json({
+          success: true,
+          data: items,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/loyalty/recoveries/process
+  router.post(
+    '/recoveries/process',
+    authenticate,
+    requirePermission('loyalty:publish'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const processed = await processPendingLoyaltyRecoveries(companyId, dbPool);
+        return res.status(200).json({
+          success: true,
+          data: { processedCount: processed.length, items: processed },
           meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
         });
       } catch (err) {

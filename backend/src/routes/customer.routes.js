@@ -23,6 +23,7 @@ const {
   listCustomerLoyaltyTransactions,
   adjustCustomerPointsManually
 } = require('../services/loyalty-points.service');
+const { getCustomerStreakStatus } = require('../services/loyalty-streak.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
 const { customerLookupRateLimiter } = require('../middleware/rate-limiter');
@@ -173,6 +174,27 @@ function createCustomerRouter(dependencies = {}) {
       try {
         const companyId = req.tenant.companyId;
         const result = await getCustomerLoyaltyOverview(companyId, req.params.id, dbPool);
+
+        return res.status(200).json({
+          success: true,
+          data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/loyalty/streak
+  router.get(
+    '/:id/loyalty/streak',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const companyId = req.tenant.companyId;
+        const result = await getCustomerStreakStatus(companyId, req.params.id, dbPool);
 
         return res.status(200).json({
           success: true,
