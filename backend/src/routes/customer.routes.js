@@ -31,6 +31,16 @@ const {
 const {
   listCheckoutEligibleRewards
 } = require('../services/loyalty-redemption.service');
+const {
+  getRegistrationSettings,
+  updateRegistrationSettings,
+  listRegistrationQrCodes,
+  createRegistrationQrCode,
+  updateRegistrationQrCode,
+  setRegistrationQrStatus,
+  rotateRegistrationQrToken,
+  generateQrCodeAssets
+} = require('../services/customer-registration-qr.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, enforceTenantIsolation } = require('../middleware/authorize');
 const { customerLookupRateLimiter } = require('../middleware/rate-limiter');
@@ -101,6 +111,183 @@ function createCustomerRouter(dependencies = {}) {
         return res.status(200).json({
           success: true,
           data: customer,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // ============================================================================
+  // ADMINISTRATOR QR CUSTOMER REGISTRATION MANAGEMENT (Feature 09)
+  // ============================================================================
+
+  // GET /api/v1/customers/registration-qr/settings
+  router.get(
+    '/registration-qr/settings',
+    authenticate,
+    requirePermission('customer_registration:read'),
+    async (req, res, next) => {
+      try {
+        const data = await getRegistrationSettings(req.tenant.companyId, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // PATCH /api/v1/customers/registration-qr/settings
+  router.patch(
+    '/registration-qr/settings',
+    authenticate,
+    requirePermission('customer_registration:manage'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const data = await updateRegistrationSettings(req.tenant.companyId, req.user.id, req.body || {}, dbPool, {
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent')
+        });
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/registration-qr
+  router.get(
+    '/registration-qr',
+    authenticate,
+    requirePermission('customer_registration:read'),
+    async (req, res, next) => {
+      try {
+        const data = await listRegistrationQrCodes(req.tenant.companyId, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/customers/registration-qr
+  router.post(
+    '/registration-qr',
+    authenticate,
+    requirePermission('customer_registration:manage'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const data = await createRegistrationQrCode(req.tenant.companyId, req.user.id, req.body || {}, dbPool, {
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent')
+        });
+        return res.status(201).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // PATCH /api/v1/customers/registration-qr/:qrId
+  router.patch(
+    '/registration-qr/:qrId',
+    authenticate,
+    requirePermission('customer_registration:manage'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const data = await updateRegistrationQrCode(req.tenant.companyId, req.user.id, req.params.qrId, req.body || {}, dbPool, {
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent')
+        });
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // PATCH /api/v1/customers/registration-qr/:qrId/status
+  router.patch(
+    '/registration-qr/:qrId/status',
+    authenticate,
+    requirePermission('customer_registration:manage'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const isActive = req.body?.isActive ?? req.body?.is_active;
+        const data = await setRegistrationQrStatus(req.tenant.companyId, req.user.id, req.params.qrId, isActive, dbPool, {
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent')
+        });
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/customers/registration-qr/:qrId/rotate
+  router.post(
+    '/registration-qr/:qrId/rotate',
+    authenticate,
+    requirePermission('customer_registration:manage'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const data = await rotateRegistrationQrToken(req.tenant.companyId, req.user.id, req.params.qrId, dbPool, {
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent')
+        });
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/registration-qr/:qrId/download
+  router.get(
+    '/registration-qr/:qrId/download',
+    authenticate,
+    requirePermission('customer_registration:read'),
+    async (req, res, next) => {
+      try {
+        const data = await generateQrCodeAssets(req.tenant.companyId, req.params.qrId, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
           meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
         });
       } catch (err) {

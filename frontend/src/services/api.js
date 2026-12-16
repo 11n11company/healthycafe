@@ -1086,6 +1086,16 @@ export const api = {
       const q = qs(params);
       return request(`/customers/${encodeURIComponent(id)}/loyalty/transactions${q ? `?${q}` : ''}`);
     },
+    registrationQr: {
+      getSettings: () => request('/customers/registration-qr/settings'),
+      updateSettings: (payload) => request('/customers/registration-qr/settings', { method: 'PATCH', body: payload }),
+      list: () => request('/customers/registration-qr'),
+      create: (payload) => request('/customers/registration-qr', { method: 'POST', body: payload }),
+      update: (qrId, payload) => request(`/customers/registration-qr/${encodeURIComponent(qrId)}`, { method: 'PATCH', body: payload }),
+      toggleStatus: (qrId, isActive) => request(`/customers/registration-qr/${encodeURIComponent(qrId)}/status`, { method: 'PATCH', body: { isActive } }),
+      rotate: (qrId) => request(`/customers/registration-qr/${encodeURIComponent(qrId)}/rotate`, { method: 'POST' }),
+      download: (qrId) => request(`/customers/registration-qr/${encodeURIComponent(qrId)}/download`)
+    },
     adjustLoyaltyPoints: (id, payload, idempotencyKey) =>
       request(`/customers/${encodeURIComponent(id)}/loyalty/adjust`, {
         method: 'POST',
@@ -1122,5 +1132,9 @@ export const api = {
     resolveRedemptionReconciliation: (redemptionId, payload) =>
       request(`/loyalty/rewards/redemptions/${encodeURIComponent(redemptionId)}/resolve`, { method: 'POST', body: payload }),
     processRecoveries: () => request('/loyalty/recoveries/process', { method: 'POST' })
+  },
+  publicRegistration: {
+    getConfig: (token) => request(`/public/customer-registration/${encodeURIComponent(token)}`),
+    submit: (token, payload) => request(`/public/customer-registration/${encodeURIComponent(token)}`, { method: 'POST', body: payload })
   }
 };

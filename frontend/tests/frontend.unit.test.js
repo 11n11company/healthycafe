@@ -2308,4 +2308,53 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(monitorCode.includes('resolveRedemptionReconciliation') && monitorCode.includes('CONFIRM_REDEEMED'));
     });
   });
+
+  describe('Suite 42: Feature 09 — QR Customer Registration & Public CRM UI', () => {
+    it('42.1 publicRegistration helpers validate tokens, names, phones, privacy acknowledgement, and default consents to false', async () => {
+      const {
+        parsePublicRegistrationToken,
+        createInitialPublicRegistrationForm,
+        validatePublicRegistrationForm
+      } = await import('../src/utils/publicRegistration.js');
+
+      assert.strictEqual(parsePublicRegistrationToken('/register/abcDEF1234567890_-'), 'abcDEF1234567890_-');
+      assert.strictEqual(parsePublicRegistrationToken('/login'), null);
+      assert.strictEqual(parsePublicRegistrationToken('/register/short'), null);
+
+      const init = createInitialPublicRegistrationForm();
+      assert.strictEqual(init.loyaltyConsent, false);
+      assert.strictEqual(init.whatsappConsent, false);
+      assert.strictEqual(init.privacyAcknowledged, false);
+
+      const bad = validatePublicRegistrationForm({ ...init, fullName: 'A', phone: '123' });
+      assert.strictEqual(bad.valid, false);
+      assert.ok(bad.errors.fullName && bad.errors.phone && bad.errors.privacyAcknowledged);
+
+      const good = validatePublicRegistrationForm({
+        fullName: 'Test Guest',
+        phone: '9876543210',
+        loyaltyConsent: true,
+        whatsappConsent: false,
+        privacyAcknowledged: true
+      });
+      assert.strictEqual(good.valid, true);
+      assert.strictEqual(good.cleanPayload.loyaltyConsent, true);
+      assert.strictEqual(good.cleanPayload.whatsappConsent, false);
+    });
+
+    it('42.2 api.js, App.jsx, PublicCustomerRegistrationPage, CustomerRegistrationQrSection, and CustomerAdmin wire Feature 09 safely', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const pubPageCode = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicCustomerRegistrationPage.jsx'), 'utf8');
+      const qrAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerRegistrationQrSection.jsx'), 'utf8');
+      const crmCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+
+      assert.ok(apiCode.includes('publicRegistration:') && apiCode.includes('registrationQr:'));
+      assert.ok(appCode.includes('parsePublicRegistrationToken') && appCode.includes('PublicCustomerRegistrationPage'));
+      assert.ok(pubPageCode.includes('submitLockRef') && pubPageCode.includes('Registration Unavailable'));
+      assert.ok(qrAdminCode.includes("hasPermission('customer_registration:manage')") && qrAdminCode.includes('Confirm Rotate'));
+      assert.ok(crmCode.includes('CustomerRegistrationQrSection') && crmCode.includes('QR_REGISTRATION'));
+      assert.ok(crmCode.includes('phone_verification_status') && crmCode.includes('registration_qr_name'));
+    });
+  });
 });

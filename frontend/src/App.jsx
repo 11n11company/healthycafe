@@ -11,6 +11,8 @@ import { ReceiptModal } from './components/pos/ReceiptModal';
 import PwaNotificationBanner from './components/common/PwaNotificationBanner';
 import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
 import { PrintFailureBanner } from './components/common/PrintFailureBanner';
+import { PublicCustomerRegistrationPage } from './components/public/PublicCustomerRegistrationPage';
+import { parsePublicRegistrationToken } from './utils/publicRegistration';
 
 const AdminDashboard = React.lazy(() =>
   import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
@@ -250,6 +252,14 @@ function MainApp() {
 }
 
 export function App() {
+  const publicRegToken = typeof window !== 'undefined'
+    ? parsePublicRegistrationToken(window.location.pathname)
+    : null;
+
+  if (publicRegToken) {
+    return <PublicCustomerRegistrationPage publicToken={publicRegToken} />;
+  }
+
   return (
     <AuthProvider>
       <NetworkStatusBanner />

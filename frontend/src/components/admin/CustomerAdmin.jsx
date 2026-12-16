@@ -9,6 +9,7 @@ import { PageHeader, SearchBar, FilterGroup, TableScrollContainer, EmptyState } 
 import { ReceiptModal } from '../pos/ReceiptModal';
 import { CustomerPointsSection } from './CustomerPointsSection';
 import { CustomerRewardWallet } from './CustomerRewardWallet';
+import { CustomerRegistrationQrSection } from './CustomerRegistrationQrSection';
 import {
   CUSTOMER_PROFILE_TABS,
   formatINRCurrency,
@@ -43,6 +44,9 @@ export function CustomerAdmin() {
   const canCreate = hasPermission('customer:create');
   const canUpdate = hasPermission('customer:update');
   const canManageStatus = hasPermission('customer:manage_status');
+  const canViewQrReg = hasPermission('customer_registration:read');
+  const [adminView, setAdminView] = useState('directory');
+  const [sourceFilter, setSourceFilter] = useState('all');
   const canManageConsent = hasPermission('customer:manage_consent');
   const canViewInvoiceDetails = hasPermission('order:read');
 
@@ -112,6 +116,7 @@ export function CustomerAdmin() {
       const res = await api.customers.list({
         search: search.trim(),
         status: statusFilter,
+        ...(sourceFilter !== 'all' ? { registrationSource: sourceFilter } : {}),
         page,
         limit: 20
       });
@@ -122,7 +127,7 @@ export function CustomerAdmin() {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, page]);
+  }, [search, statusFilter, sourceFilter, page]);
 
   useEffect(() => {
     fetchCustomers();
@@ -428,6 +433,28 @@ export function CustomerAdmin() {
         </Alert>
       )}
 
+      {canViewQrReg && (
+        <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.25rem' }}>
+          <Button
+            size="sm"
+            variant={adminView === 'directory' ? 'primary' : 'secondary'}
+            onClick={() => setAdminView('directory')}
+          >
+            Customer Directory
+          </Button>
+          <Button
+            size="sm"
+            variant={adminView === 'qr' ? 'primary' : 'secondary'}
+            onClick={() => setAdminView('qr')}
+          >
+            Registration QR Codes
+          </Button>
+        </div>
+      )}
+
+      {adminView === 'qr' && canViewQrReg ? (
+        <CustomerRegistrationQrSection />
+      ) : (
       <div className="ui-card">
         <div className="ui-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', justifyContent: 'space-between', marginBottom: '1rem' }}>
           <SearchBar
@@ -435,11 +462,29 @@ export function CustomerAdmin() {
             onChange={handleSearchChange}
             placeholder="Search by customer name or mobile number..."
           />
-          <FilterGroup
-            options={STATUS_FILTERS}
-            value={statusFilter}
-            onChange={handleStatusFilterChange}
-          />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <select
+              aria-label="Filter by registration source"
+              className="form-control"
+              value={sourceFilter}
+              onChange={(e) => {
+                setSourceFilter(e.target.value);
+                setPage(1);
+              }}
+              style={{ width: 'auto' }}
+            >
+              <option value="all">All Sources</option>
+              <option value="QR_REGISTRATION">QR Registration</option>
+              <option value="ADMIN">Admin</option>
+              <option value="CASHIER">Cashier</option>
+              <option value="POS_CHECKOUT">POS Checkout</option>
+            </select>
+            <FilterGroup
+              options={STATUS_FILTERS}
+              value={statusFilter}
+              onChange={handleStatusFilterChange}
+            />
+          </div>
         </div>
 
         {error && <Alert type="danger">{error}</Alert>}
@@ -482,6 +527,14 @@ export function CustomerAdmin() {
                     <td className="mono">{c.phone_e164}</td>
                     <td>
                       <Badge variant="neutral">{c.registration_source}</Badge>
+                      {c.registration_qr_name && (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
+                          QR: {c.registration_qr_name}
+                        </div>
+                      )}
+                      <div style={{ fontSize: '0.72rem', color: c.phone_verification_status === 'VERIFIED' ? '#065F46' : '#64748B', marginTop: '0.15rem' }}>
+                        Mobile: {c.phone_verification_status || 'UNVERIFIED'}
+                      </div>
                     </td>
                     <td>{formatDate(c.created_at)}</td>
                     <td>
@@ -541,6 +594,7 @@ export function CustomerAdmin() {
           </div>
         )}
       </div>
+      )}
 
       {/* Add Customer Modal */}
       {showAddModal && (

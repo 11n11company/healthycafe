@@ -32,6 +32,7 @@ const { createAuditRouter } = require('./routes/audit.routes');
 const { createBackupRouter } = require('./routes/backup.routes');
 const { createCustomerRouter } = require('./routes/customer.routes');
 const { createLoyaltyRouter } = require('./routes/loyalty.routes');
+const { createPublicRegistrationRouter } = require('./routes/public-registration.routes');
 const { apiRateLimiter } = require('./middleware/rate-limiter');
 const path = require('path');
 const fs = require('fs');
@@ -145,6 +146,14 @@ function createApp(options = {}) {
   // This guarantees that raw request bytes are preserved for HMAC signature verification.
   const webhookRouter = createWebhookRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/webhooks`, webhookRouter);
+
+  // 3.6. Mount Public QR Registration Router BEFORE global 100kb express.json()
+  // so its stricter 16kb JSON payload limit is enforced.
+  const publicRegistrationRouter = createPublicRegistrationRouter({
+    dbPool: options.dbPool,
+    rateLimiter: options.publicRegistrationRateLimiter
+  });
+  app.use(`${config.API_PREFIX}/public/customer-registration`, apiRateLimiter, publicRegistrationRouter);
 
   // 4. Request payload parsing with safe size limits (100kb limit prevents DoS payload attacks)
   app.use(express.json({ limit: '100kb' }));
