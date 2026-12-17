@@ -1184,5 +1184,32 @@ export const api = {
   },
   publicDigitalMenu: {
     getMenu: (token) => request(`/public/digital-menu/${encodeURIComponent(token)}`)
+  },
+  publicQrOrdering: {
+    previewOrder: (token, payload) =>
+      request(`/public/qr-orders/${encodeURIComponent(token)}/preview`, { method: 'POST', body: payload }),
+    submitOrder: (token, payload) =>
+      request(`/public/qr-orders/${encodeURIComponent(token)}/orders`, { method: 'POST', body: payload }),
+    trackOrder: (trackingToken) =>
+      request(`/public/qr-orders/track/${encodeURIComponent(trackingToken)}`)
+  },
+  qrOrdering: {
+    getSettings: () => request('/qr-ordering/settings'),
+    updateSettings: (payload) => request('/qr-ordering/settings', { method: 'PUT', body: payload }),
+    listOrders: (params = {}) => {
+      const qs = new URLSearchParams();
+      if (params.status) qs.set('status', params.status);
+      if (params.limit) qs.set('limit', String(params.limit));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return request(`/qr-ordering/orders${suffix}`);
+    },
+    acceptOrder: (orderId) =>
+      request(`/qr-ordering/orders/${encodeURIComponent(orderId)}/accept`, { method: 'POST' }),
+    rejectOrder: (orderId, reason) =>
+      request(`/qr-ordering/orders/${encodeURIComponent(orderId)}/reject`, { method: 'POST', body: { reason } }),
+    updateStatus: (orderId, status) =>
+      request(`/qr-ordering/orders/${encodeURIComponent(orderId)}/status`, { method: 'PATCH', body: { status } }),
+    cancelOrder: (orderId, reason) =>
+      request(`/qr-ordering/orders/${encodeURIComponent(orderId)}/cancel`, { method: 'POST', body: { reason } })
   }
 };

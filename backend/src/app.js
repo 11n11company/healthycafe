@@ -37,6 +37,8 @@ const { createGroupCheckinRouter } = require('./routes/group-checkin.routes');
 const { createPublicGroupCheckinRouter } = require('./routes/public-group-checkin.routes');
 const { createDigitalMenuRouter } = require('./routes/digital-menu.routes');
 const { createPublicDigitalMenuRouter } = require('./routes/public-digital-menu.routes');
+const { createQrOrderingRouter } = require('./routes/qr-ordering.routes');
+const { createPublicQrOrderingRouter } = require('./routes/public-qr-ordering.routes');
 const { apiRateLimiter } = require('./middleware/rate-limiter');
 const path = require('path');
 const fs = require('fs');
@@ -171,6 +173,12 @@ function createApp(options = {}) {
   });
   app.use(`${config.API_PREFIX}/public/digital-menu`, apiRateLimiter, publicDigitalMenuRouter);
 
+  const publicQrOrderingRouter = createPublicQrOrderingRouter({
+    dbPool: options.dbPool,
+    rateLimiter: options.publicQrOrderingRateLimiter || options.publicDigitalMenuRateLimiter
+  });
+  app.use(`${config.API_PREFIX}/public/qr-orders`, apiRateLimiter, publicQrOrderingRouter);
+
   // 4. Request payload parsing with safe size limits (100kb limit prevents DoS payload attacks)
   app.use(express.json({ limit: '100kb' }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
@@ -255,6 +263,9 @@ function createApp(options = {}) {
 
   const digitalMenuRouter = createDigitalMenuRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/digital-menu`, digitalMenuRouter);
+
+  const qrOrderingRouter = createQrOrderingRouter({ dbPool: options.dbPool });
+  app.use(`${config.API_PREFIX}/qr-ordering`, qrOrderingRouter);
 
   // 1. Static dashboard UI (standalone operational dashboard)
   const dashboardPublicDir = path.join(__dirname, '../../frontend/public/dashboard');

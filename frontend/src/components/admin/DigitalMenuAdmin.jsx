@@ -8,6 +8,7 @@ import { Modal } from '../common/Modal';
 import { PageHeader, TableScrollContainer } from '../common/PagePrimitives';
 import { PublicDigitalMenuPage } from '../public/PublicDigitalMenuPage';
 import { validateDigitalMenuSettings, formatMenuPrice } from '../../utils/digitalMenu';
+import { validateQrOrderingSettingsPayload } from '../../utils/qrOrdering';
 import { QrCode, Eye, Save, Copy, Download, Printer, RotateCw, Power, RefreshCw } from 'lucide-react';
 
 export function DigitalMenuAdmin() {
@@ -15,6 +16,8 @@ export function DigitalMenuAdmin() {
   const canRead = hasPermission('digital_menu:read');
   const canConfigure = hasPermission('digital_menu:configure');
   const canManageQr = hasPermission('digital_menu:manage_qr');
+  const canReadOrdering = hasPermission('qr_ordering:read');
+  const canConfigureOrdering = hasPermission('qr_ordering:configure');
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -35,6 +38,20 @@ export function DigitalMenuAdmin() {
 
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingCatalog, setSavingCatalog] = useState(false);
+  const [savingOrderingSettings, setSavingOrderingSettings] = useState(false);
+  const [orderingSettings, setOrderingSettings] = useState({
+    qr_ordering_enabled: false,
+    fulfillment_mode: 'CASHIER_ONLY',
+    require_staff_approval: true,
+    notification_sound_enabled: true,
+    customer_tracking_enabled: true,
+    special_instructions_enabled: true,
+    max_qty_per_item: 10,
+    max_distinct_items_per_order: 20,
+    max_total_units_per_order: 40,
+    max_pending_orders_per_table: 5,
+    pending_expiry_minutes: 15
+  });
 
   const [newQr, setNewQr] = useState({
     qrType: 'GENERAL_MENU',
@@ -52,13 +69,15 @@ export function DigitalMenuAdmin() {
     setLoading(true);
     setError('');
     try {
-      const [catRes, qrRes, tblRes] = await Promise.all([
+      const [catRes, qrRes, tblRes, ordSetRes] = await Promise.all([
         api.digitalMenu.getCatalog(),
         api.digitalMenu.listQrCodes(),
-        api.tables?.getFloor ? api.tables.getFloor().catch(() => ({ data: [] })) : Promise.resolve({ data: [] })
+        api.tables?.getFloor ? api.tables.getFloor().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        canReadOrdering ? api.qrOrdering.getSettings().catch(() => null) : Promise.resolve(null)
       ]);
       const catPayload = catRes?.data || catRes;
       if (catPayload?.settings) setSettings(catPayload.settings);
+      if (ordSetRes?.data) setOrderingSettings(ordSetRes.data);
       setCategories(catPayload?.categories || []);
       setProducts(catPayload?.products || []);
       setQrCodes((qrRes?.data || qrRes)?.items || []);
@@ -103,6 +122,27 @@ export function DigitalMenuAdmin() {
       setFeedback({ type: 'danger', text: err?.message || 'Failed to save digital menu settings.' });
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSaveOrderingSettings = async (e) => {
+    e.preventDefault();
+    if (!canConfigureOrdering) return;
+    const errMsg = validateQrOrderingSettingsPayload(orderingSettings);
+    if (errMsg) {
+      setFeedback({ type: 'danger', text: errMsg });
+      return;
+    }
+    setSavingOrderingSettings(true);
+    setFeedback({ type: '', text: '' });
+    try {
+      const res = await api.qrOrdering.updateSettings(orderingSettings);
+      if (res?.data) setOrderingSettings(res.data);
+      setFeedback({ type: 'success', text: 'QR self-ordering settings saved.' });
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err?.message || 'Failed to save QR self-ordering settings.' });
+    } finally {
+      setSavingOrderingSettings(false);
     }
   };
 
@@ -352,6 +392,125 @@ export function DigitalMenuAdmin() {
           )}
         </form>
       </div>
+
+      {/* QR Self-Ordering Settings Card (Feature 12) */}
+      {canReadOrdering && (
+        <div className="ui-card" style={{ padding: '1.25rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Table QR Self-Ordering Settings</h3>
+              <Badge variant={orderingSettings.qr_ordering_enabled ? 'success' : 'secondary'}>
+                {orderingSettings.qr_ordering_enabled ? 'Ordering Enabled' : 'Disabled'}
+              </Badge>
+              <Badge variant="info">{orderingSettings.fulfillment_mode}</Badge>
+            </div>
+          </div>
+          <p style={{ margin: '0 0 0.85rem', fontSize: '0.82rem', color: '#475569' }}>
+            Applies only to Table Menu QR codes. All customer submissions require staff acceptance before entering table billing.
+          </p>
+          <form onSubmit={handleSaveOrderingSettings} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
+              <input
+                type="checkbox"
+                disabled={!canConfigureOrdering}
+                checked={Boolean(orderingSettings.qr_ordering_enabled)}
+                onChange={(e) => setOrderingSettings((s) => ({ ...s, qr_ordering_enabled: e.target.checked }))}
+              />
+              Enable Table QR Self-Ordering
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <input
+                type="checkbox"
+                disabled={!canConfigureOrdering}
+                checked={Boolean(orderingSettings.notification_sound_enabled)}
+                onChange={(e) => setOrderingSettings((s) => ({ ...s, notification_sound_enabled: e.target.checked }))}
+              />
+              Cashier Notification Sound
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <input
+                type="checkbox"
+                disabled={!canConfigureOrdering}
+                checked={Boolean(orderingSettings.customer_tracking_enabled)}
+                onChange={(e) => setOrderingSettings((s) => ({ ...s, customer_tracking_enabled: e.target.checked }))}
+              />
+              Customer Live Order Tracking
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <input
+                type="checkbox"
+                disabled={!canConfigureOrdering}
+                checked={Boolean(orderingSettings.special_instructions_enabled)}
+                onChange={(e) => setOrderingSettings((s) => ({ ...s, special_instructions_enabled: e.target.checked }))}
+              />
+              Allow Special Instructions
+            </label>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>Fulfillment Mode</label>
+              <select
+                disabled={!canConfigureOrdering}
+                value={orderingSettings.fulfillment_mode}
+                onChange={(e) => setOrderingSettings((s) => ({ ...s, fulfillment_mode: e.target.value }))}
+                style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1' }}
+              >
+                <option value="CASHIER_ONLY">Cashier Only (No Kitchen Printer)</option>
+                <option value="CASHIER_KOT">Cashier + KOT Dispatch</option>
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>Pending Expiry (mins)</label>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                disabled={!canConfigureOrdering}
+                value={orderingSettings.pending_expiry_minutes}
+                onChange={(e) => setOrderingSettings((s) => ({ ...s, pending_expiry_minutes: Number(e.target.value) }))}
+                style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>Max Pending / Table</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                disabled={!canConfigureOrdering}
+                value={orderingSettings.max_pending_orders_per_table}
+                onChange={(e) => setOrderingSettings((s) => ({ ...s, max_pending_orders_per_table: Number(e.target.value) }))}
+                style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>Max Qty / Item</label>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                disabled={!canConfigureOrdering}
+                value={orderingSettings.max_qty_per_item}
+                onChange={(e) => setOrderingSettings((s) => ({ ...s, max_qty_per_item: Number(e.target.value) }))}
+                style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1' }}
+              />
+            </div>
+
+            {canConfigureOrdering && (
+              <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                <Button type="submit" variant="primary" disabled={savingOrderingSettings}>
+                  <Save size={15} style={{ marginRight: '6px' }} /> Save Self-Ordering
+                </Button>
+              </div>
+            )}
+          </form>
+        </div>
+      )}
 
       {/* Category & Product Visibility */}
       <div className="ui-card" style={{ padding: '1.25rem' }}>

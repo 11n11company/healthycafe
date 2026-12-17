@@ -1077,6 +1077,15 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
       [settledInvoice.id, sessionId]
     );
 
+    const { markQrOrdersBilledForSessionTx } = require('./qr-ordering.service');
+    await markQrOrdersBilledForSessionTx(client, {
+      companyId,
+      sessionId,
+      invoiceId: settledInvoice.id,
+      tableId: session.table_id,
+      userId: cashierId
+    });
+
     await recordAuditEvent({
       companyId,
       userId: cashierId,
@@ -1184,6 +1193,14 @@ async function releaseEmptyTableSession(companyId, userId, sessionId, dbPool = p
   if (upd.rows.length === 0) {
     throw new TableError('This table session is already closed.', 'SESSION_ALREADY_CLOSED', 400);
   }
+
+  const { invalidatePendingQrOrdersForTableTx } = require('./qr-ordering.service');
+  await invalidatePendingQrOrdersForTableTx(dbPool, {
+    companyId,
+    tableId: session.table_id,
+    userId,
+    reason: 'Empty table session released'
+  });
 
   await recordAuditEvent({
     companyId,
@@ -1517,6 +1534,13 @@ async function cancelDineInOrder(companyId, userId, userRole, sessionId, { reaso
          WHERE id = $1`,
         [sessionId]
       );
+      const { invalidatePendingQrOrdersForTableTx } = require('./qr-ordering.service');
+      await invalidatePendingQrOrdersForTableTx(client, {
+        companyId,
+        tableId: session.table_id,
+        userId,
+        reason: 'Dine-in order cancelled'
+      });
     }
 
     await client.query(

@@ -743,11 +743,18 @@ async function getPublicDigitalMenuByToken(rawToken, dbPool = pool) {
             COALESCE(s.welcome_message, 'Explore our freshly prepared food and beverages.') AS welcome_message,
             COALESCE(s.accent_color, '#065F46') AS accent_color,
             COALESCE(s.show_sold_out_items, TRUE) AS show_sold_out_items,
-            COALESCE(s.menu_revision, 1) AS menu_revision
+            COALESCE(s.menu_revision, 1) AS menu_revision,
+            COALESCE(qos.qr_ordering_enabled, FALSE) AS qr_ordering_enabled,
+            COALESCE(qos.customer_tracking_enabled, TRUE) AS customer_tracking_enabled,
+            COALESCE(qos.special_instructions_enabled, TRUE) AS special_instructions_enabled,
+            COALESCE(qos.max_qty_per_item, 10) AS max_qty_per_item,
+            COALESCE(qos.max_distinct_items_per_order, 20) AS max_distinct_items_per_order,
+            COALESCE(qos.max_total_units_per_order, 40) AS max_total_units_per_order
      FROM digital_menu_qr_codes q
      JOIN companies c ON c.id = q.company_id
      LEFT JOIN restaurant_tables rt ON rt.id = q.table_id AND rt.company_id = q.company_id
      LEFT JOIN digital_menu_settings s ON s.company_id = q.company_id
+     LEFT JOIN qr_ordering_settings qos ON qos.company_id = q.company_id
      WHERE q.public_token = $1
      LIMIT 1`,
     [token]
@@ -815,6 +822,16 @@ async function getPublicDigitalMenuByToken(rawToken, dbPool = pool) {
       : null,
     table_number: row.qr_type === 'TABLE_MENU' ? Number(row.table_number) : null,
     menu_revision: Number(row.menu_revision || 1),
+    self_ordering: row.qr_type === 'TABLE_MENU'
+      ? {
+          enabled: Boolean(row.qr_ordering_enabled),
+          customer_tracking_enabled: Boolean(row.customer_tracking_enabled),
+          special_instructions_enabled: Boolean(row.special_instructions_enabled),
+          max_qty_per_item: Number(row.max_qty_per_item || 10),
+          max_distinct_items_per_order: Number(row.max_distinct_items_per_order || 20),
+          max_total_units_per_order: Number(row.max_total_units_per_order || 40)
+        }
+      : { enabled: false },
     categories,
     products
   };

@@ -3,8 +3,9 @@ import { api } from '../../services/api';
 import { TableGrid } from '../tables/TableGrid';
 import { CheckoutModal } from '../pos/CheckoutModal';
 import { ReceiptModal } from '../pos/ReceiptModal';
+import { QrIncomingOrdersPanel } from './QrIncomingOrdersPanel';
 
-export function CashierTableView({ company, onOpenPos = null }) {
+export function CashierTableView({ company, onOpenPos = null, sharedQrState = null }) {
   const [tables, setTables] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -284,6 +285,18 @@ export function CashierTableView({ company, onOpenPos = null }) {
       <div className="cashier-floor-body">
         {/* LEFT / CENTER: TABLES GRID */}
         <div className="cashier-grid-area">
+          <QrIncomingOrdersPanel
+            sharedQrState={sharedQrState}
+            onOrderAccepted={async (tableId) => {
+              await fetchTables();
+              const match = tables.find((t) => t.id === tableId);
+              if (match) handleSelectTable(match);
+            }}
+            onSelectTableById={(tableId) => {
+              const match = tables.find((t) => t.id === tableId);
+              if (match) handleSelectTable(match);
+            }}
+          />
           <TableGrid
             tables={tables}
             loading={loading}

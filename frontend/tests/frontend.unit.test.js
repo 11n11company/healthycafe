@@ -2446,4 +2446,61 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(!pubMenuCode.includes('Add to Cart') && !pubMenuCode.includes('Place Order') && !pubMenuCode.includes('Pay Now'));
     });
   });
+
+  describe('Suite 45: Feature 12 — Secure QR Self-Ordering & Cashier Panel UI', () => {
+    it('supports cart helpers, idempotency key generation, settings validation, and notification deduplication', async () => {
+      const mod = await import('../src/utils/qrOrdering.js');
+      const key1 = mod.generateIdempotencyKey();
+      const key2 = mod.generateIdempotencyKey();
+      assert.ok(key1.startsWith('qro-') && key1 !== key2);
+
+      let cart = mod.upsertCartItem([], { id: 'p1', name: 'Latte', display_price: 150, tax_label: 'Incl. GST' }, 1, 5);
+      cart = mod.upsertCartItem(cart, { id: 'p1', name: 'Latte', display_price: 150, tax_label: 'Incl. GST' }, 2, 5);
+      assert.equal(cart[0].quantity, 3);
+      cart = mod.updateCartItemInstructions(cart, 'p1', 'Oat milk');
+      assert.equal(cart[0].preparationInstructions, 'Oat milk');
+      const totals = mod.computeCartTotals(cart);
+      assert.equal(totals.totalUnits, 3);
+      assert.equal(totals.estimatedDisplayTotal, 450);
+
+      assert.equal(mod.validateQrOrderingSettingsPayload({ require_staff_approval: false }), 'Staff approval is mandatory and cannot be disabled.');
+      assert.equal(mod.validateQrOrderingSettingsPayload({
+        require_staff_approval: true,
+        fulfillment_mode: 'CASHIER_ONLY',
+        max_qty_per_item: 10,
+        max_distinct_items_per_order: 20,
+        max_total_units_per_order: 40,
+        max_pending_orders_per_table: 5,
+        pending_expiry_minutes: 15
+      }), null);
+
+      const seen = new Set(['o1']);
+      const newPending = mod.shouldNotifyNewPendingOrders(seen, [
+        { id: 'o1', status: 'PENDING' },
+        { id: 'o2', status: 'PENDING' },
+        { id: 'o3', status: 'ACCEPTED' }
+      ]);
+      assert.deepEqual(newPending, ['o2']);
+    });
+
+    it('wires public self-ordering cart, admin settings card, and cashier incoming orders panel', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      const pubMenuCode = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicDigitalMenuPage.jsx'), 'utf8');
+      const menuAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/DigitalMenuAdmin.jsx'), 'utf8');
+      const cashierPanelCode = fs.readFileSync(path.join(__dirname, '../src/components/cashier/QrIncomingOrdersPanel.jsx'), 'utf8');
+      const cashierTablesCode = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierTableView.jsx'), 'utf8');
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const hookCode = fs.readFileSync(path.join(__dirname, '../src/hooks/useCashierQrOrders.js'), 'utf8');
+      const bannerCode = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierQrAlertBanner.jsx'), 'utf8');
+
+      assert.ok(apiCode.includes('publicQrOrdering:') && apiCode.includes('qrOrdering:'));
+      assert.ok(pubMenuCode.includes('Review Order') && pubMenuCode.includes('Send Order to Staff') && pubMenuCode.includes('PRICE_OR_AVAILABILITY_CHANGED'));
+      assert.ok(menuAdminCode.includes('Table QR Self-Ordering Settings') && menuAdminCode.includes('CASHIER_ONLY') && menuAdminCode.includes('CASHIER_KOT'));
+      assert.ok(cashierPanelCode.includes('Incoming Table QR Orders') && cashierPanelCode.includes('Accept') && cashierPanelCode.includes('Reject'));
+      assert.ok(cashierTablesCode.includes('QrIncomingOrdersPanel') && cashierTablesCode.includes('sharedQrState'));
+      assert.ok(appCode.includes('CashierQrAlertBanner') && appCode.includes('useCashierQrOrders'));
+      assert.ok(hookCode.includes('MAX_BACKOFF_MS') && hookCode.includes('clearTimeout') && hookCode.includes('fetchingRef'));
+      assert.ok(bannerCode.includes('View &amp; Accept Table Orders'));
+    });
+  });
 });

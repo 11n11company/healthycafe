@@ -5,6 +5,14 @@ import {
   filterPublicMenuProducts,
   formatMenuPrice
 } from '../../utils/digitalMenu';
+import {
+  QR_ORDER_STATUS_LABELS,
+  TERMINAL_QR_ORDER_STATUSES,
+  generateIdempotencyKey,
+  computeCartTotals,
+  upsertCartItem,
+  updateCartItemInstructions
+} from '../../utils/qrOrdering';
 
 export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
   const [loading, setLoading] = useState(!previewData);
@@ -13,6 +21,22 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [brokenImages, setBrokenImages] = useState({});
+
+  // Feature 12: Self-ordering cart & tracking state (TABLE_MENU only)
+  const [cart, setCart] = useState([]);
+  const [orderInstructions, setOrderInstructions] = useState('');
+  const [cartOpen, setCartOpen] = useState(false);
+  const [previewQuote, setPreviewQuote] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [orderError, setOrderError] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
+  const [trackedOrder, setTrackedOrder] = useState(null);
+
+  const canSelfOrder = Boolean(!previewData && menu?.available && menu?.qr_type === 'TABLE_MENU' && menu?.self_ordering?.enabled);
+  const maxQtyPerItem = menu?.self_ordering?.max_qty_per_item || 10;
+  const specialInstrEnabled = menu?.self_ordering?.special_instructions_enabled !== false;
+  const trackingEnabled = menu?.self_ordering?.customer_tracking_enabled !== false;
 
   const loadMenu = useCallback(async () => {
     if (previewData) {
@@ -44,6 +68,105 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
   useEffect(() => {
     loadMenu();
   }, [loadMenu]);
+
+  useEffect(() => {
+    if (!publicToken || previewData) return;
+    try {
+      const savedToken = window.sessionStorage?.getItem(`hc_qr_track_${publicToken}`);
+      if (savedToken) {
+        api.publicQrOrdering.trackOrder(savedToken)
+          .then((res) => setTrackedOrder(res?.data?.order || null))
+          .catch(() => {});
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [publicToken, previewData]);
+
+  useEffect(() => {
+    if (!trackedOrder?.tracking_token || !trackingEnabled) return undefined;
+    if (TERMINAL_QR_ORDER_STATUSES.includes(trackedOrder.status)) return undefined;
+
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.publicQrOrdering.trackOrder(trackedOrder.tracking_token);
+        if (res?.data?.order) setTrackedOrder(res.data.order);
+      } catch {
+        // Ignore transient polling errors
+      }
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [trackedOrder?.tracking_token, trackedOrder?.status, trackingEnabled]);
+
+  const cartTotals = useMemo(() => computeCartTotals(cart), [cart]);
+
+  const handleAdjustCart = (product, delta) => {
+    setOrderError('');
+    setPreviewQuote(null);
+    setIdempotencyKey(generateIdempotencyKey());
+    setCart((prev) => upsertCartItem(prev, product, delta, maxQtyPerItem));
+  };
+
+  const handleOpenCart = async () => {
+    setCartOpen(true);
+    setOrderError('');
+    if (cart.length === 0) return;
+    setPreviewLoading(true);
+    try {
+      const res = await api.publicQrOrdering.previewOrder(publicToken, {
+        items: cart.map((i) => ({
+          productId: i.productId,
+          quantity: i.quantity,
+          preparationInstructions: i.preparationInstructions
+        })),
+        customerInstructions: orderInstructions
+      });
+      setPreviewQuote(res?.data || null);
+    } catch (err) {
+      setOrderError(err?.message || 'Unable to verify cart pricing.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleSubmitOrder = async () => {
+    if (cart.length === 0 || submittingOrder) return;
+    setSubmittingOrder(true);
+    setOrderError('');
+    try {
+      const res = await api.publicQrOrdering.submitOrder(publicToken, {
+        idempotencyKey,
+        quoteFingerprint: previewQuote?.quote_fingerprint || undefined,
+        customerInstructions: orderInstructions,
+        items: cart.map((i) => ({
+          productId: i.productId,
+          quantity: i.quantity,
+          preparationInstructions: i.preparationInstructions
+        }))
+      });
+      const submitted = res?.data?.order || null;
+      if (submitted) {
+        setTrackedOrder(submitted);
+        try {
+          window.sessionStorage?.setItem(`hc_qr_track_${publicToken}`, submitted.tracking_token);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      setCart([]);
+      setOrderInstructions('');
+      setPreviewQuote(null);
+      setCartOpen(false);
+      setIdempotencyKey(generateIdempotencyKey());
+    } catch (err) {
+      if (err?.code === 'PRICE_OR_AVAILABILITY_CHANGED' && err?.details) {
+        setPreviewQuote(err.details);
+      }
+      setOrderError(err?.message || 'Failed to submit order. Please tap Submit again.');
+    } finally {
+      setSubmittingOrder(false);
+    }
+  };
 
   const filteredProducts = useMemo(() => {
     if (!menu?.products) return [];
@@ -263,22 +386,67 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
                           </p>
                         )}
 
-                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
-                          {item.is_featured && (
-                            <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#FEF3C7', color: '#92400E' }}>
-                              Featured
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '4px', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            {item.is_featured && (
+                              <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#FEF3C7', color: '#92400E' }}>
+                                Featured
+                              </span>
+                            )}
+                            <span style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              backgroundColor: isSoldOut ? '#FEE2E2' : '#ECFDF5',
+                              color: isSoldOut ? '#991B1B' : '#065F46'
+                            }}>
+                              {isSoldOut ? 'Sold Out' : 'Available'}
                             </span>
-                          )}
-                          <span style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: '999px',
-                            backgroundColor: isSoldOut ? '#FEE2E2' : '#ECFDF5',
-                            color: isSoldOut ? '#991B1B' : '#065F46'
-                          }}>
-                            {isSoldOut ? 'Sold Out' : 'Available'}
-                          </span>
+                          </div>
+
+                          {canSelfOrder && !isSoldOut && (() => {
+                            const inCart = cart.find((c) => c.productId === item.id);
+                            if (!inCart) {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustCart(item, 1)}
+                                  style={{
+                                    padding: '5px 12px',
+                                    borderRadius: '999px',
+                                    border: `1px solid ${accent}`,
+                                    backgroundColor: '#FFFFFF',
+                                    color: accent,
+                                    fontWeight: 700,
+                                    fontSize: '12px',
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  + Add
+                                </button>
+                              );
+                            }
+                            return (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: accent, color: '#FFFFFF', borderRadius: '999px', padding: '2px 6px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustCart(item, -1)}
+                                  style={{ border: 'none', background: 'transparent', color: '#FFFFFF', fontWeight: 800, cursor: 'pointer', padding: '2px 6px' }}
+                                >
+                                  −
+                                </button>
+                                <span style={{ fontSize: '13px', fontWeight: 800, minWidth: '16px', textAlign: 'center' }}>{inCart.quantity}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustCart(item, 1)}
+                                  style={{ border: 'none', background: 'transparent', color: '#FFFFFF', fontWeight: 800, cursor: 'pointer', padding: '2px 6px' }}
+                                >
+                                  +
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -288,7 +456,191 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
             )}
           </>
         )}
+
+        {/* Live Order Tracker */}
+        {trackedOrder && trackingEnabled && (
+          <div style={{
+            marginTop: '18px',
+            backgroundColor: '#FFFFFF',
+            borderRadius: '14px',
+            border: `2px solid ${accent}`,
+            padding: '14px'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <div>
+                <div style={{ fontSize: '11px', color: '#64748B', fontWeight: 700 }}>ORDER STATUS · {trackedOrder.public_order_ref}</div>
+                <div style={{ fontSize: '16px', fontWeight: 800, color: accent }}>
+                  {QR_ORDER_STATUS_LABELS[trackedOrder.status] || trackedOrder.status}
+                </div>
+              </div>
+              <div style={{ fontSize: '14px', fontWeight: 800 }}>
+                {formatMenuPrice(trackedOrder.estimated_total)}
+              </div>
+            </div>
+            {trackedOrder.rejection_reason && (
+              <div style={{ marginTop: '8px', fontSize: '12px', color: '#991B1B', backgroundColor: '#FEF2F2', padding: '8px', borderRadius: '8px' }}>
+                Note: {trackedOrder.rejection_reason}
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Sticky Bottom Cart Bar */}
+      {canSelfOrder && cartTotals.totalUnits > 0 && (
+        <div style={{
+          position: 'fixed',
+          bottom: '14px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          width: 'calc(100% - 24px)',
+          maxWidth: '680px',
+          backgroundColor: accent,
+          color: '#FFFFFF',
+          borderRadius: '14px',
+          padding: '12px 16px',
+          boxShadow: '0 10px 25px rgba(15, 23, 42, 0.22)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          zIndex: 40
+        }}>
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 800 }}>
+              {cartTotals.totalUnits} {cartTotals.totalUnits === 1 ? 'item' : 'items'} in cart
+            </div>
+            <div style={{ fontSize: '12px', opacity: 0.9 }}>
+              Est. {formatMenuPrice(cartTotals.estimatedDisplayTotal)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleOpenCart}
+            style={{
+              backgroundColor: '#FFFFFF',
+              color: accent,
+              border: 'none',
+              borderRadius: '10px',
+              padding: '8px 16px',
+              fontWeight: 800,
+              fontSize: '13px',
+              cursor: 'pointer'
+            }}
+          >
+            Review Order
+          </button>
+        </div>
+      )}
+
+      {/* Cart Review Modal */}
+      {cartOpen && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(15, 23, 42, 0.55)',
+          display: 'flex',
+          alignItems: 'flex-end',
+          justifyContent: 'center',
+          zIndex: 50,
+          padding: '12px'
+        }}>
+          <div style={{
+            width: '100%',
+            maxWidth: '540px',
+            maxHeight: '85vh',
+            overflowY: 'auto',
+            backgroundColor: '#FFFFFF',
+            borderRadius: '16px',
+            padding: '18px'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>Your Table Order</h2>
+              <button type="button" onClick={() => setCartOpen(false)} style={{ border: 'none', background: 'transparent', fontSize: '18px', cursor: 'pointer' }}>✕</button>
+            </div>
+
+            {orderError && (
+              <div style={{ marginBottom: '10px', padding: '10px', borderRadius: '8px', backgroundColor: '#FEF2F2', color: '#991B1B', fontSize: '13px' }}>
+                {orderError}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '12px' }}>
+              {cart.map((item) => (
+                <div key={item.productId} style={{ borderBottom: '1px solid #E2E8F0', paddingBottom: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ fontWeight: 700, fontSize: '14px' }}>{item.name} × {item.quantity}</div>
+                    <div style={{ fontWeight: 700, fontSize: '14px' }}>{formatMenuPrice(Number(item.display_price) * item.quantity)}</div>
+                  </div>
+                  {specialInstrEnabled && (
+                    <input
+                      type="text"
+                      maxLength={200}
+                      placeholder="Item notes (optional, e.g. less sugar)"
+                      value={item.preparationInstructions || ''}
+                      onChange={(e) => setCart((prev) => updateCartItemInstructions(prev, item.productId, e.target.value))}
+                      style={{ marginTop: '6px', width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', boxSizing: 'border-box' }}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {specialInstrEnabled && (
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Order Instructions</label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  placeholder="Any special request for staff?"
+                  value={orderInstructions}
+                  onChange={(e) => setOrderInstructions(e.target.value)}
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', boxSizing: 'border-box' }}
+                />
+              </div>
+            )}
+
+            <div style={{ backgroundColor: '#F8FAFC', borderRadius: '10px', padding: '10px 12px', marginBottom: '14px', fontSize: '13px' }}>
+              {previewLoading ? (
+                <div>Calculating authoritative total...</div>
+              ) : previewQuote ? (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Subtotal</span><span>{formatMenuPrice(previewQuote.estimated_subtotal)}</span></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Tax (GST)</span><span>{formatMenuPrice(previewQuote.estimated_tax)}</span></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '15px', marginTop: '4px' }}>
+                    <span>Estimated Total</span>
+                    <span>{formatMenuPrice(previewQuote.estimated_total)}</span>
+                  </div>
+                </>
+              ) : (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
+                  <span>Estimated Total</span>
+                  <span>{formatMenuPrice(cartTotals.estimatedDisplayTotal)}</span>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={submittingOrder || previewLoading || cart.length === 0}
+              onClick={handleSubmitOrder}
+              style={{
+                width: '100%',
+                padding: '12px',
+                borderRadius: '10px',
+                border: 'none',
+                backgroundColor: accent,
+                color: '#FFFFFF',
+                fontWeight: 800,
+                fontSize: '15px',
+                cursor: submittingOrder ? 'not-allowed' : 'pointer',
+                opacity: submittingOrder ? 0.7 : 1
+              }}
+            >
+              {submittingOrder ? 'Sending to Staff...' : 'Send Order to Staff'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -11,6 +11,8 @@ import { ReceiptModal } from './components/pos/ReceiptModal';
 import PwaNotificationBanner from './components/common/PwaNotificationBanner';
 import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
 import { PrintFailureBanner } from './components/common/PrintFailureBanner';
+import { CashierQrAlertBanner } from './components/cashier/CashierQrAlertBanner';
+import { useCashierQrOrders } from './hooks/useCashierQrOrders';
 import { PublicCustomerRegistrationPage } from './components/public/PublicCustomerRegistrationPage';
 import { parsePublicRegistrationToken } from './utils/publicRegistration';
 import { PublicGroupCheckinPage } from './components/public/PublicGroupCheckinPage';
@@ -29,6 +31,7 @@ function MainApp() {
   const { isAuthenticated, loading, company, hasRole } = useAuth();
   const isWaiter = hasRole('WAITER');
   const isAdminOrManager = hasRole('ADMIN', 'STORE_MANAGER');
+  const cashierQrState = useCashierQrOrders(!isWaiter && !isAdminOrManager);
 
   const [currentPath, setCurrentPath] = useState(
     typeof window !== 'undefined' ? window.location.pathname : '/'
@@ -144,6 +147,19 @@ function MainApp() {
     return (
       <div className="app-shell waiter-portal">
         <PrintFailureBanner />
+      <CashierQrAlertBanner
+        pendingCount={cashierQrState.pendingCount}
+        bannerAlert={cashierQrState.bannerAlert}
+        soundEnabled={cashierQrState.soundEnabled}
+        onToggleSound={cashierQrState.toggleSound}
+        isOnTablesView={!parcelOrdersOpen && !invoicesHistoryOpen && cashierView === 'tables'}
+        onOpenTables={() => {
+          setInvoicesHistoryOpen(false);
+          setParcelOrdersOpen(false);
+          setCashierView('tables');
+          window.history.pushState({}, '', '/cashier/tables');
+        }}
+      />
         <WaiterView />
       </div>
     );
@@ -193,6 +209,19 @@ function MainApp() {
         }}
       />
       <PrintFailureBanner />
+      <CashierQrAlertBanner
+        pendingCount={cashierQrState.pendingCount}
+        bannerAlert={cashierQrState.bannerAlert}
+        soundEnabled={cashierQrState.soundEnabled}
+        onToggleSound={cashierQrState.toggleSound}
+        isOnTablesView={!parcelOrdersOpen && !invoicesHistoryOpen && cashierView === 'tables'}
+        onOpenTables={() => {
+          setInvoicesHistoryOpen(false);
+          setParcelOrdersOpen(false);
+          setCashierView('tables');
+          window.history.pushState({}, '', '/cashier/tables');
+        }}
+      />
 
       {/* Main Touchscreen POS Interface / Table Service Floor */}
       <div className="app-main">
@@ -211,6 +240,7 @@ function MainApp() {
         ) : cashierView === 'tables' ? (
           <CashierTableView
             company={company}
+            sharedQrState={cashierQrState}
             onOpenPos={() => {
               setCashierView('pos');
               window.history.pushState({}, '', '/pos');

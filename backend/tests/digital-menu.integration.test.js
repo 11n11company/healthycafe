@@ -440,13 +440,18 @@ describe('Feature 11 — Administrator-Managed QR Digital Menu Integration Tests
     const migClient = await pool.connect();
     try {
       await migClient.query('BEGIN');
+      await migClient.query(readMig('051_create_qr_self_ordering.down.sql'));
       await migClient.query(readMig('050_create_digital_menu.down.sql'));
       const gone = await migClient.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'digital_menu_settings'`);
       assert.equal(gone.rows.length, 0);
       await migClient.query(readMig('050_create_digital_menu.up.sql'));
+      await migClient.query(readMig('051_create_qr_self_ordering.up.sql'));
       const back = await migClient.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'digital_menu_settings'`);
       assert.equal(back.rows.length, 1);
       await migClient.query('ROLLBACK');
+    } catch (err) {
+      await migClient.query('ROLLBACK').catch(() => {});
+      throw err;
     } finally {
       migClient.release();
     }
