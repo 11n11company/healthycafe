@@ -4,6 +4,7 @@ import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { Alert } from '../common/Alert';
 import { api } from '../../services/api';
+import { InvoiceGroupCheckinPanel } from './InvoiceGroupCheckinPanel';
 
 /**
  * Unified 80mm Thermal Receipt Structure (used for both on-screen preview & direct printing)
@@ -398,6 +399,9 @@ export function ReceiptModal({ isOpen, onClose, invoice, company }) {
         <div className="receipt-screen-wrapper">
           <ReceiptContent invoice={invoice} company={company} isReprint={isReprint} />
         </div>
+
+        {/* Post-settlement Group Check-In Controls (Feature 10) */}
+        <InvoiceGroupCheckinPanel invoice={invoice} />
       </div>
     </Modal>
   );

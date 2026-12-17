@@ -223,6 +223,43 @@ async function getCustomerSummary(companyId, customerId, query = {}, dbPool = po
   const res = await dbPool.query(sql, params);
   const row = res.rows[0];
 
+  // Query approved group check-in participations separately (never inflates owned purchase spending/AOV)
+  const grpParams = [companyId, customerId, storeTimezone];
+  const grpClauses = [];
+  if (startDate) {
+    grpParams.push(startDate);
+    grpClauses.push(`(COALESCE(i.settled_at, i.created_at) AT TIME ZONE $3)::date >= $${grpParams.length}::date`);
+  }
+  if (endDate) {
+    grpParams.push(endDate);
+    grpClauses.push(`(COALESCE(i.settled_at, i.created_at) AT TIME ZONE $3)::date <= $${grpParams.length}::date`);
+  }
+  const grpWhereDate = grpClauses.length > 0 ? `AND ${grpClauses.join(' AND ')}` : '';
+  let groupStats = { approved_count: 0, distinct_days: 0, last_participation_at: null };
+  try {
+    const grpRes = await dbPool.query(
+      `SELECT
+         COUNT(*)::int AS approved_count,
+         COUNT(DISTINCT COALESCE(p.settlement_business_date, (COALESCE(i.settled_at, i.created_at) AT TIME ZONE $3)::date))::int AS distinct_days,
+         MAX(p.approved_at) AS last_participation_at
+       FROM invoice_customer_participants p
+       JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id
+       WHERE p.company_id = $1
+         AND p.customer_id = $2
+         AND p.participant_role = 'GROUP_PARTICIPANT'
+         AND p.approval_status = 'APPROVED'
+         AND p.eligibility_status != 'INEFFECTIVE'
+         AND COALESCE(i.is_deleted, FALSE) = FALSE
+         AND COALESCE(i.is_active, TRUE) = TRUE
+         AND i.payment_status = 'PAID'
+         ${grpWhereDate}`,
+      grpParams
+    );
+    if (grpRes.rows[0]) groupStats = grpRes.rows[0];
+  } catch {
+    // Graceful if Migration 049 not present in isolated unit context
+  }
+
   const validPurchases = Number(row.total_valid_purchases || 0);
   const netPaise = toPaise(row.net_lifetime_spending || '0.00');
   const grossPaise = toPaise(row.gross_purchase_amount || '0.00');
@@ -256,9 +293,13 @@ async function getCustomerSummary(companyId, customerId, query = {}, dbPool = po
       pending: Number(row.pending_count || 0)
     },
     activity_foundation: {
-      purchase_derived_only: true,
-      verified_checkins_supported: false
-    }
+      purchase_derived_only: false,
+      verified_checkins_supported: false,
+      group_participation_supported: true
+    },
+    approved_group_participations: Number(groupStats.approved_count || 0),
+    distinct_group_participation_days: Number(groupStats.distinct_days || 0),
+    most_recent_group_participation_at: groupStats.last_participation_at || null
   };
 }
 
@@ -416,9 +457,10 @@ async function listCustomerActivity(companyId, customerId, query = {}, dbPool = 
 
   const sql = `
     ${CUSTOMER_LEDGER_CTE},
-    grouped_activity AS (
+    purchase_activity AS (
       SELECT
         TO_CHAR(business_date, 'YYYY-MM-DD') AS activity_date,
+        'PURCHASE_DAY'::text AS activity_type,
         COUNT(*) FILTER (WHERE is_valid_purchase)::int AS valid_purchase_count,
         COUNT(*) FILTER (WHERE NOT is_valid_purchase)::int AS excluded_invoice_count,
         COALESCE(SUM(original_total) FILTER (WHERE is_valid_purchase), 0.00)::numeric(14,2) AS gross_amount,
@@ -426,19 +468,57 @@ async function listCustomerActivity(companyId, customerId, query = {}, dbPool = 
         COALESCE(SUM(effective_adjustment) FILTER (WHERE is_completed_or_refunded), 0.00)::numeric(14,2) AS total_refund_adjustment,
         COALESCE(SUM(net_amount) FILTER (WHERE is_valid_purchase), 0.00)::numeric(14,2) AS net_amount,
         MIN(effective_timestamp) FILTER (WHERE is_valid_purchase) AS first_purchase_at,
-        MAX(effective_timestamp) FILTER (WHERE is_valid_purchase) AS last_purchase_at
+        MAX(effective_timestamp) FILTER (WHERE is_valid_purchase) AS last_purchase_at,
+        0::int AS group_participation_count
       FROM computed_ledger
       ${whereClause}
       GROUP BY business_date
+    ),
+    group_days AS (
+      SELECT
+        COALESCE(p.settlement_business_date, (COALESCE(i.settled_at, i.created_at) AT TIME ZONE $3)::date) AS business_date,
+        p.approved_at
+      FROM invoice_customer_participants p
+      JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id
+      WHERE p.company_id = $1
+        AND p.customer_id = $2
+        AND p.participant_role = 'GROUP_PARTICIPANT'
+        AND p.approval_status = 'APPROVED'
+        AND p.eligibility_status != 'INEFFECTIVE'
+        AND COALESCE(i.is_deleted, FALSE) = FALSE
+        AND COALESCE(i.is_active, TRUE) = TRUE
+        AND i.payment_status = 'PAID'
+    ),
+    group_activity AS (
+      SELECT
+        TO_CHAR(business_date, 'YYYY-MM-DD') AS activity_date,
+        'GROUP_PARTICIPATION'::text AS activity_type,
+        0::int AS valid_purchase_count,
+        0::int AS excluded_invoice_count,
+        0.00::numeric(14,2) AS gross_amount,
+        0.00::numeric(14,2) AS refund_adjustment,
+        0.00::numeric(14,2) AS total_refund_adjustment,
+        0.00::numeric(14,2) AS net_amount,
+        MIN(approved_at) AS first_purchase_at,
+        MAX(approved_at) AS last_purchase_at,
+        COUNT(*)::int AS group_participation_count
+      FROM group_days
+      ${whereClause}
+      GROUP BY business_date
+    ),
+    combined_activity AS (
+      SELECT * FROM purchase_activity
+      UNION ALL
+      SELECT * FROM group_activity
     )
     SELECT
-      (SELECT COUNT(*)::int FROM grouped_activity) AS total_count,
+      (SELECT COUNT(*)::int FROM combined_activity) AS total_count,
       COALESCE((
         SELECT json_agg(row_to_json(paged))
         FROM (
           SELECT *
-          FROM grouped_activity
-          ORDER BY activity_date DESC
+          FROM combined_activity
+          ORDER BY activity_date DESC, activity_type ASC
           LIMIT $${limitIdx} OFFSET $${offsetIdx}
         ) paged
       ), '[]'::json) AS rows
@@ -450,12 +530,14 @@ async function listCustomerActivity(companyId, customerId, query = {}, dbPool = 
 
   const items = rawRows.map((r) => {
     const validCount = Number(r.valid_purchase_count || 0);
+    const isGroup = r.activity_type === 'GROUP_PARTICIPATION';
     return {
       activity_date: r.activity_date,
-      activity_type: 'PURCHASE_DAY',
-      qualifies_as_purchase_day: validCount > 0,
+      activity_type: r.activity_type || 'PURCHASE_DAY',
+      qualifies_as_purchase_day: !isGroup && validCount > 0,
       valid_purchase_count: validCount,
       excluded_invoice_count: Number(r.excluded_invoice_count || 0),
+      group_participation_count: Number(r.group_participation_count || 0),
       gross_amount: fromPaise(toPaise(r.gross_amount)),
       refund_adjustment: fromPaise(toPaise(r.refund_adjustment)),
       total_refund_adjustment: fromPaise(toPaise(r.total_refund_adjustment)),

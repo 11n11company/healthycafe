@@ -33,6 +33,8 @@ const { createBackupRouter } = require('./routes/backup.routes');
 const { createCustomerRouter } = require('./routes/customer.routes');
 const { createLoyaltyRouter } = require('./routes/loyalty.routes');
 const { createPublicRegistrationRouter } = require('./routes/public-registration.routes');
+const { createGroupCheckinRouter } = require('./routes/group-checkin.routes');
+const { createPublicGroupCheckinRouter } = require('./routes/public-group-checkin.routes');
 const { apiRateLimiter } = require('./middleware/rate-limiter');
 const path = require('path');
 const fs = require('fs');
@@ -155,6 +157,12 @@ function createApp(options = {}) {
   });
   app.use(`${config.API_PREFIX}/public/customer-registration`, apiRateLimiter, publicRegistrationRouter);
 
+  const publicGroupCheckinRouter = createPublicGroupCheckinRouter({
+    dbPool: options.dbPool,
+    rateLimiter: options.publicGroupCheckinRateLimiter || options.publicRegistrationRateLimiter
+  });
+  app.use(`${config.API_PREFIX}/public/group-checkins`, apiRateLimiter, publicGroupCheckinRouter);
+
   // 4. Request payload parsing with safe size limits (100kb limit prevents DoS payload attacks)
   app.use(express.json({ limit: '100kb' }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
@@ -233,6 +241,9 @@ function createApp(options = {}) {
 
   const loyaltyRouter = createLoyaltyRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/loyalty`, loyaltyRouter);
+
+  const groupCheckinRouter = createGroupCheckinRouter({ dbPool: options.dbPool });
+  app.use(`${config.API_PREFIX}/group-checkins`, groupCheckinRouter);
 
   // 1. Static dashboard UI (standalone operational dashboard)
   const dashboardPublicDir = path.join(__dirname, '../../frontend/public/dashboard');

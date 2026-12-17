@@ -1107,12 +1107,18 @@ export function CustomerAdmin() {
                             </thead>
                             <tbody>
                               {activityRows.map((day) => (
-                                <tr key={day.activity_date}>
+                                <tr key={`${day.activity_date}-${day.activity_type || 'PURCHASE_DAY'}`}>
                                   <td>{formatDate(day.activity_date)}</td>
                                   <td>
-                                    <Badge variant={day.qualifies_as_purchase_day ? 'success' : 'neutral'}>
-                                      {day.qualifies_as_purchase_day ? 'Qualifying Day' : 'Excluded Only'}
-                                    </Badge>
+                                    {day.activity_type === 'GROUP_PARTICIPATION' ? (
+                                      <Badge variant="info">
+                                        Group Participation ({day.group_participation_count || 1})
+                                      </Badge>
+                                    ) : (
+                                      <Badge variant={day.qualifies_as_purchase_day ? 'success' : 'neutral'}>
+                                        {day.qualifies_as_purchase_day ? 'Qualifying Day' : 'Excluded Only'}
+                                      </Badge>
+                                    )}
                                   </td>
                                   <td>{day.valid_purchase_count}</td>
                                   <td>{formatINRCurrency(day.gross_amount)}</td>

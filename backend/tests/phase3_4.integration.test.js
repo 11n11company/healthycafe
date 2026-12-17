@@ -373,7 +373,7 @@ describe('Phase 3.4 — Cashier PIN Authentication & Quick Switching Tests', () 
       assert.strictEqual(res.body.data.user.id, cashierBUser.id);
       assert.strictEqual(res.body.data.user.username, cashierBUser.username);
       assert.strictEqual(res.body.data.user.role.code, 'CASHIER');
-      const basePerms = res.body.data.user.permissions.filter(p => !p.startsWith('tax:') && !p.startsWith('table:') && !p.startsWith('kot:') && !p.startsWith('orders:') && !p.startsWith('customer:'));
+      const basePerms = res.body.data.user.permissions.filter(p => !p.startsWith('tax:') && !p.startsWith('table:') && !p.startsWith('kot:') && !p.startsWith('orders:') && !p.startsWith('customer:') && !p.startsWith('group_checkin:'));
       assert.deepStrictEqual(basePerms, [
         'brand:read', 'order:create', 'order:read', 'order:update', 'product:read', 'loyalty:redeem_rewards'
       ]);
@@ -824,7 +824,7 @@ describe('Phase 3.4 — Cashier PIN Authentication & Quick Switching Tests', () 
 
         // Assert 24 canonical permissions plus 7 preserved legacy permissions remain
 // (excluding subsequent tax/table/kot/printer migrations).
-const totalPerms = await testClient.query("SELECT COUNT(*)::int AS count FROM permissions WHERE code NOT LIKE '%.%' AND code NOT LIKE 'tax:%' AND code NOT LIKE 'table:%' AND code NOT LIKE 'kot:%' AND code NOT LIKE 'printer%' AND code NOT LIKE 'orders:%' AND code NOT LIKE 'customer:%' AND code NOT LIKE 'customer_registration:%' AND code NOT LIKE 'loyalty:%' AND code != 'reports:cashier_wise';");
+const totalPerms = await testClient.query("SELECT COUNT(*)::int AS count FROM permissions WHERE code NOT LIKE '%.%' AND code NOT LIKE 'tax:%' AND code NOT LIKE 'table:%' AND code NOT LIKE 'kot:%' AND code NOT LIKE 'printer%' AND code NOT LIKE 'orders:%' AND code NOT LIKE 'customer:%' AND code NOT LIKE 'customer_registration:%' AND code NOT LIKE 'group_checkin:%' AND code NOT LIKE 'loyalty:%' AND code != 'reports:cashier_wise';");
 assert.strictEqual(totalPerms.rows[0].count, 24);
         // Assert lockout columns no longer exist
         const colCheck = await testClient.query(`

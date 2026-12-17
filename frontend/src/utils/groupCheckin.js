@@ -1,0 +1,62 @@
+/**
+ * Pure frontend helpers for Feature 10: Group Check-In & Public Bill Check-In UI.
+ */
+
+const TOKEN_REGEX = /^[A-Za-z0-9_-]{16,80}$/;
+
+export function extractGroupCheckinTokenFromPath(pathname = '') {
+  const match = String(pathname || '').match(/^\/check-in\/([^/?#]+)/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+export function isValidGroupCheckinToken(token) {
+  return typeof token === 'string' && TOKEN_REGEX.test(token.trim());
+}
+
+export function validateGroupCheckinSettings(form = {}) {
+  const errors = [];
+  const maxP = Number(form.max_participants_per_invoice);
+  if (!Number.isInteger(maxP) || maxP < 2 || maxP > 20) {
+    errors.push('Maximum participants per invoice must be between 2 and 20.');
+  }
+  const valMin = Number(form.qr_validity_minutes);
+  if (!Number.isInteger(valMin) || valMin < 1 || valMin > 120) {
+    errors.push('QR validity duration must be between 1 and 120 minutes.');
+  }
+  const minBill = Number(form.min_qualifying_bill_amount ?? 0);
+  if (!Number.isFinite(minBill) || minBill < 0) {
+    errors.push('Minimum qualifying bill amount must be 0 or greater.');
+  }
+  if (!String(form.checkin_instructions || '').trim() || String(form.checkin_instructions).trim().length < 2) {
+    errors.push('Check-in instructions are required.');
+  }
+  return { valid: errors.length === 0, errors };
+}
+
+export function validatePublicGroupClaimForm({ fullName, phone, privacyAcknowledged }) {
+  const errors = {};
+  const cleanName = String(fullName || '').trim();
+  if (cleanName.length < 2 || cleanName.length > 150) {
+    errors.fullName = 'Please enter your full name (2–150 characters).';
+  }
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length < 10 || digits.length > 15) {
+    errors.phone = 'Please enter a valid 10–15 digit mobile number.';
+  }
+  if (privacyAcknowledged !== true) {
+    errors.privacyAcknowledged = 'Please acknowledge the privacy notice to continue.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function formatCapacitySummary(capacity = {}) {
+  const approved = Number(capacity.approved_count || 0);
+  const max = Number(capacity.max_participants || 0);
+  const remaining = Math.max(0, max - approved);
+  return `${approved} / ${max} joined (${remaining} remaining)`;
+}

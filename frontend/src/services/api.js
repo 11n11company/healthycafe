@@ -1136,5 +1136,35 @@ export const api = {
   publicRegistration: {
     getConfig: (token) => request(`/public/customer-registration/${encodeURIComponent(token)}`),
     submit: (token, payload) => request(`/public/customer-registration/${encodeURIComponent(token)}`, { method: 'POST', body: payload })
+  },
+  groupCheckin: {
+    getSettings: () => request('/group-checkins/settings'),
+    updateSettings: (payload) => request('/group-checkins/settings', { method: 'PATCH', body: payload }),
+    listAdminSessions: (params = {}) => {
+      const q = qs(params);
+      return request(`/group-checkins/admin/sessions${q ? `?${q}` : ''}`);
+    },
+    retryLoyalty: (participantId) =>
+      request(`/group-checkins/participants/${encodeURIComponent(participantId)}/retry-loyalty`, { method: 'POST' }),
+    getInvoiceDetails: (invoiceId) => request(`/group-checkins/invoices/${encodeURIComponent(invoiceId)}`),
+    createSession: (invoiceId, payload = {}) =>
+      request(`/group-checkins/invoices/${encodeURIComponent(invoiceId)}/session`, { method: 'POST', body: payload }),
+    addParticipant: (invoiceId, payload) =>
+      request(`/group-checkins/invoices/${encodeURIComponent(invoiceId)}/participants`, { method: 'POST', body: payload }),
+    rotateSession: (sessionId) =>
+      request(`/group-checkins/sessions/${encodeURIComponent(sessionId)}/rotate`, { method: 'POST' }),
+    closeSession: (sessionId) =>
+      request(`/group-checkins/sessions/${encodeURIComponent(sessionId)}/close`, { method: 'POST' }),
+    getSessionQr: (sessionId) =>
+      request(`/group-checkins/sessions/${encodeURIComponent(sessionId)}/qr`),
+    approveClaim: (claimId) =>
+      request(`/group-checkins/claims/${encodeURIComponent(claimId)}/approve`, { method: 'POST' }),
+    rejectClaim: (claimId, reason) =>
+      request(`/group-checkins/claims/${encodeURIComponent(claimId)}/reject`, { method: 'POST', body: { reason } })
+  },
+  publicGroupCheckin: {
+    getConfig: (token) => request(`/public/group-checkins/${encodeURIComponent(token)}`),
+    submitClaim: (token, payload) =>
+      request(`/public/group-checkins/${encodeURIComponent(token)}/claims`, { method: 'POST', body: payload })
   }
 };

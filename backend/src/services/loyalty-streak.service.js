@@ -168,20 +168,46 @@ async function evaluateBusinessDateSpendTx(client, {
     }
   }
 
-  if (basis === 'DAILY_CUMULATIVE') {
-    const isQualified = totalDayPaise > 0n && totalDayPaise >= minSpendPaise;
-    return {
-      isQualified,
-      qualifyingSpendPaise: totalDayPaise,
-      triggeringInvoiceId: isQualified ? triggeringInvoiceId : null
-    };
-  }
+  const purchaseQualified = basis === 'DAILY_CUMULATIVE'
+    ? (totalDayPaise > 0n && totalDayPaise >= minSpendPaise)
+    : (qualifyingSpendPaise > 0n);
 
-  const isQualified = qualifyingSpendPaise > 0n;
+  // Also check approved group check-in participation evidence on this business date
+  const grpRes = await client.query(
+    `SELECT p.invoice_id
+     FROM invoice_customer_participants p
+     JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id
+     LEFT JOIN invoice_group_checkin_sessions s ON s.id = p.session_id AND s.company_id = p.company_id
+     LEFT JOIN group_checkin_settings gs ON gs.company_id = p.company_id
+     WHERE p.company_id = $1
+       AND p.customer_id = $2
+       AND p.settlement_business_date = $3::date
+       AND p.participant_role = 'GROUP_PARTICIPANT'
+       AND p.approval_status = 'APPROVED'
+       AND p.is_streak_eligible = TRUE
+       AND p.eligibility_status = 'ELIGIBLE'
+       AND i.payment_status = 'PAID'
+       AND COALESCE(i.is_deleted, FALSE) = FALSE
+       AND COALESCE(i.is_active, TRUE) = TRUE
+       AND GREATEST(
+         i.grand_total - COALESCE((SELECT SUM(rv.amount) FROM refund_vouchers rv WHERE rv.invoice_id = i.id AND rv.company_id = $1 AND rv.status = 'COMPLETED'), 0.00)
+         - COALESCE((SELECT SUM(cn_excess.excess_amt) FROM (SELECT GREATEST(0.00::numeric(14,2), SUM(cn.grand_total)::numeric(14,2) - COALESCE(MAX(linked_rv.amount), 0.00)::numeric(14,2)) AS excess_amt FROM gst_credit_notes cn LEFT JOIN refund_vouchers linked_rv ON linked_rv.id = cn.refund_voucher_id AND linked_rv.company_id = $1 AND linked_rv.status = 'COMPLETED' WHERE cn.invoice_id = i.id AND cn.company_id = $1 AND cn.status = 'ISSUED' GROUP BY COALESCE(cn.refund_voucher_id, cn.id)) cn_excess), 0.00),
+         0.00
+       ) >= GREATEST(0.01, COALESCE(s.min_qualifying_bill_snapshot, gs.min_qualifying_bill_amount, 0.00))
+     LIMIT 1`,
+    [companyId, customerId, businessDate]
+  );
+  const hasGroupEvidence = grpRes.rows.length > 0;
+  const isQualified = purchaseQualified || hasGroupEvidence;
+  const effectiveTriggeringId = purchaseQualified
+    ? triggeringInvoiceId
+    : (hasGroupEvidence ? grpRes.rows[0].invoice_id : null);
+
   return {
     isQualified,
-    qualifyingSpendPaise: isQualified ? qualifyingSpendPaise : totalDayPaise,
-    triggeringInvoiceId: isQualified ? triggeringInvoiceId : null
+    hasGroupEvidence,
+    qualifyingSpendPaise: (basis === 'DAILY_CUMULATIVE' || !purchaseQualified) ? totalDayPaise : qualifyingSpendPaise,
+    triggeringInvoiceId: effectiveTriggeringId
   };
 }
 
@@ -715,29 +741,47 @@ async function recordStreakForSettledInvoiceTx(client, {
  * refunded, credit-noted, soft-deleted, voided, or restored.
  * Works regardless of whether global loyalty was subsequently disabled or reconfigured.
  */
-async function reconcileStreakForInvoiceTx(client, {
+async function recordGroupStreakForParticipantTx(client, {
   companyId,
   invoiceId,
-  transactionType,
+  customerId,
   userId = null,
-  reason = null
+  forcedVersionId = null
 }) {
-  const storeTimezone = getStoreTimezone();
-  const invRes = await client.query(
-    `SELECT id, customer_id, payment_status, is_deleted, settled_at, created_at,
-            (COALESCE(settled_at, created_at) AT TIME ZONE $3)::date::text AS business_date
-     FROM invoices
+  const custRes = await client.query(
+    `SELECT id, is_active, loyalty_consent
+     FROM customers
      WHERE id = $1 AND company_id = $2
      FOR UPDATE`,
-    [invoiceId, companyId, storeTimezone]
+    [customerId, companyId]
   );
-  if (invRes.rows.length === 0) return null;
-  const inv = invRes.rows[0];
-  if (!inv.customer_id) return null;
+  if (custRes.rows.length === 0) return null;
+  const cust = custRes.rows[0];
+  if (!cust.is_active || cust.loyalty_consent !== true) {
+    return null;
+  }
+  return recordStreakForSettledInvoiceTx(client, {
+    companyId,
+    invoiceId,
+    customerId,
+    userId,
+    forcedVersionId
+  });
+}
 
-  const customerId = inv.customer_id;
-  const businessDate = inv.business_date;
-
+async function reconcileSingleCustomerDayTx(client, {
+  companyId,
+  customerId,
+  invoiceId,
+  businessDate,
+  storeTimezone,
+  transactionType,
+  userId,
+  reason,
+  inv,
+  forcedVersionId = null,
+  isGroupParticipant = false
+}) {
   await client.query(
     `SELECT id FROM customers WHERE id = $1 AND company_id = $2 FOR UPDATE`,
     [customerId, companyId]
@@ -754,8 +798,16 @@ async function reconcileStreakForInvoiceTx(client, {
   );
 
   if (dayLogRes.rows.length === 0) {
-    // If restoring an invoice that previously had no day log, attempt normal settlement progression
     if (transactionType === 'RESTORE_CREDIT' && inv.payment_status === 'PAID' && !inv.is_deleted) {
+      if (isGroupParticipant) {
+        return recordGroupStreakForParticipantTx(client, {
+          companyId,
+          invoiceId,
+          customerId,
+          userId,
+          forcedVersionId
+        });
+      }
       return recordStreakForSettledInvoiceTx(client, {
         companyId,
         invoiceId,
@@ -794,7 +846,6 @@ async function reconcileStreakForInvoiceTx(client, {
     return { changed: false, businessDate, isQualified: evalRes.isQualified };
   }
 
-  // Recompute the affected cycle from its remaining qualified days in chronological order
   return recomputeCycleByIdTx(client, {
     companyId,
     customerId,
@@ -804,6 +855,110 @@ async function reconcileStreakForInvoiceTx(client, {
     changedBusinessDate: businessDate,
     isQualified: evalRes.isQualified
   });
+}
+
+async function reconcileStreakForInvoiceTx(client, {
+  companyId,
+  invoiceId,
+  transactionType,
+  userId = null,
+  reason = null
+}) {
+  const storeTimezone = getStoreTimezone();
+  const invRes = await client.query(
+    `SELECT id, customer_id, payment_status, COALESCE(is_active, TRUE) AS is_active, is_deleted, settled_at, created_at,
+            grand_total::numeric(14,2) AS grand_total,
+            (COALESCE(settled_at, created_at) AT TIME ZONE $3)::date::text AS business_date
+     FROM invoices
+     WHERE id = $1 AND company_id = $2
+     FOR UPDATE`,
+    [invoiceId, companyId, storeTimezone]
+  );
+  if (invRes.rows.length === 0) return null;
+  const inv = invRes.rows[0];
+  const businessDate = inv.business_date;
+
+  let primaryResult = null;
+  if (inv.customer_id) {
+    primaryResult = await reconcileSingleCustomerDayTx(client, {
+      companyId,
+      customerId: inv.customer_id,
+      invoiceId,
+      businessDate,
+      storeTimezone,
+      transactionType,
+      userId,
+      reason,
+      inv,
+      isGroupParticipant: false
+    });
+  }
+
+  // Reconcile any approved group participants attached to this invoice
+  const groupPartsRes = await client.query(
+    `SELECT p.*, p.settlement_business_date::text AS settlement_business_date_str, s.min_qualifying_bill_snapshot, gs.min_qualifying_bill_amount
+     FROM invoice_customer_participants p
+     LEFT JOIN invoice_group_checkin_sessions s ON s.id = p.session_id AND s.company_id = p.company_id
+     LEFT JOIN group_checkin_settings gs ON gs.company_id = p.company_id
+     WHERE p.company_id = $1 AND p.invoice_id = $2 AND p.participant_role = 'GROUP_PARTICIPANT' AND p.approval_status = 'APPROVED'
+     FOR UPDATE OF p`,
+    [companyId, invoiceId]
+  );
+
+  if (groupPartsRes.rows.length > 0 || inv.payment_status !== 'PAID' || inv.is_deleted || !inv.is_active) {
+    const netRes = await client.query(
+      `SELECT GREATEST(
+         $3::numeric - COALESCE((SELECT SUM(rv.amount) FROM refund_vouchers rv WHERE rv.invoice_id = $2 AND rv.company_id = $1 AND rv.status = 'COMPLETED'), 0.00)
+         - COALESCE((SELECT SUM(cn_excess.excess_amt) FROM (SELECT GREATEST(0.00::numeric(14,2), SUM(cn.grand_total)::numeric(14,2) - COALESCE(MAX(linked_rv.amount), 0.00)::numeric(14,2)) AS excess_amt FROM gst_credit_notes cn LEFT JOIN refund_vouchers linked_rv ON linked_rv.id = cn.refund_voucher_id AND linked_rv.company_id = $1 AND linked_rv.status = 'COMPLETED' WHERE cn.invoice_id = $2 AND cn.company_id = $1 AND cn.status = 'ISSUED' GROUP BY COALESCE(cn.refund_voucher_id, cn.id)) cn_excess), 0.00),
+         0.00
+       )::numeric(14,2) AS net_amount`,
+      [companyId, invoiceId, inv.grand_total]
+    );
+    const netPaise = toPaise(netRes.rows[0]?.net_amount || 0);
+    const invoiceInvalid = inv.payment_status !== 'PAID' || inv.is_deleted || !inv.is_active || netPaise <= 0n;
+
+    if (invoiceInvalid) {
+      await client.query(
+        `UPDATE invoice_group_checkin_sessions
+         SET status = 'REVOKED', revoked_at = clock_timestamp(), revoke_reason = $3, updated_at = clock_timestamp()
+         WHERE company_id = $1 AND invoice_id = $2 AND status = 'OPEN'`,
+        [companyId, invoiceId, String(transactionType || 'INVOICE_INVALIDATED').slice(0, 200)]
+      );
+    }
+
+    for (const part of groupPartsRes.rows) {
+      if (!part.is_streak_eligible) continue;
+      const minPaise = toPaise(part.min_qualifying_bill_snapshot ?? part.min_qualifying_bill_amount ?? 0);
+      const stillEligible = !invoiceInvalid && netPaise >= minPaise;
+      const nextEligStatus = stillEligible ? 'ELIGIBLE' : (inv.is_deleted ? 'INEFFECTIVE' : 'REVOKED');
+
+      await client.query(
+        `UPDATE invoice_customer_participants
+         SET eligibility_status = $3::varchar,
+             revoked_at = CASE WHEN $3::text = 'ELIGIBLE' THEN NULL ELSE COALESCE(revoked_at, clock_timestamp()) END,
+             revoked_reason = CASE WHEN $3::text = 'ELIGIBLE' THEN NULL ELSE $4 END,
+             updated_at = clock_timestamp()
+         WHERE id = $1 AND company_id = $2`,
+        [part.id, companyId, nextEligStatus, reason || transactionType]
+      );
+
+      await reconcileSingleCustomerDayTx(client, {
+        companyId,
+        customerId: part.customer_id,
+        invoiceId,
+        businessDate: part.settlement_business_date_str || businessDate,
+        storeTimezone,
+        transactionType,
+        userId,
+        reason,
+        inv,
+        forcedVersionId: part.program_version_id,
+        isGroupParticipant: true
+      });
+    }
+  }
+
+  return primaryResult;
 }
 
 /**
@@ -1325,6 +1480,8 @@ async function runLoyaltyRecoveryWorkerTick(dbPool = pool) {
     if (!acquired) return [];
     const settlementRecoveries = await processPendingLoyaltyRecoveries(null, dbPool, { ignoreBackoff: false });
     await processPendingRewardIssuanceQueue(null, dbPool, { ignoreBackoff: false });
+    const { processPendingGroupCheckinRecoveries } = require('./group-checkin.service');
+    await processPendingGroupCheckinRecoveries(null, dbPool, { ignoreBackoff: false });
     return settlementRecoveries;
   } finally {
     if (acquired) {
@@ -1489,7 +1646,9 @@ module.exports = {
   LoyaltyStreakError,
   MAX_RECOVERY_ATTEMPTS,
   calendarDayDiff,
+  resolveActiveStreakVersionTx,
   recordStreakForSettledInvoiceTx,
+  recordGroupStreakForParticipantTx,
   reconcileStreakForInvoiceTx,
   preserveAndProcessGatewayLoyaltyTx,
   processPendingLoyaltyRecoveries,

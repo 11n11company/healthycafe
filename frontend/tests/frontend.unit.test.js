@@ -2357,4 +2357,49 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(crmCode.includes('phone_verification_status') && crmCode.includes('registration_qr_name'));
     });
   });
+
+  describe('Suite 43: Feature 10 — Group Check-In & Public Bill Participation UI', () => {
+    it('43.1 groupCheckin helpers validate settings bounds, public claims, token extraction, and capacity formatting', async () => {
+      const {
+        extractGroupCheckinTokenFromPath,
+        isValidGroupCheckinToken,
+        validateGroupCheckinSettings,
+        validatePublicGroupClaimForm,
+        formatCapacitySummary
+      } = await import('../src/utils/groupCheckin.js');
+
+      assert.strictEqual(extractGroupCheckinTokenFromPath('/check-in/AbcDef1234567890'), 'AbcDef1234567890');
+      assert.strictEqual(isValidGroupCheckinToken('AbcDef1234567890'), true);
+      assert.strictEqual(isValidGroupCheckinToken('short'), false);
+
+      assert.strictEqual(validateGroupCheckinSettings({ max_participants_per_invoice: 1, qr_validity_minutes: 15, checkin_instructions: 'Ok' }).valid, false);
+      assert.strictEqual(validateGroupCheckinSettings({ max_participants_per_invoice: 4, qr_validity_minutes: 150, checkin_instructions: 'Ok' }).valid, false);
+      assert.strictEqual(validateGroupCheckinSettings({ max_participants_per_invoice: 4, qr_validity_minutes: 15, min_qualifying_bill_amount: 100, checkin_instructions: 'Scan & join' }).valid, true);
+
+      assert.strictEqual(validatePublicGroupClaimForm({ fullName: 'A', phone: '123', privacyAcknowledged: false }).valid, false);
+      assert.strictEqual(validatePublicGroupClaimForm({ fullName: 'Ananya Rao', phone: '9876543210', privacyAcknowledged: true }).valid, true);
+      assert.strictEqual(formatCapacitySummary({ approved_count: 2, max_participants: 4 }), '2 / 4 joined (2 remaining)');
+    });
+
+    it('43.2 api.js, App.jsx, PublicGroupCheckinPage, InvoiceGroupCheckinPanel, GroupCheckinAdminSection, ReceiptModal, LoyaltyAdmin & CustomerAdmin wire Feature 10', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const pubCode = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicGroupCheckinPage.jsx'), 'utf8');
+      const panelCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/InvoiceGroupCheckinPanel.jsx'), 'utf8');
+      const adminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/GroupCheckinAdminSection.jsx'), 'utf8');
+      const receiptCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/ReceiptModal.jsx'), 'utf8');
+      const loyaltyCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyAdmin.jsx'), 'utf8');
+      const crmCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+
+      assert.ok(apiCode.includes('groupCheckin:') && apiCode.includes('publicGroupCheckin:'));
+      assert.ok(appCode.includes('extractGroupCheckinTokenFromPath') && appCode.includes('PublicGroupCheckinPage'));
+      assert.ok(pubCode.includes('submitLockRef') && pubCode.includes('Check-in Unavailable') && pubCode.includes('useState(false)'));
+      assert.ok(panelCode.includes("hasPermission('group_checkin:approve')") && panelCode.includes('Approve') && panelCode.includes('Reject'));
+      assert.ok(panelCode.includes('Open Group Check-In QR') && panelCode.includes('Add Guest'));
+      assert.ok(adminCode.includes("hasPermission('group_checkin:configure')") && adminCode.includes('Group Bill Check-In Settings'));
+      assert.ok(receiptCode.includes('InvoiceGroupCheckinPanel'));
+      assert.ok(loyaltyCode.includes('GroupCheckinAdminSection'));
+      assert.ok(crmCode.includes('GROUP_PARTICIPATION') && crmCode.includes('Group Participation'));
+    });
+  });
 });

@@ -15,6 +15,7 @@ import {
   computeLoyaltyConfigDiff
 } from '../../utils/loyaltyConfig';
 import { LoyaltyRewardsMonitor } from './LoyaltyRewardsMonitor';
+import { GroupCheckinAdminSection } from './GroupCheckinAdminSection';
 import { Gift, Save, CheckCircle2, Power, History, RefreshCw } from 'lucide-react';
 
 function formatDateTime(iso) {
@@ -725,6 +726,9 @@ export function LoyaltyAdmin() {
 
       {/* Issued Customer Rewards Overview (Feature 07) */}
       <LoyaltyRewardsMonitor />
+
+      {/* Group Bill Check-In Settings & Sessions (Feature 10) */}
+      <GroupCheckinAdminSection />
 
       {/* Publish Confirmation Modal */}
       {showPublishModal && (

@@ -13,6 +13,8 @@ import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
 import { PrintFailureBanner } from './components/common/PrintFailureBanner';
 import { PublicCustomerRegistrationPage } from './components/public/PublicCustomerRegistrationPage';
 import { parsePublicRegistrationToken } from './utils/publicRegistration';
+import { PublicGroupCheckinPage } from './components/public/PublicGroupCheckinPage';
+import { extractGroupCheckinTokenFromPath } from './utils/groupCheckin';
 
 const AdminDashboard = React.lazy(() =>
   import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
@@ -258,6 +260,14 @@ export function App() {
 
   if (publicRegToken) {
     return <PublicCustomerRegistrationPage publicToken={publicRegToken} />;
+  }
+
+  const groupCheckinToken = typeof window !== 'undefined'
+    ? extractGroupCheckinTokenFromPath(window.location.pathname)
+    : null;
+
+  if (groupCheckinToken) {
+    return <PublicGroupCheckinPage publicToken={groupCheckinToken} />;
   }
 
   return (
