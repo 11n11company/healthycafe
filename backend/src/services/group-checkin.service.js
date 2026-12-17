@@ -23,6 +23,7 @@ const {
   recordGroupStreakForParticipantTx,
   resolveActiveStreakVersionTx
 } = require('./loyalty-streak.service');
+const { enqueueWhatsappAutomationEventTx } = require('./whatsapp-automation.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_REGEX = /^[A-Za-z0-9_-]{16,80}$/;
@@ -1223,6 +1224,15 @@ async function approveGroupCheckinClaim(companyId, userId, claimId, dbPool = poo
            ($1, $2, 'WHATSAPP_PROMOTIONAL', $4, 'GROUP_CHECKIN', $5, 'GROUP_CHECKIN', CASE WHEN $4 THEN clock_timestamp() ELSE NULL END, CASE WHEN $4 THEN NULL ELSE clock_timestamp() END, $6)`,
         [companyId, customerId, claim.loyalty_consent, claim.whatsapp_consent, claim.consent_notice_version, userId]
       );
+
+      await enqueueWhatsappAutomationEventTx(client, {
+        companyId,
+        customerId,
+        eventType: 'CUSTOMER_WELCOME',
+        sourceEventRef: 'GROUP_CHECKIN',
+        sourceEntityId: customerId,
+        idempotencyKey: `WELCOME:${customerId}`
+      });
     }
 
     const dupPart = await client.query(
@@ -1437,6 +1447,14 @@ async function addManualGroupParticipant(companyId, userId, invoiceId, payload =
           [companyId, fullName, phoneCheck.normalized, loyaltyConsent, whatsappConsent, userId]
         );
         custRow = insCust.rows[0];
+        await enqueueWhatsappAutomationEventTx(client, {
+          companyId,
+          customerId: custRow.id,
+          eventType: 'CUSTOMER_WELCOME',
+          sourceEventRef: 'CASHIER',
+          sourceEntityId: custRow.id,
+          idempotencyKey: `WELCOME:${custRow.id}`
+        });
       }
     }
 

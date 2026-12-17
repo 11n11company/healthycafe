@@ -16,6 +16,7 @@ const {
   getOrCreateLoyaltyAccountForUpdateTx,
   appendLedgerEntryTx
 } = require('./loyalty-points.service');
+const { enqueueWhatsappAutomationEventTx } = require('./whatsapp-automation.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_ISSUANCE_QUEUE_ATTEMPTS = 10;
@@ -309,6 +310,20 @@ async function issueRewardForAchievementTx(client, {
       [companyId, ach.id]
     );
 
+    await enqueueWhatsappAutomationEventTx(client, {
+      companyId,
+      customerId: ach.customer_id,
+      eventType: 'REWARD_UNLOCKED',
+      sourceEventRef: String(ach.cycle_id),
+      sourceEntityId: reward.id,
+      idempotencyKey: `REWARD_UNLOCKED:${reward.id}`,
+      variables: {
+        reward_name: `${bonusPoints} Bonus Points`,
+        points_earned: String(bonusPoints),
+        points_balance: ledgerRes?.balanceAfter !== undefined && ledgerRes?.balanceAfter !== null ? String(ledgerRes.balanceAfter) : ''
+      }
+    });
+
     return {
       issued: true,
       rewardId: reward.id,
@@ -428,6 +443,29 @@ async function issueRewardForAchievementTx(client, {
      WHERE company_id = $1 AND achievement_id = $2`,
     [companyId, ach.id]
   );
+
+  const unlockedDisplayName = updatedReward.reward_type === 'FREE_PRODUCT'
+    ? (Number(updatedReward.reward_quantity || 1) > 1
+      ? `Free ${Number(updatedReward.reward_quantity)} x ${updatedReward.reward_product_name_snapshot || 'Item'}`
+      : `Free ${updatedReward.reward_product_name_snapshot || 'Item'}`)
+    : updatedReward.reward_type === 'PERCENT_DISCOUNT'
+      ? `${Number(updatedReward.reward_discount_percent || 0)}% Off`
+      : updatedReward.reward_type === 'FIXED_DISCOUNT'
+        ? `₹${Number(updatedReward.reward_discount_amount || 0).toFixed(2)} Off`
+        : 'Loyalty Reward';
+
+  await enqueueWhatsappAutomationEventTx(client, {
+    companyId,
+    customerId: ach.customer_id,
+    eventType: 'REWARD_UNLOCKED',
+    sourceEventRef: String(ach.cycle_id),
+    sourceEntityId: updatedReward.id,
+    idempotencyKey: `REWARD_UNLOCKED:${updatedReward.id}`,
+    variables: {
+      reward_name: unlockedDisplayName,
+      reward_expiry: updatedReward.expires_at ? new Date(updatedReward.expires_at).toISOString().slice(0, 10) : ''
+    }
+  });
 
   return {
     issued: true,

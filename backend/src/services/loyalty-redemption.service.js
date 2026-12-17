@@ -16,6 +16,7 @@ const { calculateLineTax } = require('./gst-calculation.service');
 const { stringToPaise, paiseToString, roundDiv } = require('../utils/tax-decimal');
 const { recordAuditEventTx } = require('./audit.service');
 const { computeEffectiveRewardStatus } = require('./loyalty-rewards.service');
+const { enqueueWhatsappAutomationEventTx } = require('./whatsapp-automation.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_RESERVATION_TTL_SECONDS = Math.max(
@@ -1007,6 +1008,18 @@ async function consumeRewardOnInvoiceSettlementTx(client, {
       customer_id: rew.customer_id,
       reward_type: rew.reward_type,
       applied_benefit_amount: red.applied_benefit_amount
+    }
+  });
+
+  await enqueueWhatsappAutomationEventTx(client, {
+    companyId,
+    customerId: rew.customer_id,
+    eventType: 'REWARD_REDEEMED',
+    sourceEventRef: invoiceId,
+    sourceEntityId: red.id,
+    idempotencyKey: `REWARD_REDEEMED:${red.id}`,
+    variables: {
+      reward_name: buildRewardDisplayName(rew)
     }
   });
 

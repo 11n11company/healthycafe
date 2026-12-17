@@ -27,6 +27,7 @@ const {
   processPendingRewardIssuanceQueue,
   computeEffectiveRewardStatus
 } = require('./loyalty-rewards.service');
+const { enqueueWhatsappAutomationEventTx } = require('./whatsapp-automation.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -621,12 +622,43 @@ async function recordStreakForSettledInvoiceTx(client, {
         }
       }
 
+      const requiredDays = Number(cycleVersion.required_streak_days);
+      const remainingDays = Math.max(0, requiredDays - nextDays);
+      await enqueueWhatsappAutomationEventTx(client, {
+        companyId,
+        customerId,
+        eventType: 'STREAK_PROGRESS',
+        sourceEventRef: businessDate,
+        sourceEntityId: activeCycle.id,
+        idempotencyKey: `STREAK_PROGRESS:${activeCycle.id}:${businessDate}`,
+        variables: {
+          completed_days: String(nextDays),
+          required_days: String(requiredDays),
+          remaining_days: String(remainingDays)
+        }
+      });
+      if (!isCompleted && remainingDays > 0) {
+        await enqueueWhatsappAutomationEventTx(client, {
+          companyId,
+          customerId,
+          eventType: 'STREAK_NEAR_REWARD',
+          sourceEventRef: businessDate,
+          sourceEntityId: activeCycle.id,
+          idempotencyKey: `STREAK_NEAR_REWARD:${activeCycle.id}:${remainingDays}`,
+          variables: {
+            completed_days: String(nextDays),
+            required_days: String(requiredDays),
+            remaining_days: String(remainingDays)
+          }
+        });
+      }
+
       return {
         cycleId: activeCycle.id,
         programVersionId: cycleVersion.id,
         qualified: true,
         completedDays: nextDays,
-        requiredDays: Number(cycleVersion.required_streak_days),
+        requiredDays,
         achieved: isCompleted,
         achievementId
       };
@@ -726,12 +758,43 @@ async function recordStreakForSettledInvoiceTx(client, {
     ]
   );
 
+  const newRequiredDays = Number(globalActiveVersion.required_streak_days);
+  const newRemainingDays = Math.max(0, newRequiredDays - 1);
+  await enqueueWhatsappAutomationEventTx(client, {
+    companyId,
+    customerId,
+    eventType: 'STREAK_PROGRESS',
+    sourceEventRef: businessDate,
+    sourceEntityId: newCycleId,
+    idempotencyKey: `STREAK_PROGRESS:${newCycleId}:${businessDate}`,
+    variables: {
+      completed_days: '1',
+      required_days: String(newRequiredDays),
+      remaining_days: String(newRemainingDays)
+    }
+  });
+  if (newRemainingDays > 0) {
+    await enqueueWhatsappAutomationEventTx(client, {
+      companyId,
+      customerId,
+      eventType: 'STREAK_NEAR_REWARD',
+      sourceEventRef: businessDate,
+      sourceEntityId: newCycleId,
+      idempotencyKey: `STREAK_NEAR_REWARD:${newCycleId}:${newRemainingDays}`,
+      variables: {
+        completed_days: '1',
+        required_days: String(newRequiredDays),
+        remaining_days: String(newRemainingDays)
+      }
+    });
+  }
+
   return {
     cycleId: newCycleId,
     programVersionId: globalActiveVersion.id,
     qualified: true,
     completedDays: 1,
-    requiredDays: Number(globalActiveVersion.required_streak_days),
+    requiredDays: newRequiredDays,
     achieved: false
   };
 }

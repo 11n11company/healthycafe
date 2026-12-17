@@ -16,12 +16,14 @@ export function PublicCustomerRegistrationPage({ publicToken }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [submittedMessage, setSubmittedMessage] = useState('');
+  const [whatsappConnect, setWhatsappConnect] = useState(null);
   const submitLockRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     setConfigState({ loading: true, error: '', data: null });
     setSubmittedMessage('');
+    setWhatsappConnect(null);
     setSubmitError('');
 
     api.publicRegistration.getConfig(publicToken)
@@ -65,6 +67,7 @@ export function PublicCustomerRegistrationPage({ publicToken }) {
         payload?.message ||
         'Thank you for submitting your registration. Our team can assist you with your loyalty membership during your next purchase.'
       );
+      setWhatsappConnect(payload?.whatsapp_connect || null);
     } catch (err) {
       setSubmitError(err?.message || 'Registration could not be completed. Please try again.');
     } finally {
@@ -127,6 +130,44 @@ export function PublicCustomerRegistrationPage({ publicToken }) {
           <div role="status" style={{ textAlign: 'center', padding: '20px 12px', borderRadius: '12px', backgroundColor: '#ECFDF5', border: '1px solid #A7F3D0', color: '#065F46' }}>
             <div style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '8px' }}>Registration Submitted</div>
             <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.5 }}>{submittedMessage}</p>
+
+            {whatsappConnect?.available && whatsappConnect?.wa_url ? (
+              <div style={{ marginTop: '16px', padding: '14px', borderRadius: '10px', backgroundColor: '#FFFFFF', border: '1px solid #A7F3D0', textAlign: 'left' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#065F46', marginBottom: '6px' }}>
+                  Connect WhatsApp (Optional — No OTP Required)
+                </div>
+                <p style={{ margin: '0 0 10px', fontSize: '0.8rem', color: '#334155', lineHeight: 1.4 }}>
+                  {whatsappConnect.consent_notice}
+                </p>
+                <a
+                  href={whatsappConnect.wa_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: 'inline-block',
+                    width: '100%',
+                    textAlign: 'center',
+                    padding: '10px 14px',
+                    borderRadius: '8px',
+                    backgroundColor: '#16A34A',
+                    color: '#FFFFFF',
+                    fontWeight: 700,
+                    fontSize: '0.9rem',
+                    textDecoration: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                >
+                  Open WhatsApp &amp; Confirm Loyalty Updates
+                </a>
+                <p style={{ margin: '8px 0 0', fontSize: '0.74rem', color: '#64748B' }}>
+                  Opening this link does not enable messages by itself; authorization completes only when you send the confirmation from your registered mobile number.
+                </p>
+              </div>
+            ) : cfg?.whatsapp_connect && !cfg.whatsapp_connect.available ? (
+              <p style={{ marginTop: '12px', marginBottom: 0, fontSize: '0.78rem', color: '#475569' }}>
+                WhatsApp loyalty alerts are not currently enabled at this café.
+              </p>
+            ) : null}
           </div>
         ) : (
           <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>

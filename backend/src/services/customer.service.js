@@ -9,6 +9,10 @@
 const { pool } = require('../config/database');
 const { normalizePhoneNumber, maskPhoneNumber } = require('../utils/phone');
 const { recordAuditEvent } = require('./audit.service');
+const {
+  enqueueWhatsappAutomationEventTx,
+  suppressPendingWhatsappForCustomerTx
+} = require('./whatsapp-automation.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -146,6 +150,15 @@ async function createCustomer(companyId, userId, payload = {}, dbPool = pool, au
         ]
       );
     }
+
+    await enqueueWhatsappAutomationEventTx(client, {
+      companyId,
+      customerId: customer.id,
+      eventType: 'CUSTOMER_WELCOME',
+      sourceEventRef: registrationSource,
+      sourceEntityId: customer.id,
+      idempotencyKey: `WELCOME:${customer.id}`
+    });
 
     await client.query('COMMIT');
 
@@ -437,6 +450,12 @@ async function updateCustomer(companyId, userId, customerId, payload = {}, dbPoo
          WHERE company_id = $1 AND customer_id = $2 AND consumed_at IS NULL AND invalidated_at IS NULL`,
         [companyId, customerId]
       ).catch((e) => { if (e.code !== '42P01') throw e; });
+
+      await suppressPendingWhatsappForCustomerTx(client, {
+        companyId,
+        customerId,
+        reason: 'PHONE_CHANGED'
+      });
     }
 
     await recordAuditEvent({
@@ -522,6 +541,12 @@ async function updateCustomerStatus(companyId, userId, customerId, isActive, dbP
          WHERE company_id = $1 AND customer_id = $2 AND revoked_at IS NULL`,
         [companyId, customerId]
       ).catch((e) => { if (e.code !== '42P01') throw e; });
+
+      await suppressPendingWhatsappForCustomerTx(client, {
+        companyId,
+        customerId,
+        reason: 'CUSTOMER_DEACTIVATED'
+      });
     }
 
     await recordAuditEvent({
@@ -640,6 +665,14 @@ async function recordCustomerConsent(companyId, userId, customerId, payload = {}
        RETURNING *`,
       [nextLoyalty, nextWhatsapp, userId || null, customerId, companyId]
     );
+
+    if (!nextWhatsapp) {
+      await suppressPendingWhatsappForCustomerTx(client, {
+        companyId,
+        customerId,
+        reason: 'WHATSAPP_CONSENT_WITHDRAWN'
+      });
+    }
 
     await client.query('COMMIT');
 

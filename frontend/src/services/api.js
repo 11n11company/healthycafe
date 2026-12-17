@@ -1060,6 +1060,8 @@ export const api = {
     list: (params = {}) => request(`/customers?${qs(params)}`),
     lookup: (phone) => request(`/customers/lookup?phone=${encodeURIComponent(phone || '')}`),
     getById: (id) => request(`/customers/${encodeURIComponent(id)}`),
+    getWhatsAppConnectLink: (id, sourceContext = 'ADMIN_CRM') =>
+      request(`/customers/${encodeURIComponent(id)}/whatsapp-connect-link`, { method: 'POST', body: { sourceContext } }),
     getSummary: (id, params = {}) => {
       const q = qs(params);
       return request(`/customers/${encodeURIComponent(id)}/summary${q ? `?${q}` : ''}`);
@@ -1295,5 +1297,34 @@ export const api = {
       request(`/admin/customer-portal/customers/${encodeURIComponent(customerId)}/revoke-sessions`, { method: 'POST', body: { reason } }),
     identifyCustomer: (token) =>
       request('/admin/customer-portal/identify', { method: 'POST', body: { token } })
+  },
+  whatsappAutomation: {
+    getSettings: () => request('/whatsapp-automation/settings'),
+    updateSettings: (payload) => request('/whatsapp-automation/settings', { method: 'PUT', body: payload }),
+    listTemplates: () => request('/whatsapp-automation/templates'),
+    saveTemplate: (payload) => request('/whatsapp-automation/templates', { method: 'POST', body: payload }),
+    verifyTemplate: (templateId) =>
+      request(`/whatsapp-automation/templates/${encodeURIComponent(templateId)}/verify`, { method: 'POST', body: {} }),
+    previewTemplate: (templateId) =>
+      request(`/whatsapp-automation/templates/${encodeURIComponent(templateId)}/preview`, { method: 'POST', body: {} }),
+    listRules: () => request('/whatsapp-automation/rules'),
+    updateRule: (eventType, payload) =>
+      request(`/whatsapp-automation/rules/${encodeURIComponent(eventType)}`, { method: 'PUT', body: payload }),
+    listOutbox: (params = {}) => {
+      const qs = new URLSearchParams();
+      if (params.page) qs.set('page', String(params.page));
+      if (params.limit) qs.set('limit', String(params.limit));
+      if (params.status && params.status !== 'ALL') qs.set('status', params.status);
+      if (params.event_type && params.event_type !== 'ALL') qs.set('eventType', params.event_type);
+      const qStr = qs.toString();
+      return request(`/whatsapp-automation/outbox${qStr ? `?${qStr}` : ''}`);
+    },
+    retryOutbox: (messageId, confirmRetry = false) =>
+      request(`/whatsapp-automation/outbox/${encodeURIComponent(messageId)}/retry`, {
+        method: 'POST',
+        body: { confirm_retry: Boolean(confirmRetry) }
+      }),
+    cancelOutbox: (messageId) =>
+      request(`/whatsapp-automation/outbox/${encodeURIComponent(messageId)}/cancel`, { method: 'POST', body: {} })
   }
 };

@@ -46,6 +46,11 @@ export function CustomerAdmin() {
   const canManageStatus = hasPermission('customer:manage_status');
   const canViewQrReg = hasPermission('customer_registration:read');
   const [adminView, setAdminView] = useState('directory');
+  const [waConnectInfo, setWaConnectInfo] = useState(null);
+  const [waConnectLoading, setWaConnectLoading] = useState(false);
+  useEffect(() => {
+    setWaConnectInfo(null);
+  }, [selectedCustomer?.id]);
   const [sourceFilter, setSourceFilter] = useState('all');
   const canManageConsent = hasPermission('customer:manage_consent');
   const canViewInvoiceDetails = hasPermission('order:read');
@@ -1201,6 +1206,46 @@ export function CustomerAdmin() {
                             </Badge>
                           )}
                         </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.35rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--color-border, #e2e8f0)' }}>
+                          <span style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+                            Customer WhatsApp Verification (No OTP)
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={waConnectLoading || !selectedCustomer.is_active}
+                            onClick={async () => {
+                              setWaConnectLoading(true);
+                              setWaConnectInfo(null);
+                              try {
+                                const res = await api.customers.getWhatsAppConnectLink(selectedCustomer.id, 'ADMIN_CRM');
+                                setWaConnectInfo(res?.data || null);
+                              } catch (err) {
+                                setWaConnectInfo({ available: false, reason: err?.message || 'Unable to generate link' });
+                              } finally {
+                                setWaConnectLoading(false);
+                              }
+                            }}
+                          >
+                            {waConnectLoading ? 'Generating...' : 'Connect WhatsApp Link'}
+                          </Button>
+                        </div>
+
+                        {waConnectInfo && (
+                          <div style={{ fontSize: '0.78rem', padding: '0.55rem', borderRadius: '6px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                            {waConnectInfo.available && waConnectInfo.wa_url ? (
+                              <>
+                                <div style={{ fontWeight: 600, color: '#065F46' }}>Customer Connect WhatsApp Link Ready</div>
+                                <div style={{ marginTop: '0.25rem', wordBreak: 'break-all' }}>
+                                  <a href={waConnectInfo.wa_url} target="_blank" rel="noopener noreferrer">{waConnectInfo.wa_url}</a>
+                                </div>
+                              </>
+                            ) : (
+                              <span className="text-muted">WhatsApp connect unavailable: {waConnectInfo.reason || 'Disabled'}</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 

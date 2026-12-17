@@ -42,6 +42,8 @@ const { createPublicQrOrderingRouter } = require('./routes/public-qr-ordering.ro
 const { createPublicCustomerPortalRouter } = require('./routes/public-customer-portal.routes');
 const { createCustomerPortalRouter } = require('./routes/customer-portal.routes');
 const { createCustomerPortalAdminRouter } = require('./routes/customer-portal-admin.routes');
+const { createWhatsappWebhookRouter } = require('./routes/whatsapp-webhook.routes');
+const { createWhatsappAutomationRouter } = require('./routes/whatsapp-automation.routes');
 const { apiRateLimiter } = require('./middleware/rate-limiter');
 const path = require('path');
 const fs = require('fs');
@@ -152,8 +154,11 @@ function createApp(options = {}) {
     next();
   });
 
-  // 3.5. Mount Payment Gateway Webhook Router BEFORE express.json()
+  // 3.5. Mount Payment & WhatsApp Webhook Routers BEFORE express.json()
   // This guarantees that raw request bytes are preserved for HMAC signature verification.
+  const whatsappWebhookRouter = createWhatsappWebhookRouter({ dbPool: options.dbPool });
+  app.use(`${config.API_PREFIX}/webhooks/whatsapp`, whatsappWebhookRouter);
+
   const webhookRouter = createWebhookRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/webhooks`, webhookRouter);
 
@@ -282,6 +287,9 @@ function createApp(options = {}) {
 
   const customerPortalAdminRouter = createCustomerPortalAdminRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/admin/customer-portal`, customerPortalAdminRouter);
+
+  const whatsappAutomationRouter = createWhatsappAutomationRouter({ dbPool: options.dbPool });
+  app.use(`${config.API_PREFIX}/whatsapp-automation`, whatsappAutomationRouter);
 
   // 1. Static dashboard UI (standalone operational dashboard)
   const dashboardPublicDir = path.join(__dirname, '../../frontend/public/dashboard');

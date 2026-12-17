@@ -2533,4 +2533,49 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(swCode.includes("url.pathname.startsWith('/api/')"));
     });
   });
+
+  describe('Suite 47: Feature 14 — Configurable WhatsApp Automation Admin UI', () => {
+    it('validates settings, Meta template schemas, and badge formatting utilities', async () => {
+      const mod = await import('../src/utils/whatsappAutomation.js');
+      assert.equal(mod.WHATSAPP_EVENT_TYPES.length, 9);
+      assert.equal(mod.validateWhatsAppSettingsInput({
+        quiet_hours_start: '22:00:00',
+        quiet_hours_end: '08:00:00',
+        max_messages_per_customer_per_day: 2,
+        max_messages_per_customer_per_week: 5,
+        max_retry_attempts: 3
+      }), null);
+      assert.ok(mod.validateWhatsAppSettingsInput({
+        quiet_hours_start: '22:00',
+        quiet_hours_end: '08:00',
+        max_messages_per_customer_per_day: 5,
+        max_messages_per_customer_per_week: 2,
+        max_retry_attempts: 3
+      }));
+      assert.equal(mod.validateWhatsAppTemplateInput({
+        meta_template_name: 'hc_welcome_v1',
+        parameter_schema: [{ name: 'first_name', maxLength: 40 }]
+      }), null);
+      assert.ok(mod.validateWhatsAppTemplateInput({
+        meta_template_name: 'INVALID-NAME',
+        parameter_schema: []
+      }));
+      assert.equal(mod.formatWhatsAppStatusBadge('DELIVERED'), 'ui-badge--success');
+    });
+
+    it('wires WhatsAppAutomationAdmin, PublicCustomerRegistrationPage, CustomerAdmin, and api.js without exposing credentials', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const waAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/WhatsAppAutomationAdmin.jsx'), 'utf8');
+      const pubRegCode = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicCustomerRegistrationPage.jsx'), 'utf8');
+      const custAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+
+      assert.ok(apiCode.includes('whatsappAutomation:') && apiCode.includes('/whatsapp-automation/outbox') && apiCode.includes('verifyTemplate:') && apiCode.includes('getWhatsAppConnectLink:'));
+      assert.ok(dashCode.includes("activeTab === 'whatsapp_automation'") && dashCode.includes("hasPermission('whatsapp:read')") && dashCode.includes('WhatsAppAutomationAdmin'));
+      assert.ok(waAdminCode.includes('Master WhatsApp Automation Switch') && waAdminCode.includes('Recipient (Masked)') && waAdminCode.includes('ZERO live sends') && waAdminCode.includes('verification_source') && waAdminCode.includes('provider_attempts'));
+      assert.ok(pubRegCode.includes('Connect WhatsApp (Optional') && pubRegCode.includes('whatsappConnect.wa_url'));
+      assert.ok(custAdminCode.includes('Connect WhatsApp Link') && custAdminCode.includes('getWhatsAppConnectLink'));
+      assert.ok(!waAdminCode.includes('WHATSAPP_ACCESS_TOKEN'));
+    });
+  });
 });

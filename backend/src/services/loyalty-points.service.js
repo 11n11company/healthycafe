@@ -12,6 +12,7 @@ const { pool } = require('../config/database');
 const { toPaise, fromPaise } = require('./report-calculations');
 const { recordAuditEventTx } = require('./audit.service');
 const { promoteDueScheduledVersionsTx } = require('./loyalty.service');
+const { enqueueWhatsappAutomationEventTx } = require('./whatsapp-automation.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_MANUAL_ADJUSTMENT_DELTA = 1000000;
@@ -461,6 +462,19 @@ async function recordPointsForSettledInvoiceTx(client, {
         balance_after: entry.balanceAfter
       }
     });
+
+    await enqueueWhatsappAutomationEventTx(client, {
+      companyId,
+      customerId,
+      eventType: 'POINTS_EARNED',
+      sourceEventRef: invoiceId,
+      sourceEntityId: entry.transactionId,
+      idempotencyKey: `POINTS:${entry.transactionId}`,
+      variables: {
+        points_earned: String(entry.pointsDelta),
+        points_balance: String(entry.balanceAfter)
+      }
+    });
   }
 
   return {
@@ -621,6 +635,27 @@ async function reconcileInvoicePointsTx(client, {
         balance_after: entry.balanceAfter
       }
     });
+
+    if (delta < 0n) {
+      try {
+        await client.query('SAVEPOINT sp_wa_points_suppress');
+        await client.query(
+          `UPDATE whatsapp_message_outbox
+           SET status = 'SUPPRESSED',
+               suppression_reason = 'SOURCE_POINTS_REVERSED',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE company_id = $1
+             AND customer_id = $2
+             AND event_type = 'POINTS_EARNED'
+             AND source_event_ref = $3
+             AND status IN ('QUEUED', 'RETRY_SCHEDULED')`,
+          [companyId, customerId, String(invoiceId)]
+        );
+        await client.query('RELEASE SAVEPOINT sp_wa_points_suppress');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT sp_wa_points_suppress').catch(() => {});
+      }
+    }
   }
 
   return {

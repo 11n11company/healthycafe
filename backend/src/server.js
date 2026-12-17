@@ -8,6 +8,7 @@ const { config } = require('./config/env');
 const { closePool } = require('./config/database');
 const { startScheduledBackups, stopScheduledBackups } = require('./services/backup.service');
 const { startLoyaltyRecoveryWorker, stopLoyaltyRecoveryWorker } = require('./services/loyalty-streak.service');
+const { startWhatsappAutomationWorkers, stopWhatsappAutomationWorkers } = require('./services/whatsapp-automation.service');
 const logger = require('./utils/logger');
 
 const PORT = config.PORT;
@@ -24,6 +25,7 @@ const server = app.listen(PORT, HOST, () => {
 
   startScheduledBackups();
   startLoyaltyRecoveryWorker();
+  startWhatsappAutomationWorkers();
 });
 
 server.on('error', (err) => {
@@ -49,6 +51,7 @@ async function handleShutdown(signal) {
   isShuttingDown = true;
   stopScheduledBackups();
   stopLoyaltyRecoveryWorker();
+  stopWhatsappAutomationWorkers();
   logger.info(`Received ${signal}. Initiating graceful shutdown...`);
 
   // Force shutdown if cleanup takes longer than 10 seconds

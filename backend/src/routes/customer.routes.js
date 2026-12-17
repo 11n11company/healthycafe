@@ -31,6 +31,7 @@ const {
 const {
   listCheckoutEligibleRewards
 } = require('../services/loyalty-redemption.service');
+const { getCustomerWhatsAppConnectLink } = require('../services/whatsapp-automation.service');
 const {
   getRegistrationSettings,
   updateRegistrationSettings,
@@ -285,6 +286,31 @@ function createCustomerRouter(dependencies = {}) {
     async (req, res, next) => {
       try {
         const data = await generateQrCodeAssets(req.tenant.companyId, req.params.qrId, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/customers/:id/whatsapp-connect-link
+  router.post(
+    '/:id/whatsapp-connect-link',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const data = await getCustomerWhatsAppConnectLink(
+          req.tenant.companyId,
+          req.user.id,
+          req.params.id,
+          req.body?.sourceContext || 'ADMIN_CRM',
+          dbPool
+        );
         return res.status(200).json({
           success: true,
           data,

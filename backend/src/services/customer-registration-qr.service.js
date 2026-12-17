@@ -13,6 +13,12 @@ const QRCode = require('qrcode');
 const { pool } = require('../config/database');
 const { normalizePhoneNumber } = require('../utils/phone');
 const { recordAuditEventTx } = require('./audit.service');
+const {
+  getPublicWhatsAppConnectAvailability,
+  buildWhatsAppConnectPayload,
+  issueWhatsAppAuthorizationTokenTx,
+  enqueueWhatsappAutomationEventTx
+} = require('./whatsapp-automation.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_REGEX = /^[A-Za-z0-9_-]{16,80}$/;
@@ -633,6 +639,11 @@ async function getPublicRegistrationConfig(rawToken, dbPool = pool) {
     };
   }
 
+  const whatsappConnect = await getPublicWhatsAppConnectAvailability(row.company_id, dbPool).catch(() => ({
+    available: false,
+    reason: 'WHATSAPP_AUTOMATION_DISABLED'
+  }));
+
   return {
     available: true,
     company_name: companyName,
@@ -642,7 +653,8 @@ async function getPublicRegistrationConfig(rawToken, dbPool = pool) {
     privacy_notice: row.privacy_notice,
     privacy_notice_version: row.privacy_notice_version,
     loyalty_consent_text: 'I agree to participate in the HealthyCafe loyalty & rewards program.',
-    whatsapp_consent_text: 'I agree to receive promotional offers and updates on WhatsApp (optional).'
+    whatsapp_consent_text: 'I agree to receive promotional offers and updates on WhatsApp (optional).',
+    whatsapp_connect: whatsappConnect
   };
 }
 
@@ -752,9 +764,12 @@ async function submitPublicCustomerRegistration(rawToken, payload = {}, dbPool =
     await client.query('SELECT pg_advisory_xact_lock($1)', [lockKey]);
 
     const existingCust = await client.query(
-      `SELECT id FROM customers WHERE company_id = $1 AND phone_e164 = $2 LIMIT 1 FOR UPDATE`,
+      `SELECT id, is_active FROM customers WHERE company_id = $1 AND phone_e164 = $2 LIMIT 1 FOR UPDATE`,
       [qr.company_id, phoneE164]
     );
+
+    let targetCustomerId = existingCust.rows[0]?.id || null;
+    let targetCustomerActive = existingCust.rows[0]?.is_active === true;
 
     if (existingCust.rows.length === 0) {
       const custIns = await client.query(
@@ -770,6 +785,8 @@ async function submitPublicCustomerRegistration(rawToken, payload = {}, dbPool =
         [qr.company_id, fullName, phoneE164, loyaltyConsent, whatsappConsent]
       );
       const newCustomerId = custIns.rows[0].id;
+      targetCustomerId = newCustomerId;
+      targetCustomerActive = true;
 
       await client.query(
         `INSERT INTO customer_consents (
@@ -803,12 +820,53 @@ async function submitPublicCustomerRegistration(rawToken, payload = {}, dbPool =
           phone_verification_status: 'UNVERIFIED'
         }
       });
+
+      await enqueueWhatsappAutomationEventTx(client, {
+        companyId: qr.company_id,
+        customerId: newCustomerId,
+        eventType: 'CUSTOMER_WELCOME',
+        sourceEventRef: 'QR_REGISTRATION',
+        sourceEntityId: newCustomerId,
+        idempotencyKey: `WELCOME:${newCustomerId}`
+      });
+    }
+
+    // Optional OTP-free Connect WhatsApp correlation token (non-enumerating: identical payload shape for any submission)
+    let whatsappConnect = { available: false, reason: 'WHATSAPP_AUTOMATION_DISABLED' };
+    try {
+      const [waSetRes, compRes] = await Promise.all([
+        client.query(`SELECT * FROM whatsapp_automation_settings WHERE company_id = $1`, [qr.company_id]),
+        client.query(`SELECT trade_name, legal_name FROM companies WHERE id = $1`, [qr.company_id])
+      ]);
+      const waSettings = waSetRes.rows[0] || null;
+      const cafeName = compRes.rows[0]?.trade_name || compRes.rows[0]?.legal_name || 'HealthyCafe';
+      const baseCheck = buildWhatsAppConnectPayload(waSettings, cafeName, null, null);
+      if (baseCheck.available) {
+        if (targetCustomerId && targetCustomerActive) {
+          const issued = await issueWhatsAppAuthorizationTokenTx(client, {
+            companyId: qr.company_id,
+            customerId: targetCustomerId,
+            phoneE164,
+            sourceContext: 'QR_REGISTRATION'
+          });
+          whatsappConnect = buildWhatsAppConnectPayload(waSettings, cafeName, issued.rawToken, issued.expiresAt);
+        } else {
+          // Neutral opaque URL for inactive numbers so public response never leaks account status
+          const decoyToken = `wa_${crypto.randomBytes(18).toString('base64url')}`;
+          whatsappConnect = buildWhatsAppConnectPayload(waSettings, cafeName, decoyToken, new Date(Date.now() + 30 * 60000));
+        }
+      } else {
+        whatsappConnect = baseCheck;
+      }
+    } catch {
+      whatsappConnect = { available: false, reason: 'WHATSAPP_CONNECT_UNAVAILABLE' };
     }
 
     await client.query('COMMIT');
     return {
       accepted: true,
-      message: NEUTRAL_CONFIRMATION_MESSAGE
+      message: NEUTRAL_CONFIRMATION_MESSAGE,
+      whatsapp_connect: whatsappConnect
     };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

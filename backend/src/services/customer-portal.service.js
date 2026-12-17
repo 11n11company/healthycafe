@@ -8,6 +8,10 @@ const { getCustomerLoyaltyOverview, listCustomerLoyaltyTransactions } = require(
 const { getCustomerStreakStatus } = require('./loyalty-streak.service');
 const { listCustomerRewards } = require('./loyalty-rewards.service');
 const { getCustomerSummary, listCustomerPurchases, listCustomerActivity } = require('./customer-activity.service');
+const {
+  enqueueWhatsappAutomationEventTx,
+  suppressPendingWhatsappForCustomerTx
+} = require('./whatsapp-automation.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_REGEX = /^[A-Za-z0-9_-]{16,128}$/;
@@ -1217,6 +1221,15 @@ async function completeVerifiedPortalRegistration(rawToken, payload = {}, dbPool
       userAgent: auditContext.userAgent || null
     });
 
+    await enqueueWhatsappAutomationEventTx(client, {
+      companyId: ctx.companyId,
+      customerId,
+      eventType: 'CUSTOMER_WELCOME',
+      sourceEventRef: 'LOYALTY_PORTAL',
+      sourceEntityId: customerId,
+      idempotencyKey: `WELCOME:${customerId}`
+    });
+
     await client.query('COMMIT');
     return {
       status: 'AUTHENTICATED',
@@ -1600,6 +1613,13 @@ async function updateCustomerPortalProfile(authCtx, payload = {}, dbPool = pool,
          )`,
         [crypto.randomUUID(), authCtx.companyId, authCtx.customerId, granted, noticeVersion]
       );
+      if (!granted) {
+        await suppressPendingWhatsappForCustomerTx(client, {
+          companyId: authCtx.companyId,
+          customerId: authCtx.customerId,
+          reason: 'PORTAL_WHATSAPP_CONSENT_WITHDRAWN'
+        });
+      }
     }
 
     await recordAuditEventTx(client, {
