@@ -2441,6 +2441,8 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(appCode.includes('extractDigitalMenuTokenFromPath') && appCode.includes('PublicDigitalMenuPage'));
       assert.ok(adminDashCode.includes('DigitalMenuAdmin') && adminDashCode.includes("hasPermission('digital_menu:read')"));
       assert.ok(menuAdminCode.includes("hasPermission('digital_menu:configure')") && menuAdminCode.includes("hasPermission('digital_menu:manage_qr')"));
+      assert.ok(menuAdminCode.includes('api.tables.list()') && !menuAdminCode.includes('getFloor'), 'DigitalMenuAdmin must call api.tables.list()');
+      assert.ok(menuAdminCode.includes('t.tableNumber ?? t.table_number'), 'DigitalMenuAdmin must map tableNumber from GET /tables');
       assert.ok(menuAdminCode.includes('Scan to view our menu') && menuAdminCode.includes('Preview Menu'));
       assert.ok(pubMenuCode.includes('Menu Unavailable') && pubMenuCode.includes('Sold Out') && pubMenuCode.includes('No Image'));
       assert.ok(!pubMenuCode.includes('Add to Cart') && !pubMenuCode.includes('Place Order') && !pubMenuCode.includes('Pay Now'));

@@ -72,7 +72,7 @@ export function DigitalMenuAdmin() {
       const [catRes, qrRes, tblRes, ordSetRes] = await Promise.all([
         api.digitalMenu.getCatalog(),
         api.digitalMenu.listQrCodes(),
-        api.tables?.getFloor ? api.tables.getFloor().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        api.tables?.list ? api.tables.list().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
         canReadOrdering ? api.qrOrdering.getSettings().catch(() => null) : Promise.resolve(null)
       ]);
       const catPayload = catRes?.data || catRes;
@@ -82,7 +82,7 @@ export function DigitalMenuAdmin() {
       setProducts(catPayload?.products || []);
       setQrCodes((qrRes?.data || qrRes)?.items || []);
       const tblList = Array.isArray(tblRes?.data) ? tblRes.data : (tblRes?.data?.tables || []);
-      setTables(tblList.filter((t) => t.is_active !== false));
+      setTables(tblList.filter((t) => t.is_active !== false && t.isActive !== false));
     } catch (err) {
       setError(err?.message || 'Failed to load digital menu configuration.');
     } finally {
@@ -658,11 +658,14 @@ export function DigitalMenuAdmin() {
                 style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1' }}
               >
                 <option value="">Select Table...</option>
-                {tables.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name ? `${t.name} (Table ${t.table_number})` : `Table ${t.table_number}`}
-                  </option>
-                ))}
+                {tables.map((t) => {
+                  const tblNum = t.tableNumber ?? t.table_number;
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {t.name ? `${t.name} (Table ${tblNum})` : `Table ${tblNum}`}
+                    </option>
+                  );
+                })}
               </select>
             )}
 
