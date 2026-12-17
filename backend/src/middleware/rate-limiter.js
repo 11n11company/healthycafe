@@ -278,6 +278,43 @@ function createPublicRegistrationRateLimiter(options = {}) {
   });
 }
 
+/**
+ * Public digital menu rate limiter.
+ * Keys by (IP, validTokenOrInvalidBucket) so malformed tokens cannot cause unbounded memory growth.
+ */
+function createPublicDigitalMenuRateLimiter(options = {}) {
+  const { multiInstance: _multiInstance, ...rateLimitOptions } = options;
+  const windowMs = rateLimitOptions.windowMs || 5 * 60 * 1000;
+  const max = rateLimitOptions.max || (process.env.NODE_ENV === 'test' ? 10000 : 120);
+  const store = resolveOptionalStore(options);
+
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    ...(store ? { store } : {}),
+    validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
+    keyGenerator: (req) => {
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+      const rawToken = String(req.params?.token || '');
+      const tokenBucket = /^[A-Za-z0-9_-]{16,80}$/.test(rawToken) ? rawToken.slice(0, 32) : 'invalid';
+      return `pub-menu:${ip}:${tokenBucket}`;
+    },
+    handler: (req, res) => {
+      res.status(429).json({
+        success: false,
+        error: {
+          code: 'TOO_MANY_REQUESTS',
+          message: 'Too many menu requests. Please wait a moment and try again.'
+        },
+        meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+      });
+    },
+    ...rateLimitOptions
+  });
+}
+
 module.exports = {
   createLoginRateLimiter,
   loginRateLimiter: defaultLoginRateLimiter,
@@ -289,5 +326,6 @@ module.exports = {
   mediaUploadRateLimiter: defaultMediaUploadRateLimiter,
   createCustomerLookupRateLimiter,
   customerLookupRateLimiter: defaultCustomerLookupRateLimiter,
-  createPublicRegistrationRateLimiter
+  createPublicRegistrationRateLimiter,
+  createPublicDigitalMenuRateLimiter
 };

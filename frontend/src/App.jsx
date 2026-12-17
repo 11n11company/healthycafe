@@ -15,6 +15,8 @@ import { PublicCustomerRegistrationPage } from './components/public/PublicCustom
 import { parsePublicRegistrationToken } from './utils/publicRegistration';
 import { PublicGroupCheckinPage } from './components/public/PublicGroupCheckinPage';
 import { extractGroupCheckinTokenFromPath } from './utils/groupCheckin';
+import { PublicDigitalMenuPage } from './components/public/PublicDigitalMenuPage';
+import { extractDigitalMenuTokenFromPath } from './utils/digitalMenu';
 
 const AdminDashboard = React.lazy(() =>
   import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
@@ -268,6 +270,14 @@ export function App() {
 
   if (groupCheckinToken) {
     return <PublicGroupCheckinPage publicToken={groupCheckinToken} />;
+  }
+
+  const digitalMenuToken = typeof window !== 'undefined'
+    ? extractDigitalMenuTokenFromPath(window.location.pathname)
+    : null;
+
+  if (digitalMenuToken) {
+    return <PublicDigitalMenuPage publicToken={digitalMenuToken} />;
   }
 
   return (

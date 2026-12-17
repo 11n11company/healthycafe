@@ -35,6 +35,8 @@ const { createLoyaltyRouter } = require('./routes/loyalty.routes');
 const { createPublicRegistrationRouter } = require('./routes/public-registration.routes');
 const { createGroupCheckinRouter } = require('./routes/group-checkin.routes');
 const { createPublicGroupCheckinRouter } = require('./routes/public-group-checkin.routes');
+const { createDigitalMenuRouter } = require('./routes/digital-menu.routes');
+const { createPublicDigitalMenuRouter } = require('./routes/public-digital-menu.routes');
 const { apiRateLimiter } = require('./middleware/rate-limiter');
 const path = require('path');
 const fs = require('fs');
@@ -163,6 +165,12 @@ function createApp(options = {}) {
   });
   app.use(`${config.API_PREFIX}/public/group-checkins`, apiRateLimiter, publicGroupCheckinRouter);
 
+  const publicDigitalMenuRouter = createPublicDigitalMenuRouter({
+    dbPool: options.dbPool,
+    rateLimiter: options.publicDigitalMenuRateLimiter
+  });
+  app.use(`${config.API_PREFIX}/public/digital-menu`, apiRateLimiter, publicDigitalMenuRouter);
+
   // 4. Request payload parsing with safe size limits (100kb limit prevents DoS payload attacks)
   app.use(express.json({ limit: '100kb' }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
@@ -244,6 +252,9 @@ function createApp(options = {}) {
 
   const groupCheckinRouter = createGroupCheckinRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/group-checkins`, groupCheckinRouter);
+
+  const digitalMenuRouter = createDigitalMenuRouter({ dbPool: options.dbPool });
+  app.use(`${config.API_PREFIX}/digital-menu`, digitalMenuRouter);
 
   // 1. Static dashboard UI (standalone operational dashboard)
   const dashboardPublicDir = path.join(__dirname, '../../frontend/public/dashboard');

@@ -2402,4 +2402,48 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(crmCode.includes('GROUP_PARTICIPATION') && crmCode.includes('Group Participation'));
     });
   });
+
+  describe('Suite 44: Feature 11 — Administrator-Managed QR Digital Menu UI', () => {
+    it('44.1 digitalMenu helpers validate tokens, settings, accent colors, price formatting, and product filtering', async () => {
+      const {
+        extractDigitalMenuTokenFromPath,
+        isValidDigitalMenuToken,
+        validateDigitalMenuSettings,
+        filterPublicMenuProducts,
+        formatMenuPrice
+      } = await import('../src/utils/digitalMenu.js');
+
+      assert.strictEqual(extractDigitalMenuTokenFromPath('/menu/MenuToken12345678'), 'MenuToken12345678');
+      assert.strictEqual(isValidDigitalMenuToken('MenuToken12345678'), true);
+      assert.strictEqual(isValidDigitalMenuToken('bad'), false);
+
+      assert.strictEqual(validateDigitalMenuSettings({ menu_title: 'A', welcome_message: 'Ok', accent_color: '#065F46' }).valid, false);
+      assert.strictEqual(validateDigitalMenuSettings({ menu_title: 'Our Menu', welcome_message: 'Welcome', accent_color: 'red' }).valid, false);
+      assert.strictEqual(validateDigitalMenuSettings({ menu_title: 'Our Menu', welcome_message: 'Welcome', accent_color: '#065F46' }).valid, true);
+
+      const sample = [
+        { id: 'p1', category_id: 'c1', name: 'Quinoa Salad', description: 'Fresh greens' },
+        { id: 'p2', category_id: 'c2', name: 'Cold Brew', description: 'Iced coffee' }
+      ];
+      assert.strictEqual(filterPublicMenuProducts(sample, { categoryId: 'c1' }).length, 1);
+      assert.strictEqual(filterPublicMenuProducts(sample, { searchQuery: 'coffee' }).length, 1);
+      assert.strictEqual(formatMenuPrice('118.00'), '₹118.00');
+    });
+
+    it('44.2 api.js, App.jsx, AdminDashboard, DigitalMenuAdmin, and PublicDigitalMenuPage wire Feature 11 without cart/checkout', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const adminDashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const menuAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/DigitalMenuAdmin.jsx'), 'utf8');
+      const pubMenuCode = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicDigitalMenuPage.jsx'), 'utf8');
+
+      assert.ok(apiCode.includes('digitalMenu:') && apiCode.includes('publicDigitalMenu:'));
+      assert.ok(appCode.includes('extractDigitalMenuTokenFromPath') && appCode.includes('PublicDigitalMenuPage'));
+      assert.ok(adminDashCode.includes('DigitalMenuAdmin') && adminDashCode.includes("hasPermission('digital_menu:read')"));
+      assert.ok(menuAdminCode.includes("hasPermission('digital_menu:configure')") && menuAdminCode.includes("hasPermission('digital_menu:manage_qr')"));
+      assert.ok(menuAdminCode.includes('Scan to view our menu') && menuAdminCode.includes('Preview Menu'));
+      assert.ok(pubMenuCode.includes('Menu Unavailable') && pubMenuCode.includes('Sold Out') && pubMenuCode.includes('No Image'));
+      assert.ok(!pubMenuCode.includes('Add to Cart') && !pubMenuCode.includes('Place Order') && !pubMenuCode.includes('Pay Now'));
+    });
+  });
 });

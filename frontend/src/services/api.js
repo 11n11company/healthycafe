@@ -1166,5 +1166,23 @@ export const api = {
     getConfig: (token) => request(`/public/group-checkins/${encodeURIComponent(token)}`),
     submitClaim: (token, payload) =>
       request(`/public/group-checkins/${encodeURIComponent(token)}/claims`, { method: 'POST', body: payload })
+  },
+  digitalMenu: {
+    getSettings: () => request('/digital-menu/settings'),
+    updateSettings: (payload) => request('/digital-menu/settings', { method: 'PATCH', body: payload }),
+    getCatalog: () => request('/digital-menu/catalog'),
+    saveCatalog: (payload) => request('/digital-menu/catalog', { method: 'PUT', body: payload }),
+    getPreview: () => request('/digital-menu/preview'),
+    listQrCodes: () => request('/digital-menu/qr-codes'),
+    createQr: (payload) => request('/digital-menu/qr-codes', { method: 'POST', body: payload }),
+    toggleQrStatus: (id, isActive) =>
+      request(`/digital-menu/qr-codes/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: { isActive } }),
+    rotateQr: (id) =>
+      request(`/digital-menu/qr-codes/${encodeURIComponent(id)}/rotate`, { method: 'POST' }),
+    downloadQr: (id) =>
+      request(`/digital-menu/qr-codes/${encodeURIComponent(id)}/download`)
+  },
+  publicDigitalMenu: {
+    getMenu: (token) => request(`/public/digital-menu/${encodeURIComponent(token)}`)
   }
 };
