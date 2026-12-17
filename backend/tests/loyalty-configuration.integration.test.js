@@ -725,6 +725,8 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
       .replace(/^\s*BEGIN;\s*/i, '')
       .replace(/\s*COMMIT;\s*$/i, '');
 
+    const down052Sql = readMig('052_create_customer_loyalty_portal.down.sql');
+    const up052Sql = readMig('052_create_customer_loyalty_portal.up.sql');
     const down051Sql = readMig('051_create_qr_self_ordering.down.sql');
     const up051Sql = readMig('051_create_qr_self_ordering.up.sql');
     const down050Sql = readMig('050_create_digital_menu.down.sql');
@@ -745,6 +747,7 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query(down052Sql);
       await client.query(down051Sql);
       await client.query(down050Sql);
       await client.query(down049Sql);
@@ -767,6 +770,7 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
       await client.query(up049Sql);
       await client.query(up050Sql);
       await client.query(up051Sql);
+      await client.query(up052Sql);
 
       const tblBack = await client.query(
         `SELECT 1 FROM information_schema.tables WHERE table_name IN ('loyalty_programs', 'loyalty_program_versions', 'loyalty_settings')`

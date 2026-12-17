@@ -183,6 +183,36 @@ export function CheckoutModal({
 
   const handleCustomerLookup = async (overridePhone = null) => {
     const raw = overridePhone !== null ? overridePhone : custState.phoneInput;
+    if (typeof raw === 'string' && raw.trim().startsWith('HCID:')) {
+      const seq = ++lookupSeqRef.current;
+      dispatchCustomer({ type: 'LOOKUP_START', seq });
+      try {
+        const res = await api.customerPortalAdmin.identifyCustomer(raw.trim());
+        const found = res?.data?.customer;
+        if (!found || !found.id) {
+          dispatchCustomer({ type: 'LOOKUP_NOT_FOUND', seq });
+          return;
+        }
+        dispatchCustomer({
+          type: 'LOOKUP_FOUND_ACTIVE',
+          seq,
+          customer: {
+            id: found.id,
+            full_name: found.name,
+            phone_masked: found.phone_masked,
+            is_active: true
+          }
+        });
+      } catch (err) {
+        dispatchCustomer({
+          type: 'LOOKUP_ERROR',
+          seq,
+          message: err?.message || 'Customer ID QR token is invalid or expired.'
+        });
+      }
+      return;
+    }
+
     const validation = validateCheckoutPhoneInput(raw);
     if (!validation.valid) {
       lookupSeqRef.current += 1;

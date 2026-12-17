@@ -2503,4 +2503,34 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(bannerCode.includes('View &amp; Accept Table Orders'));
     });
   });
+
+  describe('Suite 46: Feature 13 — Secure Customer Loyalty Portal UI', () => {
+    it('supports portal token extraction, OTP validation, streak progress, and settings validation', async () => {
+      const mod = await import('../src/utils/customerPortal.js');
+      assert.equal(mod.extractCustomerPortalTokenFromPath('/loyalty/AbCdEf1234567890_xyz'), 'AbCdEf1234567890_xyz');
+      assert.equal(mod.extractCustomerPortalTokenFromPath('/menu/AbCdEf1234567890_xyz'), null);
+      assert.equal(mod.isValidOtpCode('123456'), true);
+      assert.equal(mod.isValidOtpCode('12ab56'), false);
+      assert.equal(mod.computeStreakProgressPercent(3, 5), 60);
+      assert.equal(mod.validatePortalSettingsPayload({ portal_title: 'Club', accent_color: '#065F46' }).valid, true);
+      assert.equal(mod.validatePortalSettingsPayload({ portal_title: '', accent_color: '#065F46' }).valid, false);
+    });
+
+    it('wires public loyalty portal, admin portal config, checkout ID QR lookup, and keeps SW network-only for /api/', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const portalCode = fs.readFileSync(path.join(__dirname, '../src/components/public/CustomerPortalPage.jsx'), 'utf8');
+      const portalAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerPortalAdmin.jsx'), 'utf8');
+      const checkoutCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/CheckoutModal.jsx'), 'utf8');
+      const swCode = fs.readFileSync(path.join(__dirname, '../public/sw.js'), 'utf8');
+
+      assert.ok(apiCode.includes('publicCustomerPortal:') && apiCode.includes('customerPortal:') && apiCode.includes('restoreSession:') && apiCode.includes('getRewards:') && apiCode.includes('customerPortalAdmin:'));
+      assert.ok(!portalCode.includes('localStorage.'));
+      assert.ok(portalCode.includes('restoreSession') && portalCode.includes('authGenerationRef'));
+      assert.ok(appCode.includes('extractCustomerPortalTokenFromPath') && appCode.includes('CustomerPortalPage'));
+      assert.ok(portalAdminCode.includes('Customer Loyalty Portal') && portalAdminCode.includes('OTP Provider:'));
+      assert.ok(checkoutCode.includes('HCID:') && checkoutCode.includes('identifyCustomer'));
+      assert.ok(swCode.includes("url.pathname.startsWith('/api/')"));
+    });
+  });
 });

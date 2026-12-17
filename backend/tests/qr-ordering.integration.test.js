@@ -248,6 +248,10 @@ describe('Feature 12 — Secure QR Self-Ordering Integration Tests', () => {
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
+    const targetIds = [companyId, otherCompanyId].filter(Boolean);
+    if (targetIds.length > 0) {
+      await pool.query('DELETE FROM qr_customer_orders WHERE company_id = ANY($1::uuid[])', [targetIds]).catch(() => {});
+    }
     await closePool();
   });
 
@@ -626,13 +630,33 @@ describe('Feature 12 — Secure QR Self-Ordering Integration Tests', () => {
   });
 
   it('10. Enforces Migration 051 fail-closed rollback guard (even on CANCELLED previously-accepted orders) and clean down/up when empty', async () => {
-    const migrateScript = path.resolve(__dirname, '../../database/migrate.js');
-    // Fail-closed while historical accepted/billed/cancelled-after-accept QR orders exist
-    assert.throws(() => execFileSync('node', [migrateScript, 'down', '1'], { stdio: 'pipe' }));
+    const fs = require('fs');
+    const readMig = (f) => fs.readFileSync(path.join(__dirname, `../../database/migrations/${f}`), 'utf8')
+      .replace(/^\s*BEGIN;\s*/i, '').replace(/\s*COMMIT;\s*$/i, '');
 
-    // Clean up test QR orders, then verify clean rollback & reapply
-    await pool.query(`DELETE FROM qr_customer_orders`);
-    execFileSync('node', [migrateScript, 'down', '1'], { stdio: 'pipe' });
-    execFileSync('node', [migrateScript, 'up'], { stdio: 'pipe' });
+    const c1 = await pool.connect();
+    try {
+      await c1.query('BEGIN');
+      await c1.query(readMig('052_create_customer_loyalty_portal.down.sql'));
+      await assert.rejects(() => c1.query(readMig('051_create_qr_self_ordering.down.sql')), /Cannot roll back Migration 051/);
+      await c1.query('ROLLBACK');
+    } finally {
+      c1.release();
+    }
+
+    const c2 = await pool.connect();
+    try {
+      await c2.query('BEGIN');
+      await c2.query(`DELETE FROM qr_customer_orders`);
+      await c2.query(readMig('052_create_customer_loyalty_portal.down.sql'));
+      await c2.query(readMig('051_create_qr_self_ordering.down.sql'));
+      const gone = await c2.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'qr_customer_orders'`);
+      assert.equal(gone.rows.length, 0);
+      await c2.query(readMig('051_create_qr_self_ordering.up.sql'));
+      await c2.query(readMig('052_create_customer_loyalty_portal.up.sql'));
+      await c2.query('ROLLBACK');
+    } finally {
+      c2.release();
+    }
   });
 });

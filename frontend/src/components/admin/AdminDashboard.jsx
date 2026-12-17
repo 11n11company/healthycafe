@@ -8,6 +8,7 @@ import { UserAdmin } from './UserAdmin';
 import { CustomerAdmin } from './CustomerAdmin';
 import { LoyaltyAdmin } from './LoyaltyAdmin';
 import { DigitalMenuAdmin } from './DigitalMenuAdmin';
+import { CustomerPortalAdmin } from './CustomerPortalAdmin';
 import { InventoryAdmin } from './InventoryAdmin';
 import { PrinterAgentAdmin } from './PrinterAgentAdmin';
 import { TableGrid } from '../tables/TableGrid';
@@ -80,7 +81,8 @@ const PAGE_META = {
   refunds: { title: 'Refunds', desc: 'Refunded and voided invoices.' },
   customers: { title: 'Customers', desc: 'Customer CRM profiles, mobile identities, and consents.' },
   loyalty: { title: 'Loyalty & Rewards', desc: 'Configure streak duration, minimum spend, reward product, and points.' },
-  digital_menu: { title: 'Digital Menu', desc: 'Configure public QR digital menu visibility, branding, and table QR codes.' }
+  digital_menu: { title: 'Digital Menu', desc: 'Configure public QR digital menu visibility, branding, and table QR codes.' },
+  customer_portal: { title: 'Customer Portal', desc: 'Configure verified mobile loyalty portal, visibility, and entry QR codes.' }
 };
 
 export function AdminDashboard({ onOpenSwitchCashier }) {
@@ -766,6 +768,17 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
               >
                 <span className="saas-nav-icon"><QrCode className="ui-icon" aria-hidden="true" /></span>
                 <span className="saas-nav-text">Digital Menu</span>
+              </button>
+            )}
+
+            {hasPermission('customer_portal:read') && (
+              <button
+                type="button"
+                className={`saas-nav-item ${activeTab === 'customer_portal' ? 'active' : ''}`}
+                onClick={() => handleSelectTab('customer_portal')}
+              >
+                <span className="saas-nav-icon"><QrCode className="ui-icon" aria-hidden="true" /></span>
+                <span className="saas-nav-text">Customer Portal</span>
               </button>
             )}
 
@@ -2078,6 +2091,7 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
           {activeTab === 'customers' && hasPermission('customer:read') && <CustomerAdmin />}
           {activeTab === 'loyalty' && hasPermission('loyalty:read') && <LoyaltyAdmin />}
           {activeTab === 'digital_menu' && hasPermission('digital_menu:read') && <DigitalMenuAdmin />}
+          {activeTab === 'customer_portal' && hasPermission('customer_portal:read') && <CustomerPortalAdmin />}
           {activeTab === 'devices' && <PrinterAgentAdmin />}
           {activeTab === 'reports' && (
             <ReportsScreen

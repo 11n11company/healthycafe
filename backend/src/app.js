@@ -39,6 +39,9 @@ const { createDigitalMenuRouter } = require('./routes/digital-menu.routes');
 const { createPublicDigitalMenuRouter } = require('./routes/public-digital-menu.routes');
 const { createQrOrderingRouter } = require('./routes/qr-ordering.routes');
 const { createPublicQrOrderingRouter } = require('./routes/public-qr-ordering.routes');
+const { createPublicCustomerPortalRouter } = require('./routes/public-customer-portal.routes');
+const { createCustomerPortalRouter } = require('./routes/customer-portal.routes');
+const { createCustomerPortalAdminRouter } = require('./routes/customer-portal-admin.routes');
 const { apiRateLimiter } = require('./middleware/rate-limiter');
 const path = require('path');
 const fs = require('fs');
@@ -106,7 +109,8 @@ function createApp(options = {}) {
       'Authorization',
       'X-Requested-With',
       'X-Request-Id',
-      'X-Idempotency-Key'
+      'X-Idempotency-Key',
+      'X-Customer-CSRF'
     ],
     optionsSuccessStatus: 204,
     ...(options.corsConfig || {})
@@ -178,6 +182,12 @@ function createApp(options = {}) {
     rateLimiter: options.publicQrOrderingRateLimiter || options.publicDigitalMenuRateLimiter
   });
   app.use(`${config.API_PREFIX}/public/qr-orders`, apiRateLimiter, publicQrOrderingRouter);
+
+  const publicCustomerPortalRouter = createPublicCustomerPortalRouter({
+    dbPool: options.dbPool,
+    rateLimiter: options.publicCustomerPortalRateLimiter || options.publicRegistrationRateLimiter
+  });
+  app.use(`${config.API_PREFIX}/public/customer-portal`, apiRateLimiter, publicCustomerPortalRouter);
 
   // 4. Request payload parsing with safe size limits (100kb limit prevents DoS payload attacks)
   app.use(express.json({ limit: '100kb' }));
@@ -266,6 +276,12 @@ function createApp(options = {}) {
 
   const qrOrderingRouter = createQrOrderingRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/qr-ordering`, qrOrderingRouter);
+
+  const customerPortalRouter = createCustomerPortalRouter({ dbPool: options.dbPool });
+  app.use(`${config.API_PREFIX}/customer-portal`, customerPortalRouter);
+
+  const customerPortalAdminRouter = createCustomerPortalAdminRouter({ dbPool: options.dbPool });
+  app.use(`${config.API_PREFIX}/admin/customer-portal`, customerPortalAdminRouter);
 
   // 1. Static dashboard UI (standalone operational dashboard)
   const dashboardPublicDir = path.join(__dirname, '../../frontend/public/dashboard');

@@ -19,6 +19,8 @@ import { PublicGroupCheckinPage } from './components/public/PublicGroupCheckinPa
 import { extractGroupCheckinTokenFromPath } from './utils/groupCheckin';
 import { PublicDigitalMenuPage } from './components/public/PublicDigitalMenuPage';
 import { extractDigitalMenuTokenFromPath } from './utils/digitalMenu';
+import { CustomerPortalPage } from './components/public/CustomerPortalPage';
+import { extractCustomerPortalTokenFromPath } from './utils/customerPortal';
 
 const AdminDashboard = React.lazy(() =>
   import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
@@ -308,6 +310,14 @@ export function App() {
 
   if (digitalMenuToken) {
     return <PublicDigitalMenuPage publicToken={digitalMenuToken} />;
+  }
+
+  const customerPortalToken = typeof window !== 'undefined'
+    ? extractCustomerPortalTokenFromPath(window.location.pathname)
+    : null;
+
+  if (customerPortalToken) {
+    return <CustomerPortalPage publicToken={customerPortalToken} />;
   }
 
   return (

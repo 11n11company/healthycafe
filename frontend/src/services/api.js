@@ -1211,5 +1211,89 @@ export const api = {
       request(`/qr-ordering/orders/${encodeURIComponent(orderId)}/status`, { method: 'PATCH', body: { status } }),
     cancelOrder: (orderId, reason) =>
       request(`/qr-ordering/orders/${encodeURIComponent(orderId)}/cancel`, { method: 'POST', body: { reason } })
+  },
+  publicCustomerPortal: {
+    getEntry: (publicToken) =>
+      fetch(`${API_BASE}/public/customer-portal/${encodeURIComponent(publicToken)}`, {
+        method: 'GET',
+        credentials: 'include'
+      }).then(async (r) => {
+        const json = await r.json().catch(() => ({}));
+        if (!r.ok) throw Object.assign(new Error(json?.error?.message || 'Portal unavailable'), { status: r.status, code: json?.error?.code, details: json?.error?.details });
+        return json;
+      }),
+    requestOtp: (publicToken, payload) =>
+      fetch(`${API_BASE}/public/customer-portal/${encodeURIComponent(publicToken)}/auth/request`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(async (r) => {
+        const json = await r.json().catch(() => ({}));
+        if (!r.ok) throw Object.assign(new Error(json?.error?.message || 'OTP request failed'), { status: r.status, code: json?.error?.code, details: json?.error?.details });
+        return json;
+      }),
+    verifyOtp: (publicToken, payload) =>
+      fetch(`${API_BASE}/public/customer-portal/${encodeURIComponent(publicToken)}/auth/verify`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(async (r) => {
+        const json = await r.json().catch(() => ({}));
+        if (!r.ok) throw Object.assign(new Error(json?.error?.message || 'Verification failed'), { status: r.status, code: json?.error?.code, details: json?.error?.details });
+        return json;
+      }),
+    completeRegistration: (publicToken, payload) =>
+      fetch(`${API_BASE}/public/customer-portal/${encodeURIComponent(publicToken)}/auth/register`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(async (r) => {
+        const json = await r.json().catch(() => ({}));
+        if (!r.ok) throw Object.assign(new Error(json?.error?.message || 'Registration failed'), { status: r.status, code: json?.error?.code, details: json?.error?.details });
+        return json;
+      })
+  },
+  customerPortal: {
+    _request: async (path, { method = 'GET', body = undefined, csrfToken = '' } = {}) => {
+      const headers = {};
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      if (csrfToken) headers['X-Customer-CSRF'] = csrfToken;
+      const res = await fetch(`${API_BASE}/customer-portal${path}`, {
+        method,
+        credentials: 'include',
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw Object.assign(new Error(json?.error?.message || 'Portal request failed'), { status: res.status, code: json?.error?.code });
+      return json;
+    },
+    restoreSession: () => api.customerPortal._request('/me/session'),
+    getDashboard: () => api.customerPortal._request('/me/dashboard'),
+    getRewards: (params = {}) => api.customerPortal._request(`/me/rewards${qs(params) ? `?${qs(params)}` : ''}`),
+    getPoints: (params = {}) => api.customerPortal._request(`/me/points${qs(params) ? `?${qs(params)}` : ''}`),
+    getActivity: (params = {}) => api.customerPortal._request(`/me/activity${qs(params) ? `?${qs(params)}` : ''}`),
+    updateProfile: (payload, csrfToken) => api.customerPortal._request('/me/profile', { method: 'PATCH', body: payload, csrfToken }),
+    issueIdentificationToken: (csrfToken) => api.customerPortal._request('/me/identification-token', { method: 'POST', body: {}, csrfToken }),
+    logout: (csrfToken) => api.customerPortal._request('/me/logout', { method: 'POST', body: {}, csrfToken })
+  },
+  customerPortalAdmin: {
+    getSettings: () => request('/admin/customer-portal/settings'),
+    updateSettings: (payload) => request('/admin/customer-portal/settings', { method: 'PUT', body: payload }),
+    listQrCodes: () => request('/admin/customer-portal/qr-codes'),
+    createQr: (payload) => request('/admin/customer-portal/qr-codes', { method: 'POST', body: payload }),
+    toggleQrStatus: (qrId, isActive) =>
+      request(`/admin/customer-portal/qr-codes/${encodeURIComponent(qrId)}/status`, { method: 'PATCH', body: { isActive } }),
+    rotateQr: (qrId) =>
+      request(`/admin/customer-portal/qr-codes/${encodeURIComponent(qrId)}/rotate`, { method: 'POST' }),
+    downloadQr: (qrId) =>
+      request(`/admin/customer-portal/qr-codes/${encodeURIComponent(qrId)}/download`),
+    revokeCustomerSessions: (customerId, reason) =>
+      request(`/admin/customer-portal/customers/${encodeURIComponent(customerId)}/revoke-sessions`, { method: 'POST', body: { reason } }),
+    identifyCustomer: (token) =>
+      request('/admin/customer-portal/identify', { method: 'POST', body: { token } })
   }
 };

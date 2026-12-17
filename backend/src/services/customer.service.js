@@ -393,20 +393,51 @@ async function updateCustomer(companyId, userId, customerId, payload = {}, dbPoo
   }
 
   const email = hasEmail ? validateOptionalEmail(payload.email) : existing.email;
+  const phoneChanged = existing.phone_e164 !== phoneE164;
 
+  const client = await dbPool.connect();
   try {
-    const updateRes = await dbPool.query(
+    await client.query('BEGIN');
+    const updateRes = await client.query(
       `UPDATE customers
        SET full_name = $1,
            phone_e164 = $2,
            email = $3,
+           phone_verification_status = CASE WHEN $7 THEN 'UNVERIFIED' ELSE phone_verification_status END,
+           phone_verified_at = CASE WHEN $7 THEN NULL ELSE phone_verified_at END,
+           phone_verification_method = CASE WHEN $7 THEN NULL ELSE phone_verification_method END,
            updated_by = $4,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = $5 AND company_id = $6
        RETURNING *`,
-      [fullName, phoneE164, email, userId || null, customerId, companyId]
+      [fullName, phoneE164, email, userId || null, customerId, companyId, phoneChanged]
     );
     const updated = mapCustomerRow(updateRes.rows[0]);
+
+    if (phoneChanged) {
+      // Revoke active portal sessions, identification tokens, and outstanding OTP challenges on identity change
+      await client.query(
+        `UPDATE customer_portal_sessions
+         SET revoked_at = CURRENT_TIMESTAMP,
+             revocation_reason = 'PHONE_CHANGED'
+         WHERE company_id = $1 AND customer_id = $2 AND revoked_at IS NULL`,
+        [companyId, customerId]
+      ).catch((e) => { if (e.code !== '42P01') throw e; });
+
+      await client.query(
+        `UPDATE customer_identification_tokens
+         SET revoked_at = CURRENT_TIMESTAMP
+         WHERE company_id = $1 AND customer_id = $2 AND revoked_at IS NULL`,
+        [companyId, customerId]
+      ).catch((e) => { if (e.code !== '42P01') throw e; });
+
+      await client.query(
+        `UPDATE customer_auth_challenges
+         SET invalidated_at = CURRENT_TIMESTAMP
+         WHERE company_id = $1 AND customer_id = $2 AND consumed_at IS NULL AND invalidated_at IS NULL`,
+        [companyId, customerId]
+      ).catch((e) => { if (e.code !== '42P01') throw e; });
+    }
 
     await recordAuditEvent({
       companyId,
@@ -416,7 +447,7 @@ async function updateCustomer(companyId, userId, customerId, payload = {}, dbPoo
       entityId: customerId,
       oldValues: {
         name_changed: existing.full_name !== updated.full_name,
-        phone_changed: existing.phone_e164 !== updated.phone_e164,
+        phone_changed: phoneChanged,
         email_changed: existing.email !== updated.email
       },
       newValues: {
@@ -428,10 +459,12 @@ async function updateCustomer(companyId, userId, customerId, payload = {}, dbPoo
       },
       ipAddress: auditContext.ipAddress,
       userAgent: auditContext.userAgent
-    }, dbPool);
+    }, client);
 
+    await client.query('COMMIT');
     return updated;
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     if (err.code === '23505') {
       throw new CustomerError(
         'Another customer with this mobile number already exists.',
@@ -440,6 +473,8 @@ async function updateCustomer(companyId, userId, customerId, payload = {}, dbPoo
       );
     }
     throw err;
+  } finally {
+    client.release();
   }
 }
 
@@ -453,34 +488,61 @@ async function updateCustomerStatus(companyId, userId, customerId, isActive, dbP
     throw new CustomerError('isActive must be a boolean value.', 'INVALID_STATUS', 400);
   }
 
-  const updateRes = await dbPool.query(
-    `UPDATE customers
-     SET is_active = $1,
-         updated_by = $2,
-         updated_at = CURRENT_TIMESTAMP
-     WHERE id = $3 AND company_id = $4
-     RETURNING *`,
-    [isActive, userId || null, customerId, companyId]
-  );
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const updateRes = await client.query(
+      `UPDATE customers
+       SET is_active = $1,
+           updated_by = $2,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $3 AND company_id = $4
+       RETURNING *`,
+      [isActive, userId || null, customerId, companyId]
+    );
 
-  if (updateRes.rows.length === 0) {
-    throw new CustomerError('Customer not found.', 'CUSTOMER_NOT_FOUND', 404);
+    if (updateRes.rows.length === 0) {
+      throw new CustomerError('Customer not found.', 'CUSTOMER_NOT_FOUND', 404);
+    }
+
+    const updated = mapCustomerRow(updateRes.rows[0]);
+
+    if (!isActive) {
+      await client.query(
+        `UPDATE customer_portal_sessions
+         SET revoked_at = CURRENT_TIMESTAMP,
+             revocation_reason = 'CUSTOMER_DEACTIVATED'
+         WHERE company_id = $1 AND customer_id = $2 AND revoked_at IS NULL`,
+        [companyId, customerId]
+      ).catch((e) => { if (e.code !== '42P01') throw e; });
+
+      await client.query(
+        `UPDATE customer_identification_tokens
+         SET revoked_at = CURRENT_TIMESTAMP
+         WHERE company_id = $1 AND customer_id = $2 AND revoked_at IS NULL`,
+        [companyId, customerId]
+      ).catch((e) => { if (e.code !== '42P01') throw e; });
+    }
+
+    await recordAuditEvent({
+      companyId,
+      userId,
+      action: isActive ? 'CUSTOMER_ACTIVATED' : 'CUSTOMER_DEACTIVATED',
+      entityType: 'CUSTOMER',
+      entityId: customerId,
+      newValues: { is_active: isActive },
+      ipAddress: auditContext.ipAddress,
+      userAgent: auditContext.userAgent
+    }, client);
+
+    await client.query('COMMIT');
+    return updated;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
-
-  const updated = mapCustomerRow(updateRes.rows[0]);
-
-  await recordAuditEvent({
-    companyId,
-    userId,
-    action: isActive ? 'CUSTOMER_ACTIVATED' : 'CUSTOMER_DEACTIVATED',
-    entityType: 'CUSTOMER',
-    entityId: customerId,
-    newValues: { is_active: isActive },
-    ipAddress: auditContext.ipAddress,
-    userAgent: auditContext.userAgent
-  }, dbPool);
-
-  return updated;
 }
 
 /**
