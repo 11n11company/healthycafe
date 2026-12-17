@@ -2533,6 +2533,7 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(portalCode.includes('restoreSession') && portalCode.includes('authGenerationRef'));
       assert.ok(appCode.includes('extractCustomerPortalTokenFromPath') && appCode.includes('CustomerPortalPage'));
       assert.ok(portalAdminCode.includes('Customer Loyalty Portal') && portalAdminCode.includes('OTP Provider:'));
+      assert.ok(portalAdminCode.includes('Copy Link') && portalAdminCode.includes('Disable') && portalAdminCode.includes('Enable') && portalAdminCode.includes('Rotate'));
       assert.ok(checkoutCode.includes('HCID:') && checkoutCode.includes('identifyCustomer'));
       assert.ok(swCode.includes("url.pathname.startsWith('/api/')"));
     });

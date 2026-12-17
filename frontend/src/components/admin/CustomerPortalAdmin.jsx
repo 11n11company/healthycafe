@@ -6,7 +6,7 @@ import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
 import { PageHeader, TableScrollContainer } from '../common/PagePrimitives';
 import { validatePortalSettingsPayload } from '../../utils/customerPortal';
-import { QrCode, Save, RotateCw, Power, Download, RefreshCw } from 'lucide-react';
+import { QrCode, Save, RotateCw, Power, Download, RefreshCw, Copy } from 'lucide-react';
 
 export function CustomerPortalAdmin() {
   const { hasPermission } = useAuth();
@@ -35,6 +35,7 @@ export function CustomerPortalAdmin() {
   const [qrCodes, setQrCodes] = useState([]);
   const [newQr, setNewQr] = useState({ displayName: '', placementLabel: '' });
   const [saving, setSaving] = useState(false);
+  const [busyQrId, setBusyQrId] = useState(null);
 
   const loadData = useCallback(async () => {
     if (!canRead) return;
@@ -115,6 +116,58 @@ export function CustomerPortalAdmin() {
     }
   };
 
+  const handleCopyPortalLink = async (qr) => {
+    try {
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const fullUrl = `${origin}/loyalty/${encodeURIComponent(qr.public_token)}`;
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullUrl);
+        setFeedback({ type: 'success', text: `Copied portal link for "${qr.display_name}".` });
+      }
+    } catch {
+      setFeedback({ type: 'danger', text: 'Failed to copy portal link to clipboard.' });
+    }
+  };
+
+  const handleToggleQrStatus = async (qr) => {
+    if (!canManageQr) return;
+    setBusyQrId(qr.id);
+    setFeedback({ type: '', text: '' });
+    try {
+      const nextActive = !qr.is_active;
+      await api.customerPortalAdmin.toggleQrStatus(qr.id, nextActive);
+      setFeedback({
+        type: nextActive ? 'success' : 'info',
+        text: nextActive
+          ? `Portal QR "${qr.display_name}" enabled.`
+          : `Portal QR "${qr.display_name}" deactivated — scanned links will show unavailable until re-enabled.`
+      });
+      await loadData();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err?.message || 'Failed to update QR status.' });
+    } finally {
+      setBusyQrId(null);
+    }
+  };
+
+  const handleRotateQr = async (qr) => {
+    if (!canManageQr) return;
+    setBusyQrId(qr.id);
+    setFeedback({ type: '', text: '' });
+    try {
+      await api.customerPortalAdmin.rotateQr(qr.id);
+      setFeedback({
+        type: 'info',
+        text: `Portal QR token rotated for "${qr.display_name}". Download the new QR code — previous QR images are now invalid.`
+      });
+      await loadData();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err?.message || 'Failed to rotate QR token.' });
+    } finally {
+      setBusyQrId(null);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       <PageHeader
@@ -142,6 +195,12 @@ export function CustomerPortalAdmin() {
             </Badge>
           </div>
         </div>
+
+        {!providerReadiness.ready && (
+          <Alert type="warning" style={{ marginBottom: '1rem' }}>
+            Mobile OTP provider is not configured (mode: <strong>{providerReadiness.mode}</strong>). Customers can open the portal page when enabled, but OTP sign-in requires configuring <code>OTP_SMS_PROVIDER_URL</code> or <code>OTP_WHATSAPP_PROVIDER_URL</code>.
+          </Alert>
+        )}
 
         <form onSubmit={handleSaveSettings} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
           {[
@@ -241,12 +300,33 @@ export function CustomerPortalAdmin() {
                   <td>{qr.placement_label || '—'}</td>
                   <td><Badge variant={qr.is_active ? 'success' : 'secondary'}>{qr.is_active ? 'Active' : 'Inactive'}</Badge></td>
                   <td><code>/loyalty/{qr.public_token}</code></td>
-                  <td style={{ display: 'flex', gap: '4px' }}>
-                    <Button size="sm" variant="secondary" onClick={() => handleDownloadQr(qr.id)}><Download size={13} /></Button>
+                  <td style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                    <Button size="sm" variant="secondary" title="Copy portal URL" onClick={() => handleCopyPortalLink(qr)}>
+                      <Copy size={13} style={{ marginRight: '4px' }} /> Copy Link
+                    </Button>
+                    <Button size="sm" variant="secondary" title="Download QR PNG" onClick={() => handleDownloadQr(qr.id)}>
+                      <Download size={13} style={{ marginRight: '4px' }} /> Download
+                    </Button>
                     {canManageQr && (
                       <>
-                        <Button size="sm" variant="secondary" onClick={async () => { await api.customerPortalAdmin.toggleQrStatus(qr.id, !qr.is_active); loadData(); }}><Power size={13} /></Button>
-                        <Button size="sm" variant="secondary" onClick={async () => { await api.customerPortalAdmin.rotateQr(qr.id); loadData(); }}><RotateCw size={13} /></Button>
+                        <Button
+                          size="sm"
+                          variant={qr.is_active ? 'secondary' : 'primary'}
+                          disabled={busyQrId === qr.id}
+                          title={qr.is_active ? 'Deactivate QR' : 'Enable QR'}
+                          onClick={() => handleToggleQrStatus(qr)}
+                        >
+                          <Power size={13} style={{ marginRight: '4px' }} /> {qr.is_active ? 'Disable' : 'Enable'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busyQrId === qr.id}
+                          title="Rotate token (invalidates old QR)"
+                          onClick={() => handleRotateQr(qr)}
+                        >
+                          <RotateCw size={13} style={{ marginRight: '4px' }} /> Rotate
+                        </Button>
                       </>
                     )}
                   </td>
