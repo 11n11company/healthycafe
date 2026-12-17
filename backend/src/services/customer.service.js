@@ -17,6 +17,7 @@ const {
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ALLOWED_REG_SOURCES = new Set(['ADMIN', 'CASHIER', 'POS_CHECKOUT', 'QR_REGISTRATION', 'IMPORT']);
+const ALLOWED_FILTER_REG_SOURCES = new Set([...ALLOWED_REG_SOURCES, 'GROUP_CHECKIN', 'PORTAL_SELF_REGISTRATION']);
 const ALLOWED_CONSENT_SOURCES = new Set(['ADMIN', 'CASHIER', 'POS_CHECKOUT', 'QR_REGISTRATION', 'WHATSAPP_WEBHOOK', 'IMPORT']);
 
 class CustomerError extends Error {
@@ -216,7 +217,7 @@ async function listCustomers(companyId, queryParams = {}, dbPool = pool) {
 
   if (queryParams.registrationSource || queryParams.registration_source) {
     const src = String(queryParams.registrationSource || queryParams.registration_source).trim().toUpperCase();
-    if (ALLOWED_REG_SOURCES.has(src)) {
+    if (ALLOWED_FILTER_REG_SOURCES.has(src)) {
       conditions.push(`registration_source = $${idx}`);
       values.push(src);
       idx += 1;

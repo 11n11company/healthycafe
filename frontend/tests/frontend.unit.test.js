@@ -2395,11 +2395,13 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(appCode.includes('extractGroupCheckinTokenFromPath') && appCode.includes('PublicGroupCheckinPage'));
       assert.ok(pubCode.includes('submitLockRef') && pubCode.includes('Check-in Unavailable') && pubCode.includes('useState(false)'));
       assert.ok(panelCode.includes("hasPermission('group_checkin:approve')") && panelCode.includes('Approve') && panelCode.includes('Reject'));
-      assert.ok(panelCode.includes('Open Group Check-In QR') && panelCode.includes('Add Guest'));
+      assert.ok(panelCode.includes('Open Group Check-In QR') && panelCode.includes('Add Guest') && panelCode.includes('loadDetails({ silent: true })'));
       assert.ok(adminCode.includes("hasPermission('group_checkin:configure')") && adminCode.includes('Group Bill Check-In Settings'));
+      assert.ok(adminCode.includes('Pending Check-In Requests') && adminCode.includes('privacy_notice'));
       assert.ok(receiptCode.includes('InvoiceGroupCheckinPanel'));
       assert.ok(loyaltyCode.includes('GroupCheckinAdminSection'));
       assert.ok(crmCode.includes('GROUP_PARTICIPATION') && crmCode.includes('Group Participation'));
+      assert.ok(crmCode.includes('Pending Group Bill Check-In Requests') && crmCode.includes('GROUP_CHECKIN') && crmCode.includes('handleApproveGroupClaim'));
     });
   });
 

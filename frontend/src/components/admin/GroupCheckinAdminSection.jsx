@@ -6,12 +6,13 @@ import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
 import { TableScrollContainer } from '../common/PagePrimitives';
 import { validateGroupCheckinSettings } from '../../utils/groupCheckin';
-import { Users, Save, RefreshCw } from 'lucide-react';
+import { Users, Save, RefreshCw, Check, X } from 'lucide-react';
 
 export function GroupCheckinAdminSection() {
   const { hasPermission } = useAuth();
   const canRead = hasPermission('group_checkin:read');
   const canConfigure = hasPermission('group_checkin:configure');
+  const canApprove = hasPermission('group_checkin:approve');
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -34,7 +35,9 @@ export function GroupCheckinAdminSection() {
     privacy_notice_version: 'v1.0-dev'
   });
   const [sessions, setSessions] = useState([]);
+  const [pendingClaims, setPendingClaims] = useState([]);
   const [failedRecoveries, setFailedRecoveries] = useState([]);
+  const [claimBusyId, setClaimBusyId] = useState(null);
 
   const loadData = useCallback(async () => {
     if (!canRead) return;
@@ -49,6 +52,7 @@ export function GroupCheckinAdminSection() {
       if (s) setForm(s);
       const sd = sessRes?.data || sessRes;
       setSessions(sd?.items || []);
+      setPendingClaims(sd?.pending_claims || []);
       setFailedRecoveries(sd?.failed_recoveries || []);
     } catch (err) {
       setError(err?.message || 'Failed to load group check-in settings.');
@@ -107,6 +111,36 @@ export function GroupCheckinAdminSection() {
       await loadData();
     } catch (err) {
       setFeedback({ type: 'danger', text: err?.message || 'Retry failed.' });
+    }
+  };
+
+  const handleApprovePendingClaim = async (claim) => {
+    if (!canApprove) return;
+    setClaimBusyId(claim.id);
+    setFeedback({ type: '', text: '' });
+    try {
+      await api.groupCheckin.approveClaim(claim.id);
+      setFeedback({ type: 'success', text: `Approved ${claim.submitted_name} on invoice ${claim.invoice_number} and updated Customers.` });
+      await loadData();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err?.message || 'Failed to approve check-in claim.' });
+    } finally {
+      setClaimBusyId(null);
+    }
+  };
+
+  const handleRejectPendingClaim = async (claim) => {
+    if (!canApprove) return;
+    setClaimBusyId(claim.id);
+    setFeedback({ type: '', text: '' });
+    try {
+      await api.groupCheckin.rejectClaim(claim.id, 'Rejected by administrator');
+      setFeedback({ type: 'info', text: `Rejected request from ${claim.submitted_name}.` });
+      await loadData();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err?.message || 'Failed to reject check-in claim.' });
+    } finally {
+      setClaimBusyId(null);
     }
   };
 
@@ -254,6 +288,17 @@ export function GroupCheckinAdminSection() {
           />
         </div>
 
+        <div style={{ gridColumn: '1 / -1' }}>
+          <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>Privacy Notice (Shown on Guest Check-In Form)</label>
+          <input
+            type="text"
+            disabled={!canConfigure}
+            value={form.privacy_notice || ''}
+            onChange={(e) => setForm((f) => ({ ...f, privacy_notice: e.target.value }))}
+            style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1' }}
+          />
+        </div>
+
         {canConfigure && (
           <div style={{ gridColumn: '1 / -1' }}>
             <Button type="submit" variant="primary" disabled={saving}>
@@ -273,6 +318,33 @@ export function GroupCheckinAdminSection() {
               <span>{fr.invoice_number} · {fr.full_name} · {fr.loyalty_processing_status} ({fr.loyalty_last_error || 'Pending'})</span>
               {canConfigure && (
                 <Button size="sm" variant="secondary" onClick={() => handleRetryRecovery(fr.id)}>Retry</Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {pendingClaims.length > 0 && (
+        <div style={{ marginBottom: '1rem', padding: '0.85rem', borderRadius: '8px', background: '#FFFBEB', border: '1px solid #FDE68A' }}>
+          <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#92400E', marginBottom: '0.5rem' }}>
+            Pending Check-In Requests ({pendingClaims.length})
+          </div>
+          {pendingClaims.map((c) => (
+            <div key={c.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '0.45rem 0.6rem', background: '#FFFFFF', borderRadius: '6px', border: '1px solid #FDE68A', marginBottom: '0.35rem', fontSize: '0.82rem' }}>
+              <div>
+                <strong>{c.submitted_name}</strong> <span className="mono">({c.masked_phone})</span> · Invoice <strong>{c.invoice_number}</strong> (₹{c.grand_total})
+                {c.loyalty_consent && <Badge variant="success" style={{ marginLeft: '6px' }}>Loyalty</Badge>}
+                {c.whatsapp_consent && <Badge variant="info" style={{ marginLeft: '6px' }}>WhatsApp</Badge>}
+              </div>
+              {canApprove && (
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <Button size="sm" variant="primary" disabled={claimBusyId === c.id} onClick={() => handleApprovePendingClaim(c)}>
+                    <Check size={12} style={{ marginRight: '4px' }} /> Approve
+                  </Button>
+                  <Button size="sm" variant="danger" disabled={claimBusyId === c.id} onClick={() => handleRejectPendingClaim(c)}>
+                    <X size={12} style={{ marginRight: '4px' }} /> Reject
+                  </Button>
+                </div>
               )}
             </div>
           ))}

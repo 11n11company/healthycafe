@@ -46,9 +46,9 @@ export function InvoiceGroupCheckinPanel({
   const [activeJoinOtp, setActiveJoinOtp] = useState(initialGroupSession?.join_otp || '');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const loadDetails = useCallback(async () => {
+  const loadDetails = useCallback(async ({ silent = false } = {}) => {
     if (!invoiceId || !canRead || !isPaid) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const res = await api.groupCheckin.getInvoiceDetails(invoiceId);
       const data = res?.data || res;
@@ -60,9 +60,9 @@ export function InvoiceGroupCheckinPanel({
         setQrAssets(null);
       }
     } catch (err) {
-      setError(err?.message || 'Unable to load group check-in details.');
+      if (!silent) setError(err?.message || 'Unable to load group check-in details.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [invoiceId, canRead, isPaid]);
 
@@ -86,6 +86,15 @@ export function InvoiceGroupCheckinPanel({
   useEffect(() => {
     loadDetails();
   }, [loadDetails]);
+
+  useEffect(() => {
+    if (!invoiceId || !canRead || !isPaid) return undefined;
+    if (details?.session?.status !== 'OPEN') return undefined;
+    const pollTimer = setInterval(() => {
+      loadDetails({ silent: true });
+    }, 4000);
+    return () => clearInterval(pollTimer);
+  }, [invoiceId, canRead, isPaid, details?.session?.status, loadDetails]);
 
   useEffect(() => {
     if (initialGroupSession?.join_otp) {

@@ -592,7 +592,7 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       `INSERT INTO invoice_customer_participants (
          company_id, invoice_id, customer_id, participant_role, submission_source, approval_status,
          is_streak_eligible, eligibility_status, settlement_business_date, program_id, program_version_id, loyalty_processing_status
-       ) VALUES ($1, $2, $3, 'GROUP_PARTICIPANT', 'CASHIER_MANUAL', 'APPROVED', TRUE, 'ELIGIBLE', CURRENT_DATE, $4, $5, 'FAILED_RETRYABLE')`,
+       ) VALUES ($1, $2, $3, 'GROUP_PARTICIPANT', 'CASHIER_MANUAL', 'APPROVED', TRUE, 'ELIGIBLE', (clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::date, $4, $5, 'FAILED_RETRYABLE')`,
       [companyId, recInv, guestCust1Id, programId, versionId]
     );
     const recRun = await processPendingGroupCheckinRecoveries(companyId, pool, { ignoreBackoff: true });
@@ -690,7 +690,7 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     )).rows[0];
     assert.equal(g1Below.eligibility_status, 'REVOKED');
     const g1DayLog = (await pool.query(
-      `SELECT is_qualified FROM loyalty_streak_day_logs WHERE company_id = $1 AND customer_id = $2 AND business_date = CURRENT_DATE`,
+      `SELECT is_qualified FROM loyalty_streak_day_logs WHERE company_id = $1 AND customer_id = $2 AND business_date = (clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::date`,
       [companyId, guestCust1Id]
     )).rows[0];
     assert.equal(g1DayLog.is_qualified, true);
@@ -734,7 +734,7 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       `INSERT INTO invoice_customer_participants (
          company_id, invoice_id, customer_id, participant_role, submission_source, approval_status,
          is_streak_eligible, eligibility_status, settlement_business_date, program_id, program_version_id, loyalty_processing_status
-       ) VALUES ($1, $2, $3, 'GROUP_PARTICIPANT', 'CASHIER_MANUAL', 'APPROVED', TRUE, 'ELIGIBLE', CURRENT_DATE, $4, $5, 'FAILED_RETRYABLE')`,
+       ) VALUES ($1, $2, $3, 'GROUP_PARTICIPANT', 'CASHIER_MANUAL', 'APPROVED', TRUE, 'ELIGIBLE', (clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::date, $4, $5, 'FAILED_RETRYABLE')`,
       [companyId, voidRecInv, guestCust2Id, programId, versionId]
     );
     await pool.query(`UPDATE invoices SET is_active = FALSE WHERE id = $1`, [voidRecInv]);
@@ -1020,6 +1020,20 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       headers: { Authorization: `Bearer ${cashierToken}` }
     });
     assert.equal(regDetails.body.data.pending_claims.length, 2);
+
+    // Admin / Customer overview endpoint also exposes pending claims even after session auto-closed on final OTP use
+    const adminSessionsRes = await apiRequest('/api/v1/group-checkins/admin/sessions', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(adminSessionsRes.status, 200);
+    const invPending = (adminSessionsRes.body.data.pending_claims || []).filter((pc) => pc.invoice_id === regInv);
+    assert.equal(invPending.length, 2);
+    for (const pc of invPending) {
+      assert.ok(pc.submitted_name);
+      assert.ok(pc.masked_phone);
+      assert.equal(pc.phone_e164, undefined);
+    }
+
     for (const pc of regDetails.body.data.pending_claims) {
       const appRes = await apiRequest(`/api/v1/group-checkins/claims/${pc.id}/approve`, {
         method: 'POST',
@@ -1027,6 +1041,13 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       });
       assert.equal(appRes.status, 200);
     }
+
+    // Approved GROUP_CHECKIN guests are searchable/filterable in Customers CRM
+    const crmGroupRes = await apiRequest('/api/v1/customers?registrationSource=GROUP_CHECKIN', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(crmGroupRes.status, 200);
+    assert.ok((crmGroupRes.body.data.items || []).some((c) => c.registration_source === 'GROUP_CHECKIN'));
 
     // Manual add filling last slot on open OTP session closes the OTP session automatically
     const manSess = (await apiRequest(`/api/v1/group-checkins/invoices/${manInv}/session`, {

@@ -18,7 +18,7 @@ import {
   getPurchaseStatusBadge,
   buildCustomerHistoryQuery
 } from '../../utils/customerProfile';
-import { UserPlus, Eye, Pencil, Power, RefreshCw, MessageCircle, Settings2 } from 'lucide-react';
+import { UserPlus, Eye, Pencil, Power, RefreshCw, MessageCircle, Settings2, Check, X } from 'lucide-react';
 
 function WhatsAppIcon({ size = 15 }) {
   return (
@@ -64,10 +64,14 @@ export function CustomerAdmin() {
   const [sourceFilter, setSourceFilter] = useState('all');
   const canManageConsent = hasPermission('customer:manage_consent');
   const canViewInvoiceDetails = hasPermission('order:read');
+  const canReadGroupCheckins = hasPermission('group_checkin:read');
+  const canApproveGroupCheckins = hasPermission('group_checkin:approve');
   const canManageQuickTemplates =
     hasPermission('whatsapp:manage_templates') || hasPermission('whatsapp:configure');
 
   const [customers, setCustomers] = useState([]);
+  const [pendingGroupClaims, setPendingGroupClaims] = useState([]);
+  const [groupClaimBusyId, setGroupClaimBusyId] = useState(null);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -147,6 +151,17 @@ export function CustomerAdmin() {
   const [waTplError, setWaTplError] = useState('');
   const [waTplSuccess, setWaTplSuccess] = useState('');
 
+  const fetchPendingGroupClaims = useCallback(async () => {
+    if (!canReadGroupCheckins) return;
+    try {
+      const res = await api.groupCheckin.listAdminSessions({ limit: 20 });
+      const sd = res?.data || res;
+      setPendingGroupClaims(sd?.pending_claims || []);
+    } catch {
+      // Non-fatal: keep Customer Directory usable
+    }
+  }, [canReadGroupCheckins]);
+
   const fetchCustomers = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -171,6 +186,41 @@ export function CustomerAdmin() {
   useEffect(() => {
     fetchCustomers();
   }, [fetchCustomers]);
+
+  useEffect(() => {
+    fetchPendingGroupClaims();
+  }, [fetchPendingGroupClaims]);
+
+  const handleApproveGroupClaim = async (claim) => {
+    if (!canApproveGroupCheckins) return;
+    setGroupClaimBusyId(claim.id);
+    try {
+      await api.groupCheckin.approveClaim(claim.id);
+      setFeedback({
+        type: 'success',
+        text: `Approved ${claim.submitted_name} (Invoice ${claim.invoice_number}) and added customer to directory.`
+      });
+      await Promise.all([fetchPendingGroupClaims(), fetchCustomers()]);
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err?.message || 'Failed to approve group check-in request.' });
+    } finally {
+      setGroupClaimBusyId(null);
+    }
+  };
+
+  const handleRejectGroupClaim = async (claim) => {
+    if (!canApproveGroupCheckins) return;
+    setGroupClaimBusyId(claim.id);
+    try {
+      await api.groupCheckin.rejectClaim(claim.id, 'Rejected by administrator');
+      setFeedback({ type: 'info', text: `Rejected group check-in request from ${claim.submitted_name}.` });
+      await fetchPendingGroupClaims();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err?.message || 'Failed to reject group check-in request.' });
+    } finally {
+      setGroupClaimBusyId(null);
+    }
+  };
 
   const handleSearchChange = (val) => {
     setSearch(val);
@@ -598,6 +648,47 @@ export function CustomerAdmin() {
         <CustomerRegistrationQrSection />
       ) : (
       <div className="ui-card">
+        {pendingGroupClaims.length > 0 && (
+          <div style={{ marginBottom: '1rem', padding: '0.85rem', borderRadius: '8px', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#92400E' }}>
+                  Pending Group Bill Check-In Requests ({pendingGroupClaims.length})
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#78350F' }}>
+                  Submitted via Bill OTP / QR while Manual Approval is active. Approve to add the customer to the CRM directory.
+                </div>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => Promise.all([fetchPendingGroupClaims(), fetchCustomers()])}>
+                <RefreshCw size={13} style={{ marginRight: '4px' }} /> Refresh
+              </Button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+              {pendingGroupClaims.map((claim) => (
+                <div key={claim.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '0.5rem 0.65rem', background: '#FFFFFF', borderRadius: '6px', border: '1px solid #FDE68A', fontSize: '0.84rem' }}>
+                  <div>
+                    <strong>{claim.submitted_name}</strong>{' '}
+                    <span className="mono" style={{ color: '#475569' }}>({claim.masked_phone})</span>{' '}
+                    · Invoice <strong>{claim.invoice_number}</strong> (₹{claim.grand_total})
+                    {claim.loyalty_consent && <Badge variant="success" style={{ marginLeft: '6px' }}>Loyalty</Badge>}
+                    {claim.whatsapp_consent && <Badge variant="info" style={{ marginLeft: '6px' }}>WhatsApp</Badge>}
+                  </div>
+                  {canApproveGroupCheckins && (
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <Button size="sm" variant="primary" disabled={groupClaimBusyId === claim.id} onClick={() => handleApproveGroupClaim(claim)}>
+                        <Check size={13} style={{ marginRight: '4px' }} /> Approve &amp; Add Customer
+                      </Button>
+                      <Button size="sm" variant="danger" disabled={groupClaimBusyId === claim.id} onClick={() => handleRejectGroupClaim(claim)}>
+                        <X size={13} style={{ marginRight: '4px' }} /> Reject
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="ui-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', justifyContent: 'space-between', marginBottom: '1rem' }}>
           <SearchBar
             value={search}
@@ -617,6 +708,7 @@ export function CustomerAdmin() {
             >
               <option value="all">All Sources</option>
               <option value="QR_REGISTRATION">QR Registration</option>
+              <option value="GROUP_CHECKIN">Group Check-In</option>
               <option value="ADMIN">Admin</option>
               <option value="CASHIER">Cashier</option>
               <option value="POS_CHECKOUT">POS Checkout</option>

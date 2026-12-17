@@ -2105,6 +2105,23 @@ async function listAdminGroupCheckinSessions(companyId, query = {}, dbPool = poo
     [companyId]
   );
 
+  const pendingClaimsRes = await dbPool.query(
+    `SELECT c.id, c.session_id, c.invoice_id, i.invoice_number, i.grand_total,
+            c.submitted_name, c.phone_e164, c.existing_customer_id,
+            c.loyalty_consent, c.whatsapp_consent, c.otp_verified, c.submitted_at,
+            s.status AS session_status, s.expires_at
+     FROM invoice_group_checkin_claims c
+     JOIN invoice_group_checkin_sessions s ON s.id = c.session_id AND s.company_id = c.company_id
+     JOIN invoices i ON i.id = c.invoice_id AND i.company_id = c.company_id
+     WHERE c.company_id = $1
+       AND c.status = 'PENDING'
+       AND COALESCE(i.is_deleted, FALSE) = FALSE
+       AND i.payment_status = 'PAID'
+     ORDER BY c.submitted_at DESC
+     LIMIT 50`,
+    [companyId]
+  );
+
   return {
     items: sessRes.rows.map((r) => ({
       ...mapSessionRow(r),
@@ -2112,6 +2129,22 @@ async function listAdminGroupCheckinSessions(companyId, query = {}, dbPool = poo
       grand_total: fromPaise(toPaise(r.grand_total)),
       approved_count: Number(r.approved_count || 0),
       pending_count: Number(r.pending_count || 0)
+    })),
+    pending_claims: pendingClaimsRes.rows.map((c) => ({
+      id: c.id,
+      session_id: c.session_id,
+      invoice_id: c.invoice_id,
+      invoice_number: c.invoice_number,
+      grand_total: fromPaise(toPaise(c.grand_total)),
+      submitted_name: c.submitted_name,
+      masked_phone: maskPhoneForStaff(c.phone_e164),
+      is_existing_customer: Boolean(c.existing_customer_id),
+      loyalty_consent: Boolean(c.loyalty_consent),
+      whatsapp_consent: Boolean(c.whatsapp_consent),
+      otp_verified: Boolean(c.otp_verified),
+      submitted_at: c.submitted_at,
+      session_status: c.session_status,
+      expires_at: c.expires_at
     })),
     failed_recoveries: failedRes.rows
   };
