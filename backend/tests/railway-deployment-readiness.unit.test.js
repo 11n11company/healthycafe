@@ -127,12 +127,13 @@ describe('Railway Deployment Readiness & Secret Isolation', () => {
       assert.ok(!String(pkg.scripts?.build || '').includes('db:up'), 'build script must not run migrations');
     });
 
-    it('defines valid railway.json with devDependency build, preDeploy migrations, healthcheck, and single replica', () => {
+    it('defines valid railway.json with non-redundant buildCommand, preDeploy migrations, healthcheck, and single replica', () => {
       const railwayCfg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'railway.json'), 'utf8'));
       assert.strictEqual(railwayCfg.$schema, 'https://railway.com/railway.schema.json');
       assert.strictEqual(railwayCfg.build?.builder, 'RAILPACK');
-      assert.match(railwayCfg.build?.buildCommand || '', /npm ci --include=dev/);
-      assert.match(railwayCfg.build?.buildCommand || '', /npm run build/);
+      assert.strictEqual(railwayCfg.build?.buildCommand, 'npm run build');
+      assert.doesNotMatch(railwayCfg.build?.buildCommand || '', /\bnpm\s+(ci|install)\b/);
+      assert.doesNotMatch(railwayCfg.build?.buildCommand || '', /\.vite/);
       assert.deepStrictEqual(railwayCfg.deploy?.preDeployCommand, ['npm run db:up']);
       assert.strictEqual(railwayCfg.deploy?.startCommand, 'npm start');
       assert.strictEqual(railwayCfg.deploy?.healthcheckPath, '/api/v1/health/ready');
