@@ -9,7 +9,7 @@ import { InvoiceGroupCheckinPanel } from './InvoiceGroupCheckinPanel';
 /**
  * Unified 80mm Thermal Receipt Structure (used for both on-screen preview & direct printing)
  */
-export function ReceiptContent({ invoice, company, isReprint: forceReprint = undefined }) {
+export function ReceiptContent({ invoice, company, isReprint: forceReprint = undefined, groupReceiptInfo = null }) {
   if (!invoice) return null;
 
   // Normalise item fields: stored invoices use snake_case snapshots, while the
@@ -295,6 +295,39 @@ export function ReceiptContent({ invoice, company, isReprint: forceReprint = und
         </div>
       </div>
 
+      {/* Optional Group Loyalty QR & Bill OTP Section (Printable on 80mm Thermal Receipt) */}
+      {groupReceiptInfo && groupReceiptInfo.includeOnReceipt !== false && groupReceiptInfo.checkinUrl && (
+        <>
+          <div className="receipt-divider" />
+          <div style={{ textAlign: 'center', padding: '4px 0' }}>
+            <div style={{ fontWeight: 700, fontSize: '0.82rem', letterSpacing: '0.04em' }}>
+              JOIN GROUP LOYALTY ON THIS BILL
+            </div>
+            {groupReceiptInfo.joinOtp && (
+              <div style={{ fontWeight: 800, fontSize: '1.1rem', letterSpacing: '0.16em', margin: '3px 0' }}>
+                BILL OTP: {groupReceiptInfo.joinOtp}
+              </div>
+            )}
+            <div style={{ fontSize: '0.72rem' }}>
+              {groupReceiptInfo.additionalGuestSlots ? `${groupReceiptInfo.additionalGuestSlots} additional guest slot(s)` : 'Group check-in'}
+              {groupReceiptInfo.validityMinutes ? ` · Valid ${groupReceiptInfo.validityMinutes}m` : ''}
+            </div>
+            {groupReceiptInfo.qrDataUrl && (
+              <div style={{ margin: '5px auto 2px' }}>
+                <img
+                  src={groupReceiptInfo.qrDataUrl}
+                  alt="Bill Group Loyalty QR"
+                  style={{ width: '92px', height: '92px', display: 'inline-block' }}
+                />
+              </div>
+            )}
+            <div style={{ fontSize: '0.66rem', wordBreak: 'break-all' }}>
+              Scan QR{groupReceiptInfo.joinOtp ? ' & enter OTP' : ''} to record loyalty participation
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Footer */}
       <div className="receipt-divider" />
       <div className="receipt-footer">
@@ -304,13 +337,33 @@ export function ReceiptContent({ invoice, company, isReprint: forceReprint = und
   );
 }
 
-export function ReceiptModal({ isOpen, onClose, invoice, company }) {
+export function ReceiptModal({
+  isOpen,
+  onClose,
+  invoice,
+  company,
+  initialGroupSession = null,
+  initialGroupError = null,
+  initialGroupRetryParams = null
+}) {
   if (!invoice) return null;
 
   const [kotLoading, setKotLoading] = useState(false);
   const [kotMessage, setKotMessage] = useState(null);
   const [kotError, setKotError] = useState(null);
   const [printSuccessMsg, setPrintSuccessMsg] = useState(null);
+  const [groupReceiptInfo, setGroupReceiptInfo] = useState(
+    initialGroupSession?.checkin_url
+      ? {
+          checkinUrl: initialGroupSession.checkin_url,
+          joinOtp: initialGroupSession.join_otp || '',
+          additionalGuestSlots: initialGroupSession.otp_max_redemptions || initialGroupSession.max_additional_guests || null,
+          validityMinutes: initialGroupSession.validity_minutes || null,
+          qrDataUrl: null,
+          includeOnReceipt: true
+        }
+      : null
+  );
 
   const isPaid = invoice.payment_status === 'PAID';
   const isReprint = Boolean(invoice.isReprint || invoice.is_reprint);
@@ -397,11 +450,22 @@ export function ReceiptModal({ isOpen, onClose, invoice, company }) {
 
         {/* Screen Wrapper centering the 80mm preview */}
         <div className="receipt-screen-wrapper">
-          <ReceiptContent invoice={invoice} company={company} isReprint={isReprint} />
+          <ReceiptContent
+            invoice={invoice}
+            company={company}
+            isReprint={isReprint}
+            groupReceiptInfo={groupReceiptInfo}
+          />
         </div>
 
         {/* Post-settlement Group Check-In Controls (Feature 10) */}
-        <InvoiceGroupCheckinPanel invoice={invoice} />
+        <InvoiceGroupCheckinPanel
+          invoice={invoice}
+          initialGroupSession={initialGroupSession}
+          initialGroupError={initialGroupError}
+          initialGroupRetryParams={initialGroupRetryParams}
+          onReceiptGroupChange={setGroupReceiptInfo}
+        />
       </div>
     </Modal>
   );

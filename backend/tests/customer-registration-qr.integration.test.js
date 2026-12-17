@@ -499,8 +499,12 @@ describe('Feature 09 — QR Customer Registration & Public CRM Integration Tests
 
     // 1. Public origin security checks
     const origUrl = process.env.PUBLIC_FRONTEND_URL;
+    const origFallbackUrl = process.env.FRONTEND_PUBLIC_URL;
     const origEnv = process.env.NODE_ENV;
+    const origAppEnv = process.env.APP_ENV;
     try {
+      delete process.env.FRONTEND_PUBLIC_URL;
+      delete process.env.APP_ENV;
       for (const badOrigin of [
         'https://8it-cafe-production.up.railway.app',
         'javascript:alert(1)',
@@ -510,15 +514,46 @@ describe('Feature 09 — QR Customer Registration & Public CRM Integration Tests
         process.env.PUBLIC_FRONTEND_URL = badOrigin;
         assert.throws(() => resolvePublicFrontendOrigin(), /prohibited|HTTP or HTTPS|credentials|Invalid/i);
       }
+
+      // Explicit LAN HTTP origin IS allowed in local development mode
+      process.env.NODE_ENV = 'development';
+      process.env.PUBLIC_FRONTEND_URL = 'http://192.168.1.38:5173/';
+      assert.equal(resolvePublicFrontendOrigin(), 'http://192.168.1.38:5173');
+
+      // Staging (APP_ENV=staging) and production must fail closed & block localhost/loopback/private LAN/HTTP
+      for (const [nodeEnv, appEnv] of [['production', ''], ['development', 'staging']]) {
+        process.env.NODE_ENV = nodeEnv;
+        process.env.APP_ENV = appEnv;
+        delete process.env.PUBLIC_FRONTEND_URL;
+        assert.throws(() => resolvePublicFrontendOrigin(), /not configured/i);
+
+        for (const privateOrInsecure of [
+          'http://localhost:5173',
+          'https://localhost:5173',
+          'https://127.0.0.1:5173',
+          'https://[::1]:5173',
+          'https://192.168.1.38',
+          'https://10.0.0.12',
+          'https://172.16.4.2',
+          'http://staging.healthycafe.in'
+        ]) {
+          process.env.PUBLIC_FRONTEND_URL = privateOrInsecure;
+          assert.throws(() => resolvePublicFrontendOrigin(), /HTTPS|Localhost|private LAN|not allowed/i);
+        }
+      }
+
       process.env.NODE_ENV = 'production';
-      process.env.PUBLIC_FRONTEND_URL = 'http://localhost:5173';
-      assert.throws(() => resolvePublicFrontendOrigin(), /HTTPS|Localhost/i);
+      process.env.APP_ENV = 'production';
       process.env.PUBLIC_FRONTEND_URL = 'https://pos.healthycafe.in/';
       assert.equal(resolvePublicFrontendOrigin(), 'https://pos.healthycafe.in');
     } finally {
       process.env.NODE_ENV = origEnv;
+      if (origAppEnv === undefined) delete process.env.APP_ENV;
+      else process.env.APP_ENV = origAppEnv;
       if (origUrl === undefined) delete process.env.PUBLIC_FRONTEND_URL;
       else process.env.PUBLIC_FRONTEND_URL = origUrl;
+      if (origFallbackUrl === undefined) delete process.env.FRONTEND_PUBLIC_URL;
+      else process.env.FRONTEND_PUBLIC_URL = origFallbackUrl;
     }
 
     // Create fresh active QR for security tests

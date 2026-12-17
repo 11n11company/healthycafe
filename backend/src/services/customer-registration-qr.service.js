@@ -74,19 +74,61 @@ function generateOpaqueToken() {
   return crypto.randomBytes(24).toString('base64url');
 }
 
+function isPrivateOrLoopbackHost(hostname) {
+  const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!clean) return true;
+  if (
+    clean === 'localhost' ||
+    clean === '127.0.0.1' ||
+    clean === '0.0.0.0' ||
+    clean === '::1' ||
+    clean === '::' ||
+    clean.endsWith('.local') ||
+    clean.endsWith('.internal') ||
+    clean.endsWith('.localhost')
+  ) {
+    return true;
+  }
+
+  // Reject IPv4 loopback, link-local, CGNAT/private RFC1918 ranges
+  const ipv4Match = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+
+  // Reject IPv6 ULA / link-local
+  if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Resolves and validates the public HealthyCafe frontend origin used inside QR URLs.
- * Never allows legacy 8it-cafe hosts, and fails safely in production if unconfigured.
+ * Never trusts caller Host/Origin headers, blocks legacy 8it-cafe hosts,
+ * and rejects localhost/loopback/private LAN/HTTP origins in staging & production.
  */
-function resolvePublicFrontendOrigin() {
-  const isProd = process.env.NODE_ENV === 'production';
-  const rawOrigin = (
+function resolvePublicFrontendOrigin(overrideOrigin = null) {
+  const appEnv = String(process.env.APP_ENV || '').trim().toLowerCase();
+  const isStrictDeployment =
+    process.env.NODE_ENV === 'production' ||
+    appEnv === 'production' ||
+    appEnv === 'staging';
+
+  const configuredOrigin = (
+    (overrideOrigin ? String(overrideOrigin) : '') ||
     process.env.PUBLIC_FRONTEND_URL ||
     process.env.FRONTEND_PUBLIC_URL ||
-    (isProd ? '' : 'http://localhost:5173')
+    (isStrictDeployment ? '' : 'http://localhost:5173')
   ).trim().replace(/\/+$/, '');
 
-  if (!rawOrigin) {
+  if (!configuredOrigin) {
     throw new CustomerQrError(
       'Public frontend origin (PUBLIC_FRONTEND_URL) is not configured for QR generation.',
       'PUBLIC_ORIGIN_NOT_CONFIGURED',
@@ -96,7 +138,7 @@ function resolvePublicFrontendOrigin() {
 
   let parsed;
   try {
-    parsed = new URL(rawOrigin);
+    parsed = new URL(configuredOrigin);
   } catch {
     throw new CustomerQrError('Invalid PUBLIC_FRONTEND_URL configuration.', 'INVALID_PUBLIC_ORIGIN', 500);
   }
@@ -113,12 +155,16 @@ function resolvePublicFrontendOrigin() {
     throw new CustomerQrError('Legacy 8it-cafe origins are prohibited for HealthyCafe QR codes.', 'FORBIDDEN_PUBLIC_ORIGIN', 500);
   }
 
-  if (isProd) {
+  if (isStrictDeployment) {
     if (parsed.protocol !== 'https:') {
-      throw new CustomerQrError('Production QR public origin must use HTTPS.', 'INSECURE_PUBLIC_ORIGIN', 500);
+      throw new CustomerQrError('Staging/production QR public origin must use HTTPS.', 'INSECURE_PUBLIC_ORIGIN', 500);
     }
-    if (hostLower === 'localhost' || hostLower === '127.0.0.1') {
-      throw new CustomerQrError('Localhost is not allowed as the production QR public origin.', 'INVALID_PUBLIC_ORIGIN', 500);
+    if (isPrivateOrLoopbackHost(hostLower)) {
+      throw new CustomerQrError(
+        'Localhost, loopback, and private LAN hosts are not allowed as the staging/production QR public origin.',
+        'INVALID_PUBLIC_ORIGIN',
+        500
+      );
     }
   }
 

@@ -83,7 +83,9 @@ export function WhatsAppAutomationAdmin() {
         const normalized = {
           ...setData.settings,
           business_phone_number_id: setData.settings.business_phone_number_id || '',
-          display_phone_number: setData.settings.display_phone_number || ''
+          display_phone_number: setData.settings.display_phone_number || '',
+          quick_message_near_streak_template: setData.settings.quick_message_near_streak_template || '',
+          quick_message_general_template: setData.settings.quick_message_general_template || ''
         };
         setSettings(normalized);
         setSavedSettingsJson(JSON.stringify(normalized));
@@ -178,6 +180,24 @@ export function WhatsAppAutomationAdmin() {
       setFeedback({ type: 'success', text: 'Message template registered.' });
     } catch (err) {
       setFeedback({ type: 'danger', text: err?.message || 'Failed to save template.' });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveQuickTemplates(e) {
+    e.preventDefault();
+    setFeedback({ type: '', text: '' });
+    setSaving(true);
+    try {
+      await api.whatsappAutomation.saveQuickTemplates({
+        quick_message_near_streak_template: settings.quick_message_near_streak_template,
+        quick_message_general_template: settings.quick_message_general_template
+      });
+      await loadAll();
+      setFeedback({ type: 'success', text: 'Click-to-WhatsApp quick message templates saved.' });
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err?.message || 'Failed to save quick templates.' });
     } finally {
       setSaving(false);
     }
@@ -445,6 +465,39 @@ export function WhatsAppAutomationAdmin() {
 
       {subTab === 'templates' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {canManageTemplates && (
+            <form onSubmit={handleSaveQuickTemplates} style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <strong>Quick Click-to-WhatsApp Message Templates (Customers Directory Action)</strong>
+                <p className="text-xs text-muted">
+                  Used when clicking the WhatsApp icon in Customers. Variables: {'{{name}}'}, {'{{first_name}}'}, {'{{remaining_visits}}'}, {'{{visit_word}}'}, {'{{completed_visits}}'}, {'{{required_visits}}'}, {'{{reward_text}}'}, {'{{cafe_name}}'}.
+                </p>
+              </div>
+              <label className="ui-field">
+                <span className="ui-label">Near-Streak Reminder Template</span>
+                <textarea
+                  rows={2}
+                  className="ui-input"
+                  value={settings.quick_message_near_streak_template || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, quick_message_near_streak_template: e.target.value }))}
+                />
+              </label>
+              <label className="ui-field">
+                <span className="ui-label">General Customer Message Template</span>
+                <textarea
+                  rows={2}
+                  className="ui-input"
+                  value={settings.quick_message_general_template || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, quick_message_general_template: e.target.value }))}
+                />
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button type="submit" disabled={saving}>
+                  <Save className="ui-icon" aria-hidden="true" /> Save Quick Templates
+                </Button>
+              </div>
+            </form>
+          )}
           {canManageTemplates && (
             <form onSubmit={handleSaveTemplate} style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
               <label className="ui-field">

@@ -67,6 +67,15 @@ function createApp(options = {}) {
     : config.trustProxy;
   app.set('trust proxy', trustProxySetting);
 
+  let r2MediaOrigin = null;
+  if (config.storage?.r2?.mediaPublicUrl) {
+    try {
+      r2MediaOrigin = new URL(config.storage.r2.mediaPublicUrl).origin;
+    } catch {
+      r2MediaOrigin = null;
+    }
+  }
+
   // 1. Basic security headers via Helmet
   app.use(helmet({
     contentSecurityPolicy: {
@@ -74,8 +83,8 @@ function createApp(options = {}) {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'blob:'],
-        connectSrc: ["'self'", ...(config.allowedOrigins || [])],
+        imgSrc: ["'self'", 'data:', 'blob:', ...(r2MediaOrigin ? [r2MediaOrigin] : [])],
+        connectSrc: ["'self'", ...(config.allowedOrigins || []), ...(r2MediaOrigin ? [r2MediaOrigin] : [])],
         fontSrc: ["'self'", 'data:'],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"]
@@ -351,7 +360,27 @@ function createApp(options = {}) {
   app.use(express.static(publicDir));
 
   // SPA fallback for frontend client routes (non-API)
-  app.get(['/', '/pos', '/admin', '/admin/dashboard', '/invoices', '/reports', '/login', '/checkout', '/waiter/tables', '/cashier/tables', '/tables'], (req, res, next) => {
+  app.get([
+    '/',
+    '/pos',
+    '/admin',
+    '/admin/dashboard',
+    '/invoices',
+    '/reports',
+    '/login',
+    '/checkout',
+    '/waiter/tables',
+    '/cashier/tables',
+    '/tables',
+    '/register',
+    '/register/:token',
+    '/check-in',
+    '/check-in/:token',
+    '/menu',
+    '/menu/:token',
+    '/loyalty',
+    '/loyalty/:token'
+  ], (req, res, next) => {
     const indexPath = path.join(distDir, 'index.html');
     if (fs.existsSync(indexPath)) {
       return res.sendFile(indexPath);

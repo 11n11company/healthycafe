@@ -159,10 +159,58 @@ async function getAppliedMigrations(client) {
   return res.rows.map((r) => r.name);
 }
 
+const MIGRATION_LOCK_KEY = 842901053;
+
+/**
+ * Inspects migration file version numbering for gaps or out-of-order unapplied files.
+ * Preserves existing sequential runner behavior while surfacing clear diagnostics.
+ */
+function inspectMigrationSequence(files = [], applied = []) {
+  const numericEntries = files
+    .map((file) => {
+      const match = String(file).match(/^(\d{3})_/);
+      const name = String(file).replace(/\.up\.sql$/, '');
+      return {
+        file,
+        name,
+        version: match ? Number(match[1]) : null
+      };
+    })
+    .filter((entry) => entry.version !== null)
+    .sort((a, b) => a.version - b.version);
+
+  const gaps = [];
+  for (let i = 1; i < numericEntries.length; i += 1) {
+    const prev = numericEntries[i - 1].version;
+    const curr = numericEntries[i].version;
+    for (let missing = prev + 1; missing < curr; missing += 1) {
+      gaps.push(missing);
+    }
+  }
+
+  const appliedSet = new Set(applied);
+  const highestAppliedVersion = numericEntries.reduce(
+    (maxV, entry) => (appliedSet.has(entry.name) && entry.version > maxV ? entry.version : maxV),
+    0
+  );
+  const outOfOrder = numericEntries
+    .filter((entry) => !appliedSet.has(entry.name) && entry.version < highestAppliedVersion)
+    .map((entry) => entry.name);
+
+  return {
+    contiguous: gaps.length === 0,
+    gaps,
+    outOfOrder
+  };
+}
+
 async function runUp() {
   console.log(`Connecting to database at ${sanitizedDb.host}:${sanitizedDb.port}/${sanitizedDb.database} (ssl: ${sanitizedDb.ssl})...`);
   const client = await getClient();
+  let lockAcquired = false;
   try {
+    await client.query('SELECT pg_advisory_lock($1);', [MIGRATION_LOCK_KEY]);
+    lockAcquired = true;
     await ensureMigrationTable(client);
     const applied = await getAppliedMigrations(client);
 
@@ -170,6 +218,16 @@ async function runUp() {
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.up.sql'))
       .sort();
+
+    const seq = inspectMigrationSequence(files, applied);
+    if (!seq.contiguous) {
+      console.warn(`⚠ Migration version gap detected: missing version number(s) ${seq.gaps.join(', ')}.`);
+    }
+    if (seq.outOfOrder.length > 0) {
+      throw new Error(
+        `Out-of-order unapplied migration(s) detected (${seq.outOfOrder.join(', ')}). Refusing unsafe implicit backfill without explicit manual intervention.`
+      );
+    }
 
     let count = 0;
     for (const file of files) {
@@ -205,6 +263,9 @@ async function runUp() {
       console.log(`Successfully applied ${count} migration(s).`);
     }
   } finally {
+    if (lockAcquired) {
+      await client.query('SELECT pg_advisory_unlock($1);', [MIGRATION_LOCK_KEY]).catch(() => {});
+    }
     await client.end();
   }
 }
@@ -308,5 +369,6 @@ module.exports = {
   runDown,
   runStatus,
   config,
-  sanitizeMigrationSql
+  sanitizeMigrationSql,
+  inspectMigrationSequence
 };

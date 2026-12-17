@@ -1,13 +1,14 @@
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const { pool } = require('../config/database');
-const config = require('../config/env');
+const { resolveIndependentHmacSecret } = require('../utils/secret-config');
 const { normalizePhoneNumber, maskPhoneNumber } = require('../utils/phone');
 const { getProviderReadiness, sendAuthenticationCode } = require('./otp-provider.service');
 const { getCustomerLoyaltyOverview, listCustomerLoyaltyTransactions } = require('./loyalty-points.service');
 const { getCustomerStreakStatus } = require('./loyalty-streak.service');
 const { listCustomerRewards } = require('./loyalty-rewards.service');
 const { getCustomerSummary, listCustomerPurchases, listCustomerActivity } = require('./customer-activity.service');
+const { resolvePublicFrontendOrigin } = require('./customer-registration-qr.service');
 const {
   enqueueWhatsappAutomationEventTx,
   suppressPendingWhatsappForCustomerTx
@@ -61,18 +62,15 @@ function validateUuid(value, label = 'ID') {
 }
 
 function getHmacSecret() {
-  const configured = (process.env.CUSTOMER_PORTAL_HMAC_SECRET || config.jwtAccessSecret || '').trim();
-  if (process.env.NODE_ENV === 'production') {
-    if (!configured || configured.length < 32 || configured.includes('dev-key') || configured.includes('change_this')) {
-      throw new CustomerPortalError(
-        'Customer portal cryptographic secret is not securely configured for production.',
-        'PORTAL_SECRET_MISCONFIGURED',
-        503
-      );
-    }
-    return configured;
-  }
-  return configured || 'hc-customer-portal-hmac-test-only-key-not-for-prod';
+  return resolveIndependentHmacSecret({
+    env: process.env,
+    testFallback: 'hc-customer-portal-hmac-test-only-key-not-for-prod',
+    createError: (reason) => new CustomerPortalError(
+      `Customer portal cryptographic secret is not securely configured (${reason})`,
+      'PORTAL_SECRET_MISCONFIGURED',
+      503
+    )
+  });
 }
 
 function hashToken(raw) {
@@ -444,7 +442,7 @@ async function rotatePortalQrToken(companyId, userId, qrId, dbPool = pool, audit
   }
 }
 
-async function generatePortalQrAssets(companyId, qrId, originBase, dbPool = pool) {
+async function generatePortalQrAssets(companyId, qrId, originBase = null, dbPool = pool) {
   const validId = validateUuid(qrId, 'QR ID');
   const res = await dbPool.query(
     `SELECT * FROM customer_portal_qr_codes WHERE id = $1 AND company_id = $2`,
@@ -454,7 +452,7 @@ async function generatePortalQrAssets(companyId, qrId, originBase, dbPool = pool
     throw new CustomerPortalError('Customer portal QR code not found.', 'QR_NOT_FOUND', 404);
   }
   const qr = res.rows[0];
-  const base = String(originBase || 'http://localhost:5173').replace(/\/+$/, '');
+  const base = resolvePublicFrontendOrigin(originBase);
   const targetUrl = `${base}/loyalty/${encodeURIComponent(qr.public_token)}`;
   const [pngDataUrl, svgString] = await Promise.all([
     QRCode.toDataURL(targetUrl, { width: 320, margin: 2 }),

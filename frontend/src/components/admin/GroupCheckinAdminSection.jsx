@@ -26,6 +26,9 @@ export function GroupCheckinAdminSection() {
     guest_streak_eligible: false,
     allow_new_customer_registration: true,
     allow_cashier_manual_add: true,
+    require_bill_otp: true,
+    approval_mode: 'MANUAL_APPROVAL',
+    include_otp_on_thermal_receipt: true,
     checkin_instructions: '',
     privacy_notice: '',
     privacy_notice_version: 'v1.0-dev'
@@ -79,6 +82,9 @@ export function GroupCheckinAdminSection() {
         guestStreakEligible: Boolean(form.guest_streak_eligible),
         allowNewCustomerRegistration: Boolean(form.allow_new_customer_registration),
         allowCashierManualAdd: Boolean(form.allow_cashier_manual_add),
+        requireBillOtp: Boolean(form.require_bill_otp),
+        approvalMode: form.approval_mode || 'MANUAL_APPROVAL',
+        includeOtpOnThermalReceipt: form.include_otp_on_thermal_receipt !== false,
         checkinInstructions: form.checkin_instructions,
         privacyNotice: form.privacy_notice,
         privacyNoticeVersion: form.privacy_notice_version
@@ -162,6 +168,41 @@ export function GroupCheckinAdminSection() {
           />
           Allow Cashier Manual Add
         </label>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
+          <input
+            type="checkbox"
+            checked={Boolean(form.require_bill_otp)}
+            disabled={!canConfigure}
+            onChange={(e) => setForm((f) => ({ ...f, require_bill_otp: e.target.checked }))}
+          />
+          Require Bill OTP &amp; Headcount Cap
+        </label>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <input
+            type="checkbox"
+            checked={form.include_otp_on_thermal_receipt !== false}
+            disabled={!canConfigure}
+            onChange={(e) => setForm((f) => ({ ...f, include_otp_on_thermal_receipt: e.target.checked }))}
+          />
+          Include Loyalty QR &amp; Bill OTP on Thermal Receipt
+        </label>
+
+        <div>
+          <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>
+            Guest Approval Mode
+          </label>
+          <select
+            disabled={!canConfigure}
+            value={form.approval_mode || 'MANUAL_APPROVAL'}
+            onChange={(e) => setForm((f) => ({ ...f, approval_mode: e.target.value }))}
+            style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid #CBD5E1', background: '#FFF' }}
+          >
+            <option value="MANUAL_APPROVAL">Manual Cashier Approval (Default)</option>
+            <option value="AUTOMATIC_APPROVAL">Automatic Approval on Valid Claim</option>
+          </select>
+        </div>
 
         <div>
           <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>Max Participants (2–20)</label>

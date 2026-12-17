@@ -612,13 +612,62 @@ async function claimNextPrintJobs({ companyId, agentId, agentDeviceType = 'CASHI
 
     const printerMap = new Map(printerRes.rows.map(p => [p.id, p]));
 
-    const jobsWithPrinters = claimedRows.map(job => ({
-      ...job,
-      claimToken: job.claim_token,
-      lockExpiresAt: job.lock_expires_at,
-      leaseDurationSeconds: leaseSeconds,
-      printer: printerMap.get(job.printer_id) || null
-    }));
+    const jobsWithPrinters = [];
+    const { decryptEphemeralReceiptOtp } = require('./group-checkin.service');
+
+    for (const job of claimedRows) {
+      const printer = printerMap.get(job.printer_id) || null;
+      let cleanPayload = job.payload && typeof job.payload === 'object' ? { ...job.payload } : job.payload;
+
+      // Decrypt ephemeral receipt OTP ONLY for active COUNTER_RECEIPT jobs (never KOT / WAITER_TABLET)
+      if (cleanPayload && cleanPayload.groupCheckin) {
+        if (isWaiter || job.job_type !== 'RECEIPT' || printer?.printer_role !== 'COUNTER_RECEIPT') {
+          const { groupCheckin: _removed, ...rest } = cleanPayload;
+          cleanPayload = rest;
+        } else {
+          const gc = { ...cleanPayload.groupCheckin };
+          let sessionStillActive = true;
+          if (gc.sessionId) {
+            const sRes = await client.query(
+              `SELECT status, otp_required, otp_exhausted_at, otp_locked_at,
+                      (expires_at <= clock_timestamp()) AS is_expired
+               FROM invoice_group_checkin_sessions
+               WHERE id = $1 AND company_id = $2
+               LIMIT 1`,
+              [gc.sessionId, companyId]
+            );
+            const sRow = sRes.rows[0];
+            sessionStillActive = Boolean(
+              sRow &&
+              sRow.status === 'OPEN' &&
+              !sRow.otp_exhausted_at &&
+              !sRow.otp_locked_at &&
+              !sRow.is_expired
+            );
+          }
+          if (!sessionStillActive) {
+            const { groupCheckin: _expired, ...rest } = cleanPayload;
+            cleanPayload = rest;
+          } else {
+            const plainOtp = gc.otpEncrypted ? decryptEphemeralReceiptOtp(gc.otpEncrypted) : null;
+            delete gc.otpEncrypted;
+            if (plainOtp) {
+              gc.joinOtp = plainOtp;
+            }
+            cleanPayload.groupCheckin = gc;
+          }
+        }
+      }
+
+      jobsWithPrinters.push({
+        ...job,
+        payload: cleanPayload,
+        claimToken: job.claim_token,
+        lockExpiresAt: job.lock_expires_at,
+        leaseDurationSeconds: leaseSeconds,
+        printer
+      });
+    }
 
     await client.query('COMMIT');
     return jobsWithPrinters;
@@ -758,13 +807,17 @@ async function completePrintJob({ companyId, agentId, jobId, claimToken = null, 
       ? statusDetail
       : 'ACKNOWLEDGED';
 
-    // Update job status to COMPLETED
+    // Update job status to COMPLETED and scrub any encrypted OTP envelope from payload
     await client.query(
       `UPDATE print_jobs
        SET status = 'COMPLETED',
            status_detail = $1,
            lock_expires_at = NULL,
            last_error = NULL,
+           payload = CASE
+             WHEN payload ? 'groupCheckin' THEN jsonb_strip_nulls(payload #- '{groupCheckin,otpEncrypted}')
+             ELSE payload
+           END,
            updated_at = clock_timestamp()
        WHERE id = $2`,
       [validStatusDetail, jobId]
@@ -830,9 +883,14 @@ async function failPrintJob({ companyId, agentId, jobId, claimToken = null, erro
            claim_token = $3,
            lock_expires_at = NULL,
            last_error = $4,
+           payload = CASE
+             WHEN $6::boolean AND (payload ? 'groupCheckin')
+             THEN jsonb_strip_nulls(payload #- '{groupCheckin,otpEncrypted}')
+             ELSE payload
+           END,
            updated_at = clock_timestamp()
        WHERE id = $5`,
-      [nextStatus, nextAgentId, nextClaimToken, errorMessage, jobId]
+      [nextStatus, nextAgentId, nextClaimToken, errorMessage, jobId, !willRetry]
     );
 
     // Record diagnostic attempt
@@ -983,7 +1041,7 @@ async function renewPrintJobLease({ companyId, agentId, jobId, claimToken = null
  * Automatically or manually enqueues a customer receipt print job for the cashier counter printer.
  * Supports both original receipts and audited reprint copies.
  */
-async function enqueueReceiptPrintJob(dbClientOrPool, { companyId, invoiceId, userId = null, isReprint = false, reprintReason = null }) {
+async function enqueueReceiptPrintJob(dbClientOrPool, { companyId, invoiceId, userId = null, isReprint = false, reprintReason = null, ephemeralGroupSession = null }) {
   const db = dbClientOrPool || pool;
 
   // 1. Fetch invoice header
@@ -1154,6 +1212,64 @@ async function enqueueReceiptPrintJob(dbClientOrPool, { companyId, invoiceId, us
     footer: "Thank you for visiting! Have a wonderful day."
   };
 
+  // Conditionally attach Group Loyalty QR & encrypted OTP ONLY to COUNTER_RECEIPT payloads (never KOT)
+  try {
+    const gcSettingsRes = await db.query(
+      `SELECT group_checkin_enabled, include_otp_on_thermal_receipt
+       FROM group_checkin_settings
+       WHERE company_id = $1
+       LIMIT 1`,
+      [companyId]
+    );
+    const gcSettings = gcSettingsRes.rows[0];
+    const shouldIncludeReceiptGroup = Boolean(gcSettings?.group_checkin_enabled) &&
+      (gcSettings?.include_otp_on_thermal_receipt !== false);
+
+    if (shouldIncludeReceiptGroup) {
+      let activeSession = ephemeralGroupSession;
+      if (!activeSession) {
+        const sessRowRes = await db.query(
+          `SELECT id, public_token, otp_required, otp_max_redemptions, otp_redemptions_count,
+                  max_additional_guests_snapshot, max_participants_snapshot, validity_minutes_snapshot,
+                  expires_at
+           FROM invoice_group_checkin_sessions
+           WHERE company_id = $1 AND invoice_id = $2
+             AND status = 'OPEN'
+             AND otp_exhausted_at IS NULL
+             AND otp_locked_at IS NULL
+             AND expires_at > clock_timestamp()
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [companyId, invoiceId]
+        );
+        activeSession = sessRowRes.rows[0] || null;
+      }
+
+      if (activeSession && activeSession.public_token) {
+        const { resolvePublicFrontendOrigin } = require('./customer-registration-qr.service');
+        const { encryptEphemeralReceiptOtp } = require('./group-checkin.service');
+        const origin = resolvePublicFrontendOrigin();
+        const checkinUrl = activeSession.checkin_url || `${origin}/check-in/${encodeURIComponent(activeSession.public_token)}`;
+        const rawOtp = activeSession.join_otp || activeSession.joinOtp || null;
+        receiptPayload.groupCheckin = {
+          sessionId: activeSession.id,
+          checkinUrl,
+          otpRequired: Boolean(activeSession.otp_required),
+          otpEncrypted: rawOtp ? encryptEphemeralReceiptOtp(rawOtp) : null,
+          additionalGuestSlots: activeSession.otp_max_redemptions ?? activeSession.max_additional_guests ?? activeSession.max_additional_guests_snapshot ?? null,
+          totalGroupSize: Number(activeSession.max_participants || activeSession.max_participants_snapshot || 2),
+          validityMinutes: Number(activeSession.validity_minutes || activeSession.validity_minutes_snapshot || 15),
+          expiresAt: activeSession.expires_at || null
+        };
+      }
+    }
+  } catch (grpReceiptErr) {
+    logger.warn('Non-blocking omission of groupCheckin receipt footer', {
+      invoiceId,
+      error: grpReceiptErr.message
+    });
+  }
+
   await db.query(
     `INSERT INTO print_jobs (
        id, company_id, invoice_id, printer_id, payload, job_type, status, attempts_count, created_at
@@ -1175,7 +1291,7 @@ async function enqueueReceiptPrintJob(dbClientOrPool, { companyId, invoiceId, us
  * Processes a single receipt print outbox entry post-commit or during recovery. (Finding 9)
  * Concurrency-safe: utilizes SELECT ... FOR UPDATE SKIP LOCKED.
  */
-async function processReceiptOutboxEntry(outboxId, dbPool = pool) {
+async function processReceiptOutboxEntry(outboxId, dbPool = pool, options = {}) {
   if (!outboxId) return null;
 
   const client = await dbPool.connect();
@@ -1206,7 +1322,8 @@ async function processReceiptOutboxEntry(outboxId, dbPool = pool) {
       receiptJob = await enqueueReceiptPrintJob(client, {
         companyId: outbox.company_id,
         invoiceId: outbox.invoice_id,
-        userId: outbox.user_id
+        userId: outbox.user_id,
+        ephemeralGroupSession: options?.ephemeralGroupSession || null
       });
     } catch (printErr) {
       await client.query(

@@ -2571,11 +2571,86 @@ describe('Frontend POS & Administration Interface Tests', () => {
       const custAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
 
       assert.ok(apiCode.includes('whatsappAutomation:') && apiCode.includes('/whatsapp-automation/outbox') && apiCode.includes('verifyTemplate:') && apiCode.includes('getWhatsAppConnectLink:'));
+      assert.ok(dashCode.includes("import { useAuth } from '../../context/AuthContext'"));
       assert.ok(dashCode.includes("activeTab === 'whatsapp_automation'") && dashCode.includes("hasPermission('whatsapp:read')") && dashCode.includes('WhatsAppAutomationAdmin'));
       assert.ok(waAdminCode.includes('Master WhatsApp Automation Switch') && waAdminCode.includes('Recipient (Masked)') && waAdminCode.includes('ZERO live sends') && waAdminCode.includes('verification_source') && waAdminCode.includes('provider_attempts'));
       assert.ok(pubRegCode.includes('Connect WhatsApp (Optional') && pubRegCode.includes('whatsappConnect.wa_url'));
       assert.ok(custAdminCode.includes('Connect WhatsApp Link') && custAdminCode.includes('getWhatsAppConnectLink'));
       assert.ok(!waAdminCode.includes('WHATSAPP_ACCESS_TOKEN'));
+    });
+  });
+
+  describe('Suite 48: Pre-Deployment SPA QR Fallback & API Base Resolution', () => {
+    it('resolves same-origin /api/v1 by default and honors VITE_API_BASE_URL when configured', async () => {
+      const apiMod = await import('../src/services/api.js');
+      assert.equal(apiMod.resolveApiBase(), '/api/v1');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      assert.ok(apiCode.includes('VITE_API_BASE_URL'));
+      assert.ok(apiCode.includes('const API_BASE = resolveApiBase()'));
+    });
+
+    it('serves compiled SPA index.html for customer QR direct routes on single-service Express hosting', async () => {
+      for (const qrRoute of [
+        '/register/test_token_123456',
+        '/check-in/test_token_123456',
+        '/menu/test_token_123456',
+        '/loyalty/test_token_123456'
+      ]) {
+        const res = await request(app).get(qrRoute);
+        assert.strictEqual(res.status, 200, `Expected 200 SPA HTML for ${qrRoute}`);
+        assert.ok(res.text.includes('id="root"'), `Expected React root mount on ${qrRoute}`);
+      }
+    });
+
+    it('CustomerAdmin unwraps API envelope data cleanly for directory, profile detail, and consents', () => {
+      const custAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+      assert.ok(custAdminCode.includes('const payload = res?.data || res;'));
+      assert.ok(custAdminCode.includes('setCustomers(payload?.items || [])'));
+      assert.ok(custAdminCode.includes('const detail = detailRes?.data || detailRes;'));
+      assert.ok(custAdminCode.includes('setSelectedCustomer(updRes?.data || updRes);'));
+    });
+
+    it('Customers table provides WhatsApp icon action and editable near-streak templates', () => {
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      const custAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+      const waAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/WhatsAppAutomationAdmin.jsx'), 'utf8');
+
+      assert.ok(apiCode.includes('getWhatsAppQuickDraft') && apiCode.includes('openWhatsAppQuickMessage') && apiCode.includes('saveQuickTemplates'));
+      assert.ok(custAdminCode.includes('WhatsAppIcon') && custAdminCode.includes('openWhatsAppQuickModal') && custAdminCode.includes('Open in WhatsApp'));
+      assert.ok(custAdminCode.includes('WhatsApp Templates') && custAdminCode.includes('Near-Streak Reminder'));
+      assert.ok(waAdminCode.includes('Quick Click-to-WhatsApp Message Templates') && waAdminCode.includes('Save Quick Templates'));
+    });
+
+    it('validates bill-specific Group Loyalty OTP form helpers and CheckoutModal/ReceiptModal/PublicPage wiring', async () => {
+      const mod = await import('../src/utils/groupCheckin.js');
+      const okRes = mod.validatePublicGroupClaimForm({ fullName: 'Ayaan', phone: '9876543210', privacyAcknowledged: true, otp: '000421', otpRequired: true });
+      assert.equal(okRes.valid, true);
+      const badRes = mod.validatePublicGroupClaimForm({ fullName: 'Ayaan', phone: '9876543210', privacyAcknowledged: true, otp: '12ab', otpRequired: true });
+      assert.equal(badRes.valid, false);
+      assert.ok(badRes.errors.otp);
+      assert.equal(mod.formatOtpCountdown(new Date(100000 + 125000).toISOString(), 100000), '02:05');
+      assert.equal(mod.formatOtpCountdown(new Date(99000).toISOString(), 100000), '00:00');
+
+      const regBreakdown = mod.computeGroupHeadcountBreakdown({ totalGroupSize: 5, hasPrimaryCustomer: true, maxParticipants: 10 });
+      assert.deepEqual(regBreakdown, { totalGroupSize: 5, primaryCustomerCount: 1, additionalGuestSlots: 4, minTotal: 2, maxTotal: 10 });
+      const anonBreakdown = mod.computeGroupHeadcountBreakdown({ totalGroupSize: 5, hasPrimaryCustomer: false, maxParticipants: 10 });
+      assert.deepEqual(anonBreakdown, { totalGroupSize: 5, primaryCustomerCount: 0, additionalGuestSlots: 5, minTotal: 1, maxTotal: 10 });
+
+      const checkoutCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/CheckoutModal.jsx'), 'utf8');
+      const posCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/POSScreen.jsx'), 'utf8');
+      const panelCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/InvoiceGroupCheckinPanel.jsx'), 'utf8');
+      const receiptCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/ReceiptModal.jsx'), 'utf8');
+      const adminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/GroupCheckinAdminSection.jsx'), 'utf8');
+      const pubCode = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicGroupCheckinPage.jsx'), 'utf8');
+
+      assert.ok(checkoutCode.includes('Generate Bill Group Loyalty OTP on Print Bill') && checkoutCode.includes('Total People in Group') && checkoutCode.includes('Additional Guest Slots:'));
+      assert.ok(checkoutCode.includes('hasPrimaryCustomer: Boolean(custState.selectedCustomer?.id)'));
+      assert.ok(!checkoutCode.includes('customerState.customer'));
+      assert.ok(posCode.includes('initialGroupSession={completedGroupSession}') && posCode.includes('initialGroupError={completedGroupError}'));
+      assert.ok(panelCode.includes('Bill Group Loyalty OTP') && panelCode.includes('activeJoinOtp') && panelCode.includes('Retry Generate Bill OTP'));
+      assert.ok(receiptCode.includes('JOIN GROUP LOYALTY ON THIS BILL') && receiptCode.includes('BILL OTP:'));
+      assert.ok(adminCode.includes('AUTOMATIC_APPROVAL') && adminCode.includes('MANUAL_APPROVAL') && adminCode.includes('Include Loyalty QR &amp; Bill OTP on Thermal Receipt'));
+      assert.ok(pubCode.includes('Bill OTP (6-digit code from cashier)') && pubCode.includes('config.otp_required'));
     });
   });
 });

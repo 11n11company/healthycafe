@@ -18,7 +18,22 @@ import {
   getPurchaseStatusBadge,
   buildCustomerHistoryQuery
 } from '../../utils/customerProfile';
-import { UserPlus, Eye, Pencil, Power, RefreshCw } from 'lucide-react';
+import { UserPlus, Eye, Pencil, Power, RefreshCw, MessageCircle, Settings2 } from 'lucide-react';
+
+function WhatsAppIcon({ size = 15 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      <path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.46 0 .1 5.36.1 11.96c0 2.11.55 4.17 1.6 5.99L0 24l6.22-1.63a11.92 11.92 0 0 0 5.84 1.5h.01c6.6 0 11.96-5.36 11.96-11.96 0-3.19-1.24-6.19-3.51-8.43Zm-8.46 18.38h-.01a9.9 9.9 0 0 1-5.05-1.38l-.36-.21-3.69.97.98-3.6-.23-.37a9.92 9.92 0 0 1-1.52-5.31C2.18 6.5 6.62 2.06 12.06 2.06c2.64 0 5.12 1.03 6.99 2.9a9.83 9.83 0 0 1 2.9 6.99c0 5.45-4.44 9.91-9.89 9.91Zm5.43-7.41c-.3-.15-1.76-.87-2.04-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.27.49 1.7.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.12-.27-.2-.57-.35Z" />
+    </svg>
+  );
+}
 
 const STATUS_FILTERS = [
   { value: 'all', label: 'All' },
@@ -46,14 +61,11 @@ export function CustomerAdmin() {
   const canManageStatus = hasPermission('customer:manage_status');
   const canViewQrReg = hasPermission('customer_registration:read');
   const [adminView, setAdminView] = useState('directory');
-  const [waConnectInfo, setWaConnectInfo] = useState(null);
-  const [waConnectLoading, setWaConnectLoading] = useState(false);
-  useEffect(() => {
-    setWaConnectInfo(null);
-  }, [selectedCustomer?.id]);
   const [sourceFilter, setSourceFilter] = useState('all');
   const canManageConsent = hasPermission('customer:manage_consent');
   const canViewInvoiceDetails = hasPermission('order:read');
+  const canManageQuickTemplates =
+    hasPermission('whatsapp:manage_templates') || hasPermission('whatsapp:configure');
 
   const [customers, setCustomers] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
@@ -86,6 +98,12 @@ export function CustomerAdmin() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileTab, setProfileTab] = useState('overview');
   const profileSeqRef = useRef(0);
+  const [waConnectInfo, setWaConnectInfo] = useState(null);
+  const [waConnectLoading, setWaConnectLoading] = useState(false);
+
+  useEffect(() => {
+    setWaConnectInfo(null);
+  }, [selectedCustomer?.id]);
 
   // Summary state
   const [summaryData, setSummaryData] = useState(null);
@@ -114,6 +132,21 @@ export function CustomerAdmin() {
   const [selectedInvoiceDetail, setSelectedInvoiceDetail] = useState(null);
   const [loadingInvoiceDetail, setLoadingInvoiceDetail] = useState(false);
 
+  // Quick WhatsApp Message Modal & Editable Templates
+  const [waModalCustomer, setWaModalCustomer] = useState(null);
+  const [waDraft, setWaDraft] = useState(null);
+  const [waDraftLoading, setWaDraftLoading] = useState(false);
+  const [waDraftError, setWaDraftError] = useState('');
+  const [waMode, setWaMode] = useState('near_streak');
+  const [waMessageText, setWaMessageText] = useState('');
+  const [waSending, setWaSending] = useState(false);
+  const [waEditTemplateOpen, setWaEditTemplateOpen] = useState(false);
+  const [waTplModalOpen, setWaTplModalOpen] = useState(false);
+  const [waTplForm, setWaTplForm] = useState({ near_streak: '', general: '' });
+  const [waTplSaving, setWaTplSaving] = useState(false);
+  const [waTplError, setWaTplError] = useState('');
+  const [waTplSuccess, setWaTplSuccess] = useState('');
+
   const fetchCustomers = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -125,8 +158,9 @@ export function CustomerAdmin() {
         page,
         limit: 20
       });
-      setCustomers(res?.items || []);
-      setPagination(res?.pagination || { page: 1, limit: 20, total: 0, totalPages: 1 });
+      const payload = res?.data || res;
+      setCustomers(payload?.items || []);
+      setPagination(payload?.pagination || { page: 1, limit: 20, total: 0, totalPages: 1 });
     } catch (err) {
       setError(err.message || 'Failed to load customers.');
     } finally {
@@ -280,7 +314,8 @@ export function CustomerAdmin() {
     setAppliedDates({ startDate: '', endDate: '', status: 'all' });
     setDateFilterError('');
     try {
-      const detail = await api.customers.getById(customerId);
+      const detailRes = await api.customers.getById(customerId);
+      const detail = detailRes?.data || detailRes;
       if (seq !== profileSeqRef.current) return;
       setSelectedCustomer(detail);
       setEditForm({
@@ -399,12 +434,12 @@ export function CustomerAdmin() {
     setProfileError('');
     setSavingProfile(true);
     try {
-      const updated = await api.customers.recordConsent(selectedCustomer.id, {
+      const updRes = await api.customers.recordConsent(selectedCustomer.id, {
         consentType,
         isGranted: nextGranted,
         collectionSource: 'ADMIN'
       });
-      setSelectedCustomer(updated);
+      setSelectedCustomer(updRes?.data || updRes);
       setFeedback({ type: 'success', text: 'Customer consent updated.' });
       await fetchCustomers();
     } catch (err) {
@@ -414,18 +449,120 @@ export function CustomerAdmin() {
     }
   };
 
+  const openWhatsAppQuickModal = async (customer) => {
+    setWaModalCustomer(customer);
+    setWaDraft(null);
+    setWaDraftError('');
+    setWaTplError('');
+    setWaTplSuccess('');
+    setWaEditTemplateOpen(false);
+    setWaDraftLoading(true);
+    try {
+      const res = await api.customers.getWhatsAppQuickDraft(customer.id);
+      const data = res?.data || res;
+      setWaDraft(data);
+      const initialMode = data?.streak?.has_active_program ? 'near_streak' : 'near_streak';
+      setWaMode(initialMode);
+      setWaMessageText(data?.rendered?.[initialMode] || '');
+      setWaTplForm({
+        near_streak: data?.templates?.near_streak || '',
+        general: data?.templates?.general || ''
+      });
+    } catch (err) {
+      setWaDraftError(err?.message || 'Unable to prepare WhatsApp message.');
+    } finally {
+      setWaDraftLoading(false);
+    }
+  };
+
+  const handleOpenTemplateSettingsModal = async () => {
+    setWaTplModalOpen(true);
+    setWaTplError('');
+    setWaTplSuccess('');
+    try {
+      const res = await api.whatsappAutomation.getSettings();
+      const s = res?.data?.settings || {};
+      setWaTplForm({
+        near_streak: s.quick_message_near_streak_template || '',
+        general: s.quick_message_general_template || ''
+      });
+    } catch (err) {
+      setWaTplError(err?.message || 'Unable to load message templates.');
+    }
+  };
+
+  const handleSaveQuickTemplates = async (e) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    setWaTplError('');
+    setWaTplSuccess('');
+    setWaTplSaving(true);
+    try {
+      const res = await api.whatsappAutomation.saveQuickTemplates({
+        quick_message_near_streak_template: waTplForm.near_streak,
+        quick_message_general_template: waTplForm.general
+      });
+      const saved = res?.data || {};
+      setWaTplForm({
+        near_streak: saved.quick_message_near_streak_template || waTplForm.near_streak,
+        general: saved.quick_message_general_template || waTplForm.general
+      });
+      setWaTplSuccess('WhatsApp message templates saved.');
+      if (waModalCustomer) {
+        const refreshed = await api.customers.getWhatsAppQuickDraft(waModalCustomer.id);
+        const rData = refreshed?.data || refreshed;
+        setWaDraft(rData);
+        setWaMessageText(rData?.rendered?.[waMode] || '');
+        setWaEditTemplateOpen(false);
+      }
+    } catch (err) {
+      setWaTplError(err?.message || 'Failed to save quick message templates.');
+    } finally {
+      setWaTplSaving(false);
+    }
+  };
+
+  const handleOpenInWhatsApp = async () => {
+    if (!waModalCustomer || !waMessageText.trim()) return;
+    setWaDraftError('');
+    setWaSending(true);
+    try {
+      const res = await api.customers.openWhatsAppQuickMessage(waModalCustomer.id, {
+        messageText: waMessageText,
+        templateType: waMode === 'near_streak' ? 'NEAR_STREAK' : 'GENERAL'
+      });
+      const waUrl = res?.data?.wa_url;
+      if (waUrl && typeof window !== 'undefined') {
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+      }
+      setFeedback({ type: 'success', text: `WhatsApp message prepared for ${waModalCustomer.full_name}.` });
+      setWaModalCustomer(null);
+    } catch (err) {
+      setWaDraftError(err?.message || 'Unable to generate WhatsApp link.');
+    } finally {
+      setWaSending(false);
+    }
+  };
+
   return (
     <div className="ui-page-stack">
       <PageHeader
         title="Customers"
         subtitle="Manage customer profiles, normalized mobile identities, and communication consents."
         actions={
-          canCreate ? (
-            <Button variant="primary" onClick={handleOpenAdd}>
-              <UserPlus className="ui-icon" aria-hidden="true" />
-              Add Customer
-            </Button>
-          ) : null
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {canManageQuickTemplates && (
+              <Button variant="secondary" onClick={handleOpenTemplateSettingsModal}>
+                <Settings2 className="ui-icon" aria-hidden="true" />
+                WhatsApp Templates
+              </Button>
+            )}
+            {canCreate && (
+              <Button variant="primary" onClick={handleOpenAdd}>
+                <UserPlus className="ui-icon" aria-hidden="true" />
+                Add Customer
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -548,7 +685,22 @@ export function CustomerAdmin() {
                       </Badge>
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                      <div style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center' }}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!c.is_active}
+                          onClick={() => openWhatsAppQuickModal(c)}
+                          title={c.is_active ? `Send WhatsApp message to ${c.full_name}` : 'Activate customer to send WhatsApp'}
+                          aria-label={`Send WhatsApp message to ${c.full_name}`}
+                          style={{
+                            color: c.is_active ? '#15803D' : undefined,
+                            borderColor: c.is_active ? '#86EFAC' : undefined,
+                            backgroundColor: c.is_active ? '#F0FDF4' : undefined
+                          }}
+                        >
+                          <WhatsAppIcon size={15} />
+                        </Button>
                         <Button size="sm" variant="secondary" onClick={() => openProfile(c.id)}>
                           <Eye className="ui-icon" aria-hidden="true" />
                           Profile
@@ -1314,6 +1466,225 @@ export function CustomerAdmin() {
           invoice={selectedInvoiceDetail}
           company={companyInfo}
         />
+      )}
+
+      {/* Quick Send WhatsApp Message Modal */}
+      {waModalCustomer && (
+        <Modal
+          isOpen={Boolean(waModalCustomer)}
+          onClose={() => setWaModalCustomer(null)}
+          title={`WhatsApp Message — ${waModalCustomer.full_name}`}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {waDraftError && <Alert type="danger">{waDraftError}</Alert>}
+            {waTplSuccess && <Alert type="success">{waTplSuccess}</Alert>}
+
+            {waDraftLoading ? (
+              <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                Loading customer streak details and message template...
+              </div>
+            ) : waDraft ? (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', padding: '0.65rem 0.75rem', borderRadius: '8px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{waDraft.full_name}</div>
+                    <div className="mono" style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                      {waModalCustomer.phone_e164 || waDraft.masked_phone}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <Badge variant={waDraft.whatsapp_consent ? 'success' : 'warning'}>
+                      {waDraft.whatsapp_consent ? 'WhatsApp Consent Granted' : 'No WhatsApp Opt-In'}
+                    </Badge>
+                    {waDraft.streak?.has_active_program && (
+                      <Badge variant="info">
+                        {waDraft.streak.remaining_visits} {waDraft.streak.remaining_visits === 1 ? 'visit' : 'visits'} to {waDraft.streak.reward_text}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+
+                {!waDraft.whatsapp_consent && (
+                  <Alert type="warning">
+                    This customer has not granted promotional WhatsApp consent in CRM yet. Confirm customer permission before sending promotional offers.
+                  </Alert>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <Button
+                      size="sm"
+                      variant={waMode === 'near_streak' ? 'primary' : 'secondary'}
+                      onClick={() => {
+                        setWaMode('near_streak');
+                        setWaMessageText(waDraft.rendered?.near_streak || '');
+                      }}
+                    >
+                      Near-Streak Reminder
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={waMode === 'general' ? 'primary' : 'secondary'}
+                      onClick={() => {
+                        setWaMode('general');
+                        setWaMessageText(waDraft.rendered?.general || '');
+                      }}
+                    >
+                      General Message
+                    </Button>
+                  </div>
+                  {canManageQuickTemplates && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setWaEditTemplateOpen((prev) => !prev)}
+                    >
+                      <Settings2 className="ui-icon" aria-hidden="true" />
+                      {waEditTemplateOpen ? 'Hide Template Editor' : 'Customize Saved Template'}
+                    </Button>
+                  )}
+                </div>
+
+                {waEditTemplateOpen && canManageQuickTemplates && (
+                  <form
+                    onSubmit={handleSaveQuickTemplates}
+                    style={{ padding: '0.75rem', borderRadius: '8px', backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+                  >
+                    {waTplError && <Alert type="danger">{waTplError}</Alert>}
+                    <div style={{ fontSize: '0.78rem', fontWeight: 600, color: '#065F46' }}>
+                      Edit Default Saved Template ({waMode === 'near_streak' ? 'Near-Streak Reminder' : 'General Message'})
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                      {(waDraft.placeholders || []).map((ph) => (
+                        <button
+                          key={ph}
+                          type="button"
+                          className="ui-btn ui-btn--outline ui-btn--sm"
+                          style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem' }}
+                          onClick={() => {
+                            const key = waMode === 'near_streak' ? 'near_streak' : 'general';
+                            setWaTplForm((prev) => ({ ...prev, [key]: `${prev[key]} ${ph}`.trim() }));
+                          }}
+                        >
+                          + {ph}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      rows={3}
+                      className="form-control"
+                      value={waMode === 'near_streak' ? waTplForm.near_streak : waTplForm.general}
+                      onChange={(e) => {
+                        const key = waMode === 'near_streak' ? 'near_streak' : 'general';
+                        setWaTplForm((prev) => ({ ...prev, [key]: e.target.value }));
+                      }}
+                      required
+                    />
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <Button type="submit" size="sm" variant="primary" disabled={waTplSaving}>
+                        {waTplSaving ? 'Saving...' : 'Save Default Template'}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                <div>
+                  <label className="form-label" htmlFor="wa-quick-message-box">
+                    Message to Send (editable before opening WhatsApp)
+                  </label>
+                  <textarea
+                    id="wa-quick-message-box"
+                    rows={4}
+                    className="form-control"
+                    maxLength={1000}
+                    value={waMessageText}
+                    onChange={(e) => setWaMessageText(e.target.value)}
+                  />
+                  <div style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', marginTop: '0.25rem' }}>
+                    {waMessageText.length}/1000 characters · Opens WhatsApp Web/App with this message pre-filled.
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', borderTop: '1px solid var(--color-border, #e2e8f0)', paddingTop: '0.75rem' }}>
+                  <Button size="sm" variant="ghost" onClick={() => setWaModalCustomer(null)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={waSending || !waMessageText.trim() || !waDraft.has_valid_phone}
+                    onClick={handleOpenInWhatsApp}
+                    style={{ backgroundColor: '#15803D', borderColor: '#15803D' }}
+                  >
+                    <WhatsAppIcon size={15} />
+                    {waSending ? 'Preparing...' : 'Open in WhatsApp'}
+                  </Button>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </Modal>
+      )}
+
+      {/* Standalone Quick WhatsApp Templates Settings Modal */}
+      {waTplModalOpen && (
+        <Modal
+          isOpen={waTplModalOpen}
+          onClose={() => setWaTplModalOpen(false)}
+          title="WhatsApp Quick Message Templates"
+        >
+          <form onSubmit={handleSaveQuickTemplates} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {waTplError && <Alert type="danger">{waTplError}</Alert>}
+            {waTplSuccess && <Alert type="success">{waTplSuccess}</Alert>}
+
+            <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+              Customize the messages pre-filled when clicking the WhatsApp icon in the Customers list.
+              Available variables:{' '}
+              <code>{'{{name}}'}</code>, <code>{'{{first_name}}'}</code>, <code>{'{{remaining_visits}}'}</code>,{' '}
+              <code>{'{{visit_word}}'}</code>, <code>{'{{completed_visits}}'}</code>, <code>{'{{required_visits}}'}</code>,{' '}
+              <code>{'{{reward_text}}'}</code>, <code>{'{{cafe_name}}'}</code>.
+            </div>
+
+            <div>
+              <label className="form-label" htmlFor="wa-tpl-near-streak">
+                Near-Streak Reminder Template
+              </label>
+              <textarea
+                id="wa-tpl-near-streak"
+                rows={3}
+                className="form-control"
+                value={waTplForm.near_streak}
+                onChange={(e) => setWaTplForm((prev) => ({ ...prev, near_streak: e.target.value }))}
+                placeholder="Hi {{name}}, you are just {{remaining_visits}} {{visit_word}} away from getting {{reward_text}} at {{cafe_name}}!"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="form-label" htmlFor="wa-tpl-general">
+                General Customer Message Template
+              </label>
+              <textarea
+                id="wa-tpl-general"
+                rows={3}
+                className="form-control"
+                value={waTplForm.general}
+                onChange={(e) => setWaTplForm((prev) => ({ ...prev, general: e.target.value }))}
+                placeholder="Hi {{name}}, thank you for visiting {{cafe_name}}!"
+                required
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <Button type="button" variant="ghost" onClick={() => setWaTplModalOpen(false)}>
+                Close
+              </Button>
+              <Button type="submit" variant="primary" disabled={waTplSaving}>
+                {waTplSaving ? 'Saving...' : 'Save Templates'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

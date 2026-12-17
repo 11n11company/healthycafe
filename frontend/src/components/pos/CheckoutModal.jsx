@@ -16,6 +16,7 @@ import {
   isZeroPayableWithReward,
   formatCheckoutRewardSummary
 } from '../../utils/checkoutReward';
+import { computeGroupHeadcountBreakdown } from '../../utils/groupCheckin';
 
 /**
  * Pixel-accurate SVG icons conforming to 8it Cafe Complete Payment modal design
@@ -144,29 +145,58 @@ export function CheckoutModal({
   const [kotError, setKotError] = useState(null);
   const [kotQueuedNotice, setKotQueuedNotice] = useState(null);
 
+  // Bill-specific Group Loyalty OTP options
+  const [groupSettings, setGroupSettings] = useState(null);
+  const [groupOtpEnabled, setGroupOtpEnabled] = useState(false);
+  const [groupTotalSize, setGroupTotalSize] = useState(3);
+  const [groupValidityMinutes, setGroupValidityMinutes] = useState(2);
+
   // Idempotency key generated uniquely when modal opens
   const [idempotencyKey, setIdempotencyKey] = useState('');
 
   useEffect(() => {
-    if (isOpen) {
-      setIdempotencyKey(generateUUID());
-      setCustomerName('');
-      lookupSeqRef.current += 1;
-      registerLockRef.current = false;
-      dispatchCustomer({ type: 'RESET' });
-      rewardSeqRef.current += 1;
-      dispatchReward({ type: 'RESET' });
-      setPaymentMethod('CASH');
-      setUpiRef('');
-      setCardRef('');
-      setIsSplitMode(false);
-      setKotDispatchRequired(false);
-      setIsSendingKot(false);
-      setKotError(null);
-      setShowOrderSummary(false);
-      setError(null);
-      setLoading(false);
-    }
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    setIdempotencyKey(generateUUID());
+    setCustomerName('');
+    lookupSeqRef.current += 1;
+    registerLockRef.current = false;
+    dispatchCustomer({ type: 'RESET' });
+    rewardSeqRef.current += 1;
+    dispatchReward({ type: 'RESET' });
+    setPaymentMethod('CASH');
+    setUpiRef('');
+    setCardRef('');
+    setIsSplitMode(false);
+    setKotDispatchRequired(false);
+    setIsSendingKot(false);
+    setKotError(null);
+    setShowOrderSummary(false);
+    setError(null);
+    setLoading(false);
+    setGroupSettings(null);
+    setGroupOtpEnabled(false);
+    setGroupTotalSize(3);
+    setGroupValidityMinutes(2);
+
+    api.groupCheckin?.getSettings?.()
+      .then((res) => {
+        if (cancelled) return;
+        const settingsData = res?.data || res || null;
+        setGroupSettings(settingsData);
+        if (settingsData?.group_checkin_enabled) {
+          setGroupOtpEnabled(Boolean(settingsData.require_bill_otp));
+          const maxCap = Math.max(2, Number(settingsData.max_participants_per_invoice || 6));
+          setGroupTotalSize(Math.min(maxCap, 3));
+          const defaultMins = Math.min(120, Math.max(1, Number(settingsData.qr_validity_minutes || 2)));
+          setGroupValidityMinutes(defaultMins);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -523,6 +553,23 @@ export function CheckoutModal({
         buildCheckoutCustomerFields(custState.selectedCustomer, cleanCustomerName);
       const selectedRewardId = rewardState.selectedRewardId || null;
 
+      const hasPrimaryCustomer = Boolean(selectedCustomerId);
+      const groupHeadcount = computeGroupHeadcountBreakdown({
+        totalGroupSize: groupTotalSize,
+        hasPrimaryCustomer,
+        maxParticipants: groupSettings?.max_participants_per_invoice || 20
+      });
+      const safeValidityMinutes = Math.max(1, Math.min(120, parseInt(groupValidityMinutes, 10) || 2));
+      const requestedGroupPayload = (groupOtpEnabled && groupSettings?.group_checkin_enabled)
+        ? {
+            enabled: true,
+            totalGroupSize: groupHeadcount.totalGroupSize,
+            guestsCount: groupHeadcount.additionalGuestSlots,
+            validityMinutes: safeValidityMinutes,
+            requireOtp: true
+          }
+        : null;
+
       // If checking out an active table dining session
       if (activeTableSessionId) {
         const checkoutRes = await api.tables.checkout(
@@ -543,7 +590,8 @@ export function CheckoutModal({
           {
             tenders,
             customerId: selectedCustomerId,
-            customerName: resolvedCustomerName
+            customerName: resolvedCustomerName,
+            ...(requestedGroupPayload ? { groupCheckin: requestedGroupPayload } : {})
           },
           idempotencyKey
         );
@@ -564,7 +612,8 @@ export function CheckoutModal({
             parcelOrderNumber: parcelOrderNumber || null,
             ...(selectedCustomerId ? { customerId: selectedCustomerId } : {}),
             ...(selectedRewardId ? { rewardId: selectedRewardId } : {}),
-            customerName: resolvedCustomerName
+            customerName: resolvedCustomerName,
+            ...(requestedGroupPayload ? { groupCheckin: requestedGroupPayload } : {})
           },
           idempotencyKey
         );
@@ -575,10 +624,25 @@ export function CheckoutModal({
         if (!settledInvoice.id && settledInvoice.invoice_id) {
           settledInvoice.id = settledInvoice.invoice_id;
         }
+        let createdGroupSession = settledInvoice.group_checkin_session || null;
+        let groupOtpError = settledInvoice.group_checkin_error || null;
+        if (requestedGroupPayload && !createdGroupSession && !groupOtpError && settledInvoice.id && api.groupCheckin?.createSession) {
+          try {
+            const groupRes = await api.groupCheckin.createSession(settledInvoice.id, {
+              totalGroupSize: requestedGroupPayload.totalGroupSize,
+              guestsCount: requestedGroupPayload.guestsCount,
+              validityMinutes: requestedGroupPayload.validityMinutes,
+              requireOtp: true
+            });
+            createdGroupSession = groupRes?.data || groupRes || null;
+          } catch (groupErr) {
+            groupOtpError = groupErr?.message || 'Bill settled safely, but Group Loyalty OTP creation failed.';
+          }
+        }
         handleClearCustomer();
         setCustomerName('');
         window.dispatchEvent(new CustomEvent('sale_completed', { detail: settledInvoice }));
-        onCheckoutSuccess(settledInvoice);
+        onCheckoutSuccess(settledInvoice, createdGroupSession, groupOtpError, requestedGroupPayload);
       }
     } catch (err) {
       if (err.code === 'KOT_DISPATCH_REQUIRED') {
@@ -1595,6 +1659,141 @@ export function CheckoutModal({
               </div>
             )}
           </>
+        )}
+
+        {/* Bill-Specific Group Loyalty OTP (Friends Joining on This Bill) */}
+        {groupSettings?.group_checkin_enabled && (
+          <div
+            style={{
+              marginTop: '14px',
+              padding: '12px 14px',
+              borderRadius: '10px',
+              border: '1px solid #cbd5e1',
+              background: '#f8fafc'
+            }}
+          >
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontWeight: 600,
+                fontSize: '0.9rem',
+                color: '#0f172a',
+                cursor: 'pointer'
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={groupOtpEnabled}
+                onChange={(e) => setGroupOtpEnabled(e.target.checked)}
+                data-testid="checkout-group-otp-toggle"
+              />
+              <span>Generate Bill Group Loyalty OTP on Print Bill</span>
+            </label>
+            <p style={{ margin: '4px 0 0 24px', fontSize: '0.78rem', color: '#475569' }}>
+              Generates a one-bill OTP &amp; QR capped to exact joining friends and expires when full or timed out.
+            </p>
+            {groupOtpEnabled && (() => {
+              const hc = computeGroupHeadcountBreakdown({
+                totalGroupSize: groupTotalSize,
+                hasPrimaryCustomer: Boolean(custState.selectedCustomer?.id),
+                maxParticipants: groupSettings.max_participants_per_invoice || 20
+              });
+              return (
+                <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                        Total People in Group ({hc.minTotal}–{hc.maxTotal})
+                      </label>
+                      <input
+                        type="number"
+                        min={hc.minTotal}
+                        max={hc.maxTotal}
+                        value={groupTotalSize}
+                        onChange={(e) => {
+                          const rawVal = e.target.value;
+                          if (rawVal === '') {
+                            setGroupTotalSize('');
+                            return;
+                          }
+                          const raw = parseInt(rawVal, 10);
+                          setGroupTotalSize(Number.isFinite(raw) ? Math.max(1, Math.min(hc.maxTotal, raw)) : hc.minTotal);
+                        }}
+                        onBlur={() => {
+                          const raw = parseInt(groupTotalSize, 10);
+                          setGroupTotalSize(Number.isFinite(raw) ? Math.max(hc.minTotal, Math.min(hc.maxTotal, raw)) : hc.minTotal);
+                        }}
+                        className="form-control"
+                        data-testid="checkout-group-otp-total"
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                        Time Limit (Minutes)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={120}
+                        value={groupValidityMinutes}
+                        onChange={(e) => setGroupValidityMinutes(Math.max(1, Math.min(120, parseInt(e.target.value, 10) || 1)))}
+                        className="form-control"
+                        data-testid="checkout-group-otp-minutes"
+                      />
+                      <div style={{ display: 'flex', gap: '4px', marginTop: '6px', flexWrap: 'wrap' }}>
+                        {[1, 2, 3, 4, 5].map((mins) => (
+                          <button
+                            key={mins}
+                            type="button"
+                            onClick={() => setGroupValidityMinutes(mins)}
+                            style={{
+                              padding: '2px 8px',
+                              fontSize: '0.75rem',
+                              borderRadius: '6px',
+                              border: groupValidityMinutes === mins ? '1px solid #0f766e' : '1px solid #cbd5e1',
+                              background: groupValidityMinutes === mins ? '#ccfbf1' : '#ffffff',
+                              color: '#0f172a',
+                              fontWeight: 600,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {mins}m
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '8px',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      background: '#ffffff',
+                      border: '1px solid #e2e8f0',
+                      fontSize: '0.78rem',
+                      color: '#334155'
+                    }}
+                  >
+                    <span>
+                      <strong>Primary Customer:</strong>{' '}
+                      {hc.primaryCustomerCount === 1
+                        ? `1 (${custState.selectedCustomer?.full_name || customerName || 'Linked'})`
+                        : '0 (Anonymous Bill)'}
+                    </span>
+                    <span>
+                      <strong>Additional Guest Slots:</strong>{' '}
+                      <span style={{ color: '#0f766e', fontWeight: 700 }}>{hc.additionalGuestSlots}</span>
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
         )}
       </div>
     </Modal>

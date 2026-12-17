@@ -1,0 +1,16 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "RAILPACK",
+    "buildCommand": "npm ci --include=dev && npm run build"
+  },
+  "deploy": {
+    "preDeployCommand": ["npm run db:up"],
+    "startCommand": "npm start",
+    "healthcheckPath": "/api/v1/health/ready",
+    "healthcheckTimeout": 60,
+    "numReplicas": 1,
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 5
+  }
+}

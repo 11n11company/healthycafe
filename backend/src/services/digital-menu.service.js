@@ -53,7 +53,7 @@ function sanitizePublicImageUrl(rawUrl) {
   if (SAFE_LOCAL_MEDIA_PATH.test(trimmed)) {
     return trimmed;
   }
-  const r2Base = (process.env.R2_PUBLIC_BASE_URL || '').trim();
+  const r2Base = (process.env.R2_MEDIA_PUBLIC_URL || process.env.R2_PUBLIC_BASE_URL || '').trim();
   if (r2Base) {
     try {
       const allowedOrigin = new URL(r2Base).origin;

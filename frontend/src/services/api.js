@@ -3,7 +3,26 @@
  * Manages JWT tokens, standardized envelopes, idempotency keys, and domain endpoints.
  */
 
-const API_BASE = '/api/v1';
+export function resolveApiBase() {
+  const configured =
+    (typeof import.meta !== 'undefined' &&
+      import.meta.env &&
+      (import.meta.env.VITE_API_BASE_URL ||
+        import.meta.env.VITE_BACKEND_URL ||
+        import.meta.env.VITE_API_URL)) ||
+    '';
+  const trimmed = String(configured).trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return '/api/v1';
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('8it-cafe') || lower.includes('8itcafe')) {
+    throw new Error('Unauthorized backend API configuration referencing legacy 8it-cafe domain.');
+  }
+  return trimmed.endsWith('/api/v1') ? trimmed : `${trimmed}/api/v1`;
+}
+
+const API_BASE = resolveApiBase();
 const TOKEN_KEY = 'healthycafe_access_token';
 
 /**
@@ -1052,7 +1071,7 @@ export const api = {
     create: () => request('/backups/create', { method: 'POST' }),
     verify: (filename) => request(`/backups/verify/${encodeURIComponent(filename)}`, { method: 'POST' }),
     testRestore: (filename) => request('/backups/restore-test', { method: 'POST', body: { filename } }),
-    getDownloadUrl: (filename) => `/api/v1/backups/download/${encodeURIComponent(filename)}`
+    getDownloadUrl: (filename) => `${API_BASE}/backups/download/${encodeURIComponent(filename)}`
   },
 
   // Customer CRM Foundation (Feature 01 & Feature 03)
@@ -1062,6 +1081,10 @@ export const api = {
     getById: (id) => request(`/customers/${encodeURIComponent(id)}`),
     getWhatsAppConnectLink: (id, sourceContext = 'ADMIN_CRM') =>
       request(`/customers/${encodeURIComponent(id)}/whatsapp-connect-link`, { method: 'POST', body: { sourceContext } }),
+    getWhatsAppQuickDraft: (id) =>
+      request(`/customers/${encodeURIComponent(id)}/whatsapp-quick-draft`),
+    openWhatsAppQuickMessage: (id, payload) =>
+      request(`/customers/${encodeURIComponent(id)}/whatsapp-quick-open`, { method: 'POST', body: payload }),
     getSummary: (id, params = {}) => {
       const q = qs(params);
       return request(`/customers/${encodeURIComponent(id)}/summary${q ? `?${q}` : ''}`);
@@ -1301,6 +1324,7 @@ export const api = {
   whatsappAutomation: {
     getSettings: () => request('/whatsapp-automation/settings'),
     updateSettings: (payload) => request('/whatsapp-automation/settings', { method: 'PUT', body: payload }),
+    saveQuickTemplates: (payload) => request('/whatsapp-automation/quick-templates', { method: 'PUT', body: payload }),
     listTemplates: () => request('/whatsapp-automation/templates'),
     saveTemplate: (payload) => request('/whatsapp-automation/templates', { method: 'POST', body: payload }),
     verifyTemplate: (templateId) =>

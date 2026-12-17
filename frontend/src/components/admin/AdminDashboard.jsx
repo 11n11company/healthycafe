@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { BRAND_CONFIG, resolveBusinessName } from '../../config/branding';
 import { api } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { CompanyBrandAdmin } from './CompanyBrandAdmin';
 import { ProductCategoryAdmin } from './ProductCategoryAdmin';
 import { TaxAdmin } from './TaxAdmin';

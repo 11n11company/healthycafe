@@ -62,6 +62,11 @@ class WhatsAppAutomationError extends Error {
   }
 }
 
+const DEFAULT_QUICK_NEAR_STREAK_TEMPLATE =
+  'Hi {{name}}, you are just {{remaining_visits}} {{visit_word}} away from getting {{reward_text}} at {{cafe_name}}! Visit us soon to claim it.';
+const DEFAULT_QUICK_GENERAL_TEMPLATE =
+  'Hi {{name}}, thank you for visiting {{cafe_name}}! Ask our counter about your latest loyalty rewards on your next visit.';
+
 const DEFAULT_SETTINGS = Object.freeze({
   enabled: false,
   provider_config_ref: 'ENV_DEFAULT',
@@ -76,7 +81,9 @@ const DEFAULT_SETTINGS = Object.freeze({
   tenant_daily_cap: 500,
   tenant_monthly_cap: 10000,
   max_retry_attempts: 3,
-  retry_base_delay_seconds: 60
+  retry_base_delay_seconds: 60,
+  quick_message_near_streak_template: DEFAULT_QUICK_NEAR_STREAK_TEMPLATE,
+  quick_message_general_template: DEFAULT_QUICK_GENERAL_TEMPLATE
 });
 
 function validateUuid(value, label = 'ID') {
@@ -157,6 +164,8 @@ function mapSettingsRow(row, companyId) {
     tenant_monthly_cap: row.tenant_monthly_cap === null ? null : Number(row.tenant_monthly_cap),
     max_retry_attempts: Number(row.max_retry_attempts),
     retry_base_delay_seconds: Number(row.retry_base_delay_seconds),
+    quick_message_near_streak_template: row.quick_message_near_streak_template || DEFAULT_QUICK_NEAR_STREAK_TEMPLATE,
+    quick_message_general_template: row.quick_message_general_template || DEFAULT_QUICK_GENERAL_TEMPLATE,
     updated_by: row.updated_by || null,
     updated_at: row.updated_at || null
   };
@@ -259,14 +268,22 @@ async function updateSettings(companyId, userId, payload = {}, dbPool = pool, au
     const defaultLang = String(payload.default_language ?? current.default_language).trim().slice(0, 16) || 'en_US';
     const timezone = String(payload.timezone ?? current.timezone).trim().slice(0, 64) || 'Asia/Kolkata';
 
+    const nearStreakTpl = payload.quick_message_near_streak_template !== undefined
+      ? validateQuickMessageTemplate(payload.quick_message_near_streak_template, 'quick_message_near_streak_template')
+      : current.quick_message_near_streak_template;
+    const generalTpl = payload.quick_message_general_template !== undefined
+      ? validateQuickMessageTemplate(payload.quick_message_general_template, 'quick_message_general_template')
+      : current.quick_message_general_template;
+
     const up = await client.query(
       `INSERT INTO whatsapp_automation_settings (
          company_id, enabled, business_phone_number_id, display_phone_number,
          default_language, timezone, quiet_hours_start, quiet_hours_end,
          max_messages_per_customer_per_day, max_messages_per_customer_per_week,
          tenant_daily_cap, tenant_monthly_cap, max_retry_attempts, retry_base_delay_seconds,
+         quick_message_near_streak_template, quick_message_general_template,
          updated_by, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, CURRENT_TIMESTAMP)
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, CURRENT_TIMESTAMP)
        ON CONFLICT (company_id) DO UPDATE SET
          enabled = EXCLUDED.enabled,
          business_phone_number_id = EXCLUDED.business_phone_number_id,
@@ -281,13 +298,15 @@ async function updateSettings(companyId, userId, payload = {}, dbPool = pool, au
          tenant_monthly_cap = EXCLUDED.tenant_monthly_cap,
          max_retry_attempts = EXCLUDED.max_retry_attempts,
          retry_base_delay_seconds = EXCLUDED.retry_base_delay_seconds,
+         quick_message_near_streak_template = EXCLUDED.quick_message_near_streak_template,
+         quick_message_general_template = EXCLUDED.quick_message_general_template,
          updated_by = EXCLUDED.updated_by,
          updated_at = CURRENT_TIMESTAMP
        RETURNING *`,
       [
         companyId, enabled, bpnId, displayNum, defaultLang, timezone,
         qStart, qEnd, maxDay, maxWeek, tenantDailyCap, tenantMonthlyCap,
-        maxRetry, baseDelay, userId
+        maxRetry, baseDelay, nearStreakTpl, generalTpl, userId
       ]
     );
 
@@ -838,6 +857,286 @@ async function getCustomerWhatsAppConnectLink(companyId, userId, customerId, sou
     });
     await client.query('COMMIT');
     return buildWhatsAppConnectPayload(settings, cafeName, issued.rawToken, issued.expiresAt);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+function validateQuickMessageTemplate(raw, fieldName) {
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  if (clean.length < 10 || clean.length > 1000) {
+    throw new WhatsAppAutomationError(
+      `${fieldName} must be between 10 and 1000 characters.`,
+      'INVALID_QUICK_TEMPLATE',
+      400
+    );
+  }
+  return clean;
+}
+
+function renderQuickMessageTemplate(templateStr, vars = {}) {
+  return String(templateStr || '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
+    if (Object.prototype.hasOwnProperty.call(vars, key) && vars[key] !== undefined && vars[key] !== null) {
+      return String(vars[key]);
+    }
+    return match;
+  });
+}
+
+async function updateQuickMessageTemplates(companyId, userId, payload = {}, dbPool = pool, auditContext = {}) {
+  const nearRaw = payload.quick_message_near_streak_template ?? payload.nearStreakTemplate;
+  const genRaw = payload.quick_message_general_template ?? payload.generalTemplate;
+
+  if (nearRaw === undefined && genRaw === undefined) {
+    throw new WhatsAppAutomationError('Provide at least one template to update.', 'INVALID_QUICK_TEMPLATE', 400);
+  }
+
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const curRes = await client.query(
+      `SELECT * FROM whatsapp_automation_settings WHERE company_id = $1 FOR UPDATE`,
+      [companyId]
+    );
+    const current = mapSettingsRow(curRes.rows[0] || null, companyId);
+
+    const nextNear = nearRaw !== undefined
+      ? validateQuickMessageTemplate(nearRaw, 'Near-streak template')
+      : current.quick_message_near_streak_template;
+    const nextGeneral = genRaw !== undefined
+      ? validateQuickMessageTemplate(genRaw, 'General message template')
+      : current.quick_message_general_template;
+
+    const up = await client.query(
+      `INSERT INTO whatsapp_automation_settings (
+         company_id, quick_message_near_streak_template, quick_message_general_template, updated_by, updated_at
+       ) VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP)
+       ON CONFLICT (company_id) DO UPDATE SET
+         quick_message_near_streak_template = EXCLUDED.quick_message_near_streak_template,
+         quick_message_general_template = EXCLUDED.quick_message_general_template,
+         updated_by = EXCLUDED.updated_by,
+         updated_at = CURRENT_TIMESTAMP
+       RETURNING *`,
+      [companyId, nextNear, nextGeneral, userId]
+    );
+
+    const mapped = mapSettingsRow(up.rows[0], companyId);
+    await recordAuditEventTx(client, {
+      companyId,
+      userId,
+      action: 'WHATSAPP_QUICK_TEMPLATES_UPDATED',
+      entityType: 'WHATSAPP_SETTINGS',
+      entityId: companyId,
+      oldValues: {
+        quick_message_near_streak_template: current.quick_message_near_streak_template,
+        quick_message_general_template: current.quick_message_general_template
+      },
+      newValues: {
+        quick_message_near_streak_template: mapped.quick_message_near_streak_template,
+        quick_message_general_template: mapped.quick_message_general_template
+      },
+      ipAddress: auditContext.ipAddress || null,
+      userAgent: auditContext.userAgent || null
+    });
+
+    await client.query('COMMIT');
+    return {
+      quick_message_near_streak_template: mapped.quick_message_near_streak_template,
+      quick_message_general_template: mapped.quick_message_general_template
+    };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function getQuickWhatsAppMessageDraft(companyId, customerId, dbPool = pool) {
+  const validCustomerId = validateUuid(customerId, 'customerId');
+
+  const [custRes, setRes, compRes, cycleRes, pubProgRes] = await Promise.all([
+    dbPool.query(
+      `SELECT id, full_name, phone_e164, is_active, whatsapp_consent, loyalty_consent
+       FROM customers
+       WHERE id = $1 AND company_id = $2
+       LIMIT 1`,
+      [validCustomerId, companyId]
+    ),
+    dbPool.query(`SELECT * FROM whatsapp_automation_settings WHERE company_id = $1 LIMIT 1`, [companyId]),
+    dbPool.query(`SELECT trade_name, legal_name FROM companies WHERE id = $1 LIMIT 1`, [companyId]),
+    dbPool.query(
+      `SELECT c.completed_days, c.required_streak_days, v.reward_type,
+              p.name AS reward_product_name_snapshot, v.reward_quantity,
+              v.reward_discount_percent, v.reward_discount_amount, v.reward_bonus_points
+       FROM loyalty_streak_cycles c
+       JOIN loyalty_program_versions v ON v.id = c.program_version_id AND v.company_id = c.company_id
+       LEFT JOIN products p ON p.id = v.reward_product_id AND p.company_id = v.company_id
+       WHERE c.company_id = $1 AND c.customer_id = $2 AND c.status = 'IN_PROGRESS'
+       ORDER BY c.updated_at DESC
+       LIMIT 1`,
+      [companyId, validCustomerId]
+    ),
+    dbPool.query(
+      `SELECT v.required_streak_days, v.reward_type,
+              p.name AS reward_product_name_snapshot, v.reward_quantity,
+              v.reward_discount_percent, v.reward_discount_amount, v.reward_bonus_points
+       FROM loyalty_settings s
+       JOIN loyalty_program_versions v
+         ON v.program_id = s.active_program_id
+        AND v.company_id = s.company_id
+        AND v.status = 'PUBLISHED'
+       LEFT JOIN products p ON p.id = v.reward_product_id AND p.company_id = v.company_id
+       WHERE s.company_id = $1
+         AND s.is_loyalty_enabled = TRUE
+       ORDER BY v.version_number DESC
+       LIMIT 1`,
+      [companyId]
+    )
+  ]);
+
+  if (custRes.rows.length === 0) {
+    throw new WhatsAppAutomationError('Customer not found.', 'CUSTOMER_NOT_FOUND', 404);
+  }
+  const cust = custRes.rows[0];
+  if (!cust.is_active) {
+    throw new WhatsAppAutomationError('Cannot send WhatsApp message to an inactive customer.', 'CUSTOMER_INACTIVE', 409);
+  }
+
+  const settings = mapSettingsRow(setRes.rows[0] || null, companyId);
+  const cafeName = compRes.rows[0]?.trade_name || compRes.rows[0]?.legal_name || 'HealthyCafe';
+  const digits = normalizeDisplayPhoneDigits(cust.phone_e164);
+
+  const activeCycle = cycleRes.rows[0] || null;
+  const pubProg = pubProgRes.rows[0] || null;
+  const sourceRule = activeCycle || pubProg;
+
+  const completedVisits = activeCycle ? Number(activeCycle.completed_days || 0) : 0;
+  const requiredVisits = sourceRule ? Number(sourceRule.required_streak_days || 1) : 1;
+  const remainingVisits = sourceRule ? Math.max(1, requiredVisits - completedVisits) : 1;
+  const visitWord = remainingVisits === 1 ? 'visit' : 'visits';
+  const rewardText = sourceRule ? formatRewardDisplayName(sourceRule) : 'a free reward';
+
+  const fullName = String(cust.full_name || 'Customer').trim() || 'Customer';
+  const firstName = fullName.split(/\s+/)[0] || fullName;
+
+  const templateVars = {
+    name: fullName,
+    first_name: firstName,
+    remaining_visits: String(remainingVisits),
+    visit_word: visitWord,
+    completed_visits: String(completedVisits),
+    required_visits: String(requiredVisits),
+    reward_text: rewardText,
+    cafe_name: cafeName
+  };
+
+  const nearRendered = renderQuickMessageTemplate(settings.quick_message_near_streak_template, templateVars);
+  const generalRendered = renderQuickMessageTemplate(settings.quick_message_general_template, templateVars);
+
+  return {
+    customer_id: cust.id,
+    full_name: fullName,
+    masked_phone: maskPhoneNumber(cust.phone_e164),
+    has_valid_phone: Boolean(digits),
+    whatsapp_consent: Boolean(cust.whatsapp_consent),
+    loyalty_consent: Boolean(cust.loyalty_consent),
+    streak: {
+      in_progress: Boolean(activeCycle),
+      has_active_program: Boolean(sourceRule),
+      completed_visits: completedVisits,
+      required_visits: sourceRule ? requiredVisits : null,
+      remaining_visits: sourceRule ? remainingVisits : null,
+      reward_text: rewardText
+    },
+    templates: {
+      near_streak: settings.quick_message_near_streak_template,
+      general: settings.quick_message_general_template
+    },
+    rendered: {
+      near_streak: nearRendered,
+      general: generalRendered
+    },
+    wa_urls: {
+      near_streak: digits ? `https://wa.me/${digits}?text=${encodeURIComponent(nearRendered)}` : null,
+      general: digits ? `https://wa.me/${digits}?text=${encodeURIComponent(generalRendered)}` : null
+    },
+    placeholders: [
+      '{{name}}',
+      '{{first_name}}',
+      '{{remaining_visits}}',
+      '{{visit_word}}',
+      '{{completed_visits}}',
+      '{{required_visits}}',
+      '{{reward_text}}',
+      '{{cafe_name}}'
+    ]
+  };
+}
+
+async function openQuickWhatsAppMessage(companyId, userId, customerId, payload = {}, dbPool = pool, auditContext = {}) {
+  const validCustomerId = validateUuid(customerId, 'customerId');
+  const rawMessage = typeof (payload.messageText ?? payload.message_text) === 'string'
+    ? String(payload.messageText ?? payload.message_text).trim()
+    : '';
+  if (!rawMessage || rawMessage.length > 1000) {
+    throw new WhatsAppAutomationError(
+      'Message text must be between 1 and 1000 characters.',
+      'INVALID_QUICK_MESSAGE',
+      400
+    );
+  }
+  const templateType = ['NEAR_STREAK', 'GENERAL', 'CUSTOM'].includes(String(payload.templateType || '').toUpperCase())
+    ? String(payload.templateType).toUpperCase()
+    : 'CUSTOM';
+
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const custRes = await client.query(
+      `SELECT id, phone_e164, is_active, whatsapp_consent
+       FROM customers
+       WHERE id = $1 AND company_id = $2
+       LIMIT 1`,
+      [validCustomerId, companyId]
+    );
+    if (custRes.rows.length === 0) {
+      throw new WhatsAppAutomationError('Customer not found.', 'CUSTOMER_NOT_FOUND', 404);
+    }
+    const cust = custRes.rows[0];
+    if (!cust.is_active) {
+      throw new WhatsAppAutomationError('Cannot send WhatsApp message to an inactive customer.', 'CUSTOMER_INACTIVE', 409);
+    }
+    const digits = normalizeDisplayPhoneDigits(cust.phone_e164);
+    if (!digits) {
+      throw new WhatsAppAutomationError('Customer does not have a valid WhatsApp mobile number.', 'INVALID_PHONE', 400);
+    }
+
+    await recordAuditEventTx(client, {
+      companyId,
+      userId,
+      action: 'WHATSAPP_QUICK_LINK_OPENED',
+      entityType: 'CUSTOMER',
+      entityId: validCustomerId,
+      newValues: {
+        template_type: templateType,
+        whatsapp_consent: Boolean(cust.whatsapp_consent),
+        message_length: rawMessage.length
+      },
+      ipAddress: auditContext.ipAddress || null,
+      userAgent: auditContext.userAgent || null
+    });
+
+    await client.query('COMMIT');
+    return {
+      customer_id: cust.id,
+      masked_phone: maskPhoneNumber(cust.phone_e164),
+      whatsapp_consent: Boolean(cust.whatsapp_consent),
+      wa_url: `https://wa.me/${digits}?text=${encodeURIComponent(rawMessage)}`
+    };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;
@@ -2376,6 +2675,9 @@ module.exports = {
   buildWhatsAppConnectPayload,
   getPublicWhatsAppConnectAvailability,
   getCustomerWhatsAppConnectLink,
+  updateQuickMessageTemplates,
+  getQuickWhatsAppMessageDraft,
+  openQuickWhatsAppMessage,
   enqueueWhatsappAutomationEventTx,
   revokeWhatsappAuthorizationsForCustomerTx,
   suppressPendingWhatsappForCustomerTx,

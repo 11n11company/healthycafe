@@ -603,22 +603,23 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
 
       await client.query('COMMIT');
 
-      // POST-COMMIT: Durable receipt queue dispatch (Finding 9)
-      if (checkoutResult && checkoutResult.outboxId) {
-        try {
-          const { processReceiptOutboxEntry } = require('./printer.service');
-          await processReceiptOutboxEntry(checkoutResult.outboxId);
-        } catch (printErr) {
-          logger.warn(`Post-commit receipt dispatch deferred for outbox entry ${checkoutResult.outboxId}: ${printErr.message}`);
-        }
-      }
+      const { createdSession, groupError, dispatchResult } = await finalizePostCommitGroupAndReceipt({
+        companyId,
+        userId,
+        invoiceId: invoice.id,
+        outboxId: checkoutResult?.outboxId,
+        groupCheckinPayload: payload?.groupCheckin || null
+      });
 
       return {
         ...invoice,
         payment_status: 'PAID',
         settled_at: new Date().toISOString(),
         items: calculation.items,
-        payments: checkoutResult.body.payments
+        payments: checkoutResult.body.payments,
+        ...(dispatchResult?.printJobId ? { receipt_print_job_id: dispatchResult.printJobId, receipt_printer: dispatchResult.printerName } : {}),
+        ...(createdSession ? { group_checkin_session: createdSession } : {}),
+        ...(groupError ? { group_checkin_error: groupError } : {})
       };
     }
 
@@ -1114,8 +1115,52 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
 }
 
 /**
+ * Runs post-commit Group Loyalty OTP creation (if requested on a settled invoice)
+ * and dispatches the counter receipt print job. Never rolls back committed financial state.
+ */
+async function finalizePostCommitGroupAndReceipt({ companyId, userId, invoiceId, outboxId, groupCheckinPayload }) {
+  let createdSession = null;
+  let groupError = null;
+  if (groupCheckinPayload && (groupCheckinPayload.enabled || groupCheckinPayload.requireOtp)) {
+    try {
+      const { createOrGetGroupCheckinSession } = require('./group-checkin.service');
+      createdSession = await createOrGetGroupCheckinSession(companyId, userId, invoiceId, {
+        totalGroupSize: groupCheckinPayload.totalGroupSize,
+        guestsCount: groupCheckinPayload.guestsCount,
+        validityMinutes: groupCheckinPayload.validityMinutes,
+        requireOtp: true
+      }, pool);
+    } catch (err) {
+      groupError = err.message || 'Group Loyalty OTP generation failed.';
+      logger.warn('Post-commit Group Loyalty OTP generation failed without affecting settled invoice', {
+        invoiceId,
+        error: groupError
+      });
+    }
+  }
+
+  let dispatchResult = null;
+  if (outboxId) {
+    try {
+      const { processReceiptOutboxEntry } = require('./printer.service');
+      dispatchResult = await processReceiptOutboxEntry(outboxId, pool, {
+        ephemeralGroupSession: createdSession
+      });
+    } catch (dispatchErr) {
+      logger.warn('Post-commit receipt dispatch failure (recoverable via outbox)', {
+        invoiceId,
+        outboxId,
+        error: dispatchErr.message
+      });
+    }
+  }
+
+  return { createdSession, groupError, dispatchResult };
+}
+
+/**
  * Top-level checkout invoice function managing connection pool and transaction.
- * Commits the financial transaction first, then triggers post-commit receipt dispatch. (Finding 9)
+ * Commits the financial transaction first, then triggers post-commit Group OTP & receipt dispatch. (Finding 9)
  */
 async function checkoutInvoice(companyId, userId, invoiceId, payload, idempotencyKey) {
   if (!idempotencyKey) {
@@ -1148,24 +1193,23 @@ async function checkoutInvoice(companyId, userId, invoiceId, payload, idempotenc
     return result.body;
   }
 
-  // POST-COMMIT: Durable receipt queue dispatch (Finding 9)
-  // The financial transaction is ALREADY 100% committed to disk.
-  // Receipt printer failure or print-job table issues CANNOT rollback payment or invoice.
-  if (result.outboxId) {
-    try {
-      const { processReceiptOutboxEntry } = require('./printer.service');
-      const dispatchResult = await processReceiptOutboxEntry(result.outboxId, pool);
-      if (dispatchResult && dispatchResult.printJobId) {
-        result.body.receipt_print_job_id = dispatchResult.printJobId;
-        result.body.receipt_printer = dispatchResult.printerName;
-      }
-    } catch (dispatchErr) {
-      logger.warn('Post-commit receipt dispatch failure (recoverable via outbox)', {
-        invoiceId,
-        outboxId: result.outboxId,
-        error: dispatchErr.message
-      });
-    }
+  // POST-COMMIT: Group OTP & durable receipt queue dispatch (Finding 9)
+  const { createdSession, groupError, dispatchResult } = await finalizePostCommitGroupAndReceipt({
+    companyId,
+    userId,
+    invoiceId,
+    outboxId: result.outboxId,
+    groupCheckinPayload: payload?.groupCheckin || null
+  });
+  if (dispatchResult && dispatchResult.printJobId) {
+    result.body.receipt_print_job_id = dispatchResult.printJobId;
+    result.body.receipt_printer = dispatchResult.printerName;
+  }
+  if (createdSession) {
+    result.body.group_checkin_session = createdSession;
+  }
+  if (groupError) {
+    result.body.group_checkin_error = groupError;
   }
 
   return result.body;
@@ -2501,17 +2545,24 @@ async function recordPartialPayment({ companyId, userId, invoiceId, payment, ide
 
     await client.query('COMMIT');
 
-    // Post-commit receipt dispatch if fully paid
-    if (outboxId) {
-      try {
-        const { processReceiptOutboxEntry } = require('./printer.service');
-        await processReceiptOutboxEntry(outboxId, pool);
-      } catch (dispatchErr) {
-        logger.warn('Post-commit receipt dispatch failure on partial payment finalization', {
-          invoiceId,
-          outboxId,
-          error: dispatchErr.message
-        });
+    // Post-commit Group OTP (only when invoice just became fully PAID) & receipt dispatch
+    if (outboxId && isFullyPaid) {
+      const { createdSession, groupError, dispatchResult } = await finalizePostCommitGroupAndReceipt({
+        companyId,
+        userId,
+        invoiceId,
+        outboxId,
+        groupCheckinPayload: payment?.groupCheckin || null
+      });
+      if (dispatchResult?.printJobId) {
+        responsePayload.receipt_print_job_id = dispatchResult.printJobId;
+        responsePayload.receipt_printer = dispatchResult.printerName;
+      }
+      if (createdSession) {
+        responsePayload.group_checkin_session = createdSession;
+      }
+      if (groupError) {
+        responsePayload.group_checkin_error = groupError;
       }
     }
 

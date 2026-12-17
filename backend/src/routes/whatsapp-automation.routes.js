@@ -7,6 +7,7 @@ const express = require('express');
 const {
   getSettings,
   updateSettings,
+  updateQuickMessageTemplates,
   listTemplates,
   upsertTemplate,
   syncAndVerifyTemplate,
@@ -59,6 +60,31 @@ function createWhatsappAutomationRouter(dependencies = {}) {
     async (req, res, next) => {
       try {
         const data = await updateSettings(
+          req.tenant.companyId,
+          req.user.id,
+          req.body || {},
+          dbPool,
+          auditCtx(req)
+        );
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // PUT /api/v1/whatsapp-automation/quick-templates
+  router.put(
+    '/quick-templates',
+    authenticate,
+    requirePermission('whatsapp:manage_templates'),
+    async (req, res, next) => {
+      try {
+        const data = await updateQuickMessageTemplates(
           req.tenant.companyId,
           req.user.id,
           req.body || {},

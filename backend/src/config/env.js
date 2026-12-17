@@ -119,6 +119,20 @@ function validateEnv(customEnv = process.env) {
     }
   }
 
+  const rawPortalHmacSecret = String(customEnv.CUSTOMER_PORTAL_HMAC_SECRET || '').trim();
+  const isStrictHmacEnv = isProduction || String(customEnv.APP_ENV || '').trim().toLowerCase() === 'staging';
+  if (rawPortalHmacSecret && isStrictHmacEnv) {
+    const { validateIndependentHmacSecret } = require('../utils/secret-config');
+    const hmacCheck = validateIndependentHmacSecret({
+      secret: rawPortalHmacSecret,
+      jwtSecret,
+      label: 'CUSTOMER_PORTAL_HMAC_SECRET'
+    });
+    if (!hmacCheck.valid) {
+      errors.push(hmacCheck.reason);
+    }
+  }
+
   const jwtExpiresIn = customEnv.JWT_EXPIRES_IN || '8h';
 
   const rawBcryptRounds = customEnv.BCRYPT_SALT_ROUNDS || '12';

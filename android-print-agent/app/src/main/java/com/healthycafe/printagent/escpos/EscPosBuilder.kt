@@ -406,8 +406,52 @@ class EscPosBuilder(
         alignCenter()
         line("Thank you for visiting! Have a wonderful day.")
 
+        // Optional Group Loyalty QR & Bill OTP footer (Counters/Receipts ONLY, never KOTs)
+        val groupBlock = payload.groupCheckin
+        if (groupBlock != null && !groupBlock.checkinUrl.isNullOrBlank()) {
+            line("")
+            divider('-')
+            bold(true).line("JOIN GROUP LOYALTY ON THIS BILL").bold(false)
+            if (!groupBlock.joinOtp.isNullOrBlank()) {
+                bold(true).doubleSize(true)
+                line("OTP: ${groupBlock.joinOtp}")
+                doubleSize(false).bold(false)
+            }
+            if (groupBlock.additionalGuestSlots != null) {
+                line("Guest Slots: ${groupBlock.additionalGuestSlots} | Valid: ${groupBlock.validityMinutes ?: 15} min")
+            }
+            writeQrCode(groupBlock.checkinUrl)
+            line("Scan QR to join loyalty for this bill")
+            divider('-')
+        }
+
         cut()
         return toByteArray()
+    }
+
+    /**
+     * Emits standard ESC/POS QR Code commands (GS ( k) for customer receipt QR links.
+     */
+    private fun writeQrCode(data: String, moduleSize: Int = 5) {
+        val urlBytes = data.toByteArray(Charset.forName("UTF-8"))
+        val storeLen = urlBytes.size + 3
+        val pL = (storeLen and 0xFF).toByte()
+        val pH = ((storeLen shr 8) and 0xFF).toByte()
+
+        alignCenter()
+        // Select QR Model 2
+        stream.write(byteArrayOf(GS, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00))
+        // Set QR module size (clamped 3..8)
+        val clampedSize = moduleSize.coerceIn(3, 8).toByte()
+        stream.write(byteArrayOf(GS, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, clampedSize))
+        // Error correction level M (49)
+        stream.write(byteArrayOf(GS, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31))
+        // Store symbol data
+        stream.write(byteArrayOf(GS, 0x28, 0x6B, pL, pH, 0x31, 0x50, 0x30))
+        stream.write(urlBytes)
+        // Print stored symbol
+        stream.write(byteArrayOf(GS, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30))
+        stream.write(byteArrayOf(LF))
     }
 
     /**

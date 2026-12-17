@@ -58,6 +58,9 @@ export function POSScreen({ activeDraft = null, onClearActiveDraft = null }) {
   const [kotGuardError, setKotGuardError] = useState(null);
   const [kotGuardQueuedNotice, setKotGuardQueuedNotice] = useState(null);
   const [completedInvoice, setCompletedInvoice] = useState(null);
+  const [completedGroupSession, setCompletedGroupSession] = useState(null);
+  const [completedGroupError, setCompletedGroupError] = useState(null);
+  const [completedGroupRetryParams, setCompletedGroupRetryParams] = useState(null);
   const [printNotification, setPrintNotification] = useState(null);
   const [lastSettledInvoice, setLastSettledInvoice] = useState(null);
   const [isRetryingPrint, setIsRetryingPrint] = useState(false);
@@ -411,13 +414,22 @@ export function POSScreen({ activeDraft = null, onClearActiveDraft = null }) {
   };
 
   // Checkout Success Callback: Thermal print job is dispatched by backend queue to Android Print Agent
-  const handleCheckoutSuccess = (invoice) => {
+  const handleCheckoutSuccess = (invoice, groupSession = null, groupError = null, groupRetryParams = null) => {
     setCheckoutOpen(false);
     handleClearCart();
     setLastSettledInvoice(invoice);
+    setCompletedGroupSession(groupSession || null);
+    setCompletedGroupError(groupError || null);
+    setCompletedGroupRetryParams(groupRetryParams || null);
+    if (groupSession?.join_otp || groupError) {
+      setCompletedInvoice(invoice);
+      setReceiptOpen(true);
+    }
     setPrintNotification({
-      type: 'success',
-      message: 'Bill sent to printer'
+      type: groupError ? 'warning' : 'success',
+      message: groupSession?.join_otp
+        ? `Bill sent to printer · Group OTP ${groupSession.join_otp} (${groupSession.otp_max_redemptions || groupSession.max_additional_guests || ''} guest slots, ${groupSession.validity_minutes || ''}m)`
+        : (groupError ? `Bill settled safely · Group OTP pending retry: ${groupError}` : 'Bill sent to printer')
     });
   };
 
@@ -688,9 +700,17 @@ export function POSScreen({ activeDraft = null, onClearActiveDraft = null }) {
       {receiptOpen && (
         <ReceiptModal
           isOpen={receiptOpen}
-          onClose={() => setReceiptOpen(false)}
+          onClose={() => {
+            setReceiptOpen(false);
+            setCompletedGroupSession(null);
+            setCompletedGroupError(null);
+            setCompletedGroupRetryParams(null);
+          }}
           invoice={completedInvoice}
           company={company}
+          initialGroupSession={completedGroupSession}
+          initialGroupError={completedGroupError}
+          initialGroupRetryParams={completedGroupRetryParams}
         />
       )}
 
@@ -700,6 +720,9 @@ export function POSScreen({ activeDraft = null, onClearActiveDraft = null }) {
           isOpen={historyOpen}
           onClose={() => setHistoryOpen(false)}
           onSelectInvoiceForReceipt={(inv) => {
+            setCompletedGroupSession(null);
+            setCompletedGroupError(null);
+            setCompletedGroupRetryParams(null);
             setCompletedInvoice(inv);
             setReceiptOpen(true);
           }}

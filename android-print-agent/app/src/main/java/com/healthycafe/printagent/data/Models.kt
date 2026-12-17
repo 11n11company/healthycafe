@@ -107,7 +107,8 @@ data class PrintJobPayload(
     val originalKotNumber: String? = null,
     val cancelledByName: String? = null,
     val cancelledByRole: String? = null,
-    val cancellationScope: String? = null
+    val cancellationScope: String? = null,
+    val groupCheckin: GroupCheckinReceiptPayload? = null
 ) {
     companion object {
         fun fromJson(json: JSONObject): PrintJobPayload {
@@ -180,7 +181,32 @@ data class PrintJobPayload(
                 cancellationScope = if (json.isNull("cancellationScope")) null else json.optString("cancellationScope", null),
                 batchNumber = if (json.isNull("batchNumber")) null else json.optInt("batchNumber"),
                 isAdditional = json.optBoolean("isAdditional", false),
-                customerName = parsedCustomerName
+                customerName = parsedCustomerName,
+                groupCheckin = json.optJSONObject("groupCheckin")?.let { GroupCheckinReceiptPayload.fromJson(it) }
+            )
+        }
+    }
+}
+
+data class GroupCheckinReceiptPayload(
+    val checkinUrl: String?,
+    val joinOtp: String? = null,
+    val otpRequired: Boolean = false,
+    val additionalGuestSlots: Int? = null,
+    val totalGroupSize: Int? = null,
+    val validityMinutes: Int? = null,
+    val expiresAt: String? = null
+) {
+    companion object {
+        fun fromJson(json: JSONObject): GroupCheckinReceiptPayload {
+            return GroupCheckinReceiptPayload(
+                checkinUrl = if (json.isNull("checkinUrl")) null else json.optString("checkinUrl", null),
+                joinOtp = if (json.isNull("joinOtp")) null else json.optString("joinOtp", null),
+                otpRequired = json.optBoolean("otpRequired", false),
+                additionalGuestSlots = if (json.isNull("additionalGuestSlots")) null else json.optInt("additionalGuestSlots"),
+                totalGroupSize = if (json.isNull("totalGroupSize")) null else json.optInt("totalGroupSize"),
+                validityMinutes = if (json.isNull("validityMinutes")) null else json.optInt("validityMinutes"),
+                expiresAt = if (json.isNull("expiresAt")) null else json.optString("expiresAt", null)
             )
         }
     }

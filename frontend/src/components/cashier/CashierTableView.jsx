@@ -21,6 +21,9 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [settledInvoice, setSettledInvoice] = useState(null);
+  const [completedGroupSession, setCompletedGroupSession] = useState(null);
+  const [completedGroupError, setCompletedGroupError] = useState(null);
+  const [completedGroupRetryParams, setCompletedGroupRetryParams] = useState(null);
   const [printNotification, setPrintNotification] = useState(null);
   const [lastSettledInvoice, setLastSettledInvoice] = useState(null);
   const [isRetryingPrint, setIsRetryingPrint] = useState(false);
@@ -218,15 +221,24 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
   };
 
   // Checkout completed callback: Thermal print job is dispatched by backend queue to Android Print Agent
-  const handleCheckoutSuccess = (invoice) => {
+  const handleCheckoutSuccess = (invoice, groupSession = null, groupError = null, groupRetryParams = null) => {
     setCheckoutModalOpen(false);
     setSelectedTable(null);
     setSessionDetails(null);
     fetchTables();
     setLastSettledInvoice(invoice);
+    setCompletedGroupSession(groupSession || null);
+    setCompletedGroupError(groupError || null);
+    setCompletedGroupRetryParams(groupRetryParams || null);
+    if (groupSession?.join_otp || groupError) {
+      setSettledInvoice(invoice);
+      setReceiptModalOpen(true);
+    }
     setPrintNotification({
-      type: 'success',
-      message: 'Bill sent to printer'
+      type: groupError ? 'warning' : 'success',
+      message: groupSession?.join_otp
+        ? `Bill sent to printer · Group OTP ${groupSession.join_otp} (${groupSession.otp_max_redemptions || groupSession.max_additional_guests || ''} guest slots, ${groupSession.validity_minutes || ''}m)`
+        : (groupError ? `Bill settled safely · Group OTP pending retry: ${groupError}` : 'Bill sent to printer')
     });
   };
 
@@ -596,9 +608,15 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
           onClose={() => {
             setReceiptModalOpen(false);
             setSettledInvoice(null);
+            setCompletedGroupSession(null);
+            setCompletedGroupError(null);
+            setCompletedGroupRetryParams(null);
           }}
           invoice={settledInvoice}
           company={company}
+          initialGroupSession={completedGroupSession}
+          initialGroupError={completedGroupError}
+          initialGroupRetryParams={completedGroupRetryParams}
         />
       )}
     </div>

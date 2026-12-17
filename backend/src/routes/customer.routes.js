@@ -31,7 +31,11 @@ const {
 const {
   listCheckoutEligibleRewards
 } = require('../services/loyalty-redemption.service');
-const { getCustomerWhatsAppConnectLink } = require('../services/whatsapp-automation.service');
+const {
+  getCustomerWhatsAppConnectLink,
+  getQuickWhatsAppMessageDraft,
+  openQuickWhatsAppMessage
+} = require('../services/whatsapp-automation.service');
 const {
   getRegistrationSettings,
   updateRegistrationSettings,
@@ -534,6 +538,55 @@ function createCustomerRouter(dependencies = {}) {
       try {
         const companyId = req.tenant.companyId;
         const data = await listCheckoutEligibleRewards(companyId, req.params.id, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/:id/whatsapp-quick-draft
+  router.get(
+    '/:id/whatsapp-quick-draft',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const data = await getQuickWhatsAppMessageDraft(req.tenant.companyId, req.params.id, dbPool);
+        return res.status(200).json({
+          success: true,
+          data,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/customers/:id/whatsapp-quick-open
+  router.post(
+    '/:id/whatsapp-quick-open',
+    authenticate,
+    requirePermission('customer:read'),
+    enforceTenantIsolation('companyId'),
+    async (req, res, next) => {
+      try {
+        const data = await openQuickWhatsAppMessage(
+          req.tenant.companyId,
+          req.user.id,
+          req.params.id,
+          req.body || {},
+          dbPool,
+          {
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent')
+          }
+        );
         return res.status(200).json({
           success: true,
           data,

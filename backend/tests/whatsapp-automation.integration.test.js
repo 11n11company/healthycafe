@@ -1303,4 +1303,103 @@ describe('Feature 14 — WhatsApp Automation & Delivery Infrastructure Integrati
       cMig.release();
     }
   });
+
+  it('10. Supports editable click-to-WhatsApp near-streak templates, personalized customer draft, audit logging & Migration 054 rollback', async () => {
+    // RBAC on quick template customization
+    assert.equal(
+      (await apiFetch('/whatsapp-automation/quick-templates', {
+        method: 'PUT',
+        token: cashierToken,
+        body: { quick_message_near_streak_template: 'Unauthorized message text check' }
+      })).status,
+      403
+    );
+    assert.equal(
+      (await apiFetch('/whatsapp-automation/quick-templates', {
+        method: 'PUT',
+        token: adminToken,
+        body: { quick_message_near_streak_template: 'Short' }
+      })).status,
+      400
+    );
+
+    const customNearTpl =
+      'Hi {{first_name}}, you are just {{remaining_visits}} {{visit_word}} away from getting {{reward_text}} at {{cafe_name}}! Drop by for a free chai.';
+    const customGenTpl =
+      'Hi {{name}}, thanks for dining at {{cafe_name}}! Check your rewards anytime.';
+
+    const saveTplRes = await apiFetch('/whatsapp-automation/quick-templates', {
+      method: 'PUT',
+      token: adminToken,
+      body: {
+        quick_message_near_streak_template: customNearTpl,
+        quick_message_general_template: customGenTpl
+      }
+    });
+    assert.equal(saveTplRes.status, 200);
+    assert.equal(saveTplRes.json.data.quick_message_near_streak_template, customNearTpl);
+
+    // Ensure published streak program & 1-day IN_PROGRESS cycle so remaining_visits renders accurately
+    const draftRes = await apiFetch(`/customers/${verifiedCustomerId}/whatsapp-quick-draft`, { token: adminToken });
+    assert.equal(draftRes.status, 200);
+    assert.equal(draftRes.json.data.customer_id, verifiedCustomerId);
+    assert.equal(draftRes.json.data.templates.near_streak, customNearTpl);
+    assert.ok(draftRes.json.data.rendered.near_streak.includes('Drop by for a free chai.'));
+    assert.ok(draftRes.json.data.wa_urls.near_streak.startsWith('https://wa.me/'));
+
+    // Cross-tenant isolation
+    assert.equal(
+      (await apiFetch(`/customers/${verifiedCustomerId}/whatsapp-quick-draft`, { token: otherAdminToken })).status,
+      404
+    );
+    assert.equal(
+      (await apiFetch(`/customers/${verifiedCustomerId}/whatsapp-quick-open`, {
+        method: 'POST',
+        token: otherAdminToken,
+        body: { messageText: 'Cross tenant', templateType: 'NEAR_STREAK' }
+      })).status,
+      404
+    );
+
+    // Open in WhatsApp builds wa.me URL & records PII-free audit event
+    const openRes = await apiFetch(`/customers/${verifiedCustomerId}/whatsapp-quick-open`, {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        messageText: draftRes.json.data.rendered.near_streak,
+        templateType: 'NEAR_STREAK'
+      }
+    });
+    assert.equal(openRes.status, 200);
+    assert.ok(openRes.json.data.wa_url.includes(encodeURIComponent('Drop by for a free chai.')));
+
+    const auditChk = await pool.query(
+      `SELECT action, new_values FROM audit_logs
+       WHERE company_id = $1 AND entity_id = $2 AND action = 'WHATSAPP_QUICK_LINK_OPENED'
+       ORDER BY created_at DESC LIMIT 1`,
+      [companyId, verifiedCustomerId]
+    );
+    assert.equal(auditChk.rows.length, 1);
+    assert.equal(auditChk.rows[0].new_values.template_type, 'NEAR_STREAK');
+    assert.equal(JSON.stringify(auditChk.rows[0].new_values).includes('98765'), false);
+
+    // Migration 054 isolated ROLLBACK test
+    const fs = require('fs');
+    const path = require('path');
+    const readMig54 = (name) => fs.readFileSync(path.join(__dirname, '../../database/migrations', name), 'utf8');
+    const c54 = await pool.connect();
+    try {
+      await c54.query('BEGIN');
+      await c54.query(readMig54('054_add_whatsapp_quick_templates.down.sql'));
+      const colChk = await c54.query(
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_name = 'whatsapp_automation_settings' AND column_name = 'quick_message_near_streak_template'`
+      );
+      assert.equal(colChk.rows.length, 0);
+      await c54.query(readMig54('054_add_whatsapp_quick_templates.up.sql'));
+      await c54.query('ROLLBACK');
+    } finally {
+      c54.release();
+    }
+  });
 });

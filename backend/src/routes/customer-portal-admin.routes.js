@@ -127,8 +127,7 @@ function createCustomerPortalAdminRouter(dependencies = {}) {
 
   router.get('/qr-codes/:qrId/download', requirePermission('customer_portal:read'), async (req, res, next) => {
     try {
-      const originBase = req.get('origin') || `${req.protocol}://${req.get('host')}`;
-      const data = await generatePortalQrAssets(req.tenant.companyId, req.params.qrId, originBase, dbPool);
+      const data = await generatePortalQrAssets(req.tenant.companyId, req.params.qrId, null, dbPool);
       return res.status(200).json({ success: true, data });
     } catch (err) {
       return handleAdminError(err, res, next);

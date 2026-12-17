@@ -18,7 +18,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { sanitizeMigrationSql, runDown } = require('../../database/migrate');
+const { sanitizeMigrationSql, runDown, inspectMigrationSequence } = require('../../database/migrate');
 
 describe('Migration Runner Transaction Ownership Unit Tests', () => {
   describe('1. Safe SQL Sanitizer (sanitizeMigrationSql)', () => {
@@ -264,6 +264,28 @@ describe('Migration Runner Transaction Ownership Unit Tests', () => {
         'COMMIT must not be called when DOWN migration throws forward-only exception'
       );
       assert.strictEqual(executedCommands[executedCommands.length - 1], 'CLIENT_END', 'Client must be closed cleanly in finally block');
+    });
+
+    it('detects contiguous, gap, and out-of-order migration sequences accurately', () => {
+      const ok = inspectMigrationSequence(
+        ['001_a.up.sql', '002_b.up.sql', '003_c.up.sql'],
+        ['001_a', '002_b']
+      );
+      assert.deepStrictEqual(ok, { contiguous: true, gaps: [], outOfOrder: [] });
+
+      const gapped = inspectMigrationSequence(
+        ['001_a.up.sql', '003_c.up.sql'],
+        ['001_a']
+      );
+      assert.strictEqual(gapped.contiguous, false);
+      assert.deepStrictEqual(gapped.gaps, [2]);
+      assert.deepStrictEqual(gapped.outOfOrder, []);
+
+      const outOfOrder = inspectMigrationSequence(
+        ['001_a.up.sql', '002_b.up.sql', '003_c.up.sql'],
+        ['001_a', '003_c']
+      );
+      assert.deepStrictEqual(outOfOrder.outOfOrder, ['002_b']);
     });
   });
 });

@@ -10,6 +10,7 @@ export function PublicGroupCheckinPage({ publicToken }) {
   const [config, setConfig] = useState(null);
   const [loadError, setLoadError] = useState('');
 
+  const [otp, setOtp] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [loyaltyConsent, setLoyaltyConsent] = useState(false);
@@ -59,7 +60,13 @@ export function PublicGroupCheckinPage({ publicToken }) {
     e.preventDefault();
     if (submitLockRef.current || submitting) return;
 
-    const validation = validatePublicGroupClaimForm({ fullName, phone, privacyAcknowledged });
+    const validation = validatePublicGroupClaimForm({
+      fullName,
+      phone,
+      privacyAcknowledged,
+      otpRequired: Boolean(config?.otp_required),
+      otp
+    });
     if (!validation.valid) {
       setFieldErrors(validation.errors);
       return;
@@ -71,6 +78,7 @@ export function PublicGroupCheckinPage({ publicToken }) {
     submitLockRef.current = true;
     try {
       const res = await api.publicGroupCheckin.submitClaim(publicToken, {
+        ...(config?.otp_required ? { otp: otp.trim() } : {}),
         fullName: fullName.trim(),
         phone: phone.trim(),
         loyaltyConsent: Boolean(loyaltyConsent),
@@ -81,6 +89,10 @@ export function PublicGroupCheckinPage({ publicToken }) {
       setSubmittedResult(res?.data || res);
     } catch (err) {
       setSubmitError(err?.message || 'Could not submit your check-in request. Please ask the cashier.');
+      if (['OTP_LIMIT_REACHED', 'SESSION_EXPIRED', 'SESSION_CLOSED', 'OTP_LOCKED'].includes(err?.code)) {
+        const refreshed = await api.publicGroupCheckin.getConfig(publicToken).catch(() => null);
+        if (refreshed) setConfig(refreshed?.data || refreshed);
+      }
     } finally {
       setSubmitting(false);
       submitLockRef.current = false;
@@ -154,6 +166,25 @@ export function PublicGroupCheckinPage({ publicToken }) {
             {submitError && (
               <div style={{ padding: '10px 12px', borderRadius: '8px', backgroundColor: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', fontSize: '13px' }}>
                 {submitError}
+              </div>
+            )}
+
+            {config.otp_required && (
+              <div>
+                <label htmlFor="gc-bill-otp" style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '4px' }}>
+                  Bill OTP (6-digit code from cashier) *
+                </label>
+                <input
+                  id="gc-bill-otp"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6-digit Bill OTP"
+                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #065F46', backgroundColor: '#F0FDF4', fontSize: '18px', fontWeight: 700, letterSpacing: '0.2em', textAlign: 'center', boxSizing: 'border-box' }}
+                />
+                {fieldErrors.otp && <div style={{ color: '#B91C1C', fontSize: '12px', marginTop: '4px' }}>{fieldErrors.otp}</div>}
               </div>
             )}
 
