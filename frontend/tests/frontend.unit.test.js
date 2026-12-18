@@ -2735,5 +2735,16 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(cpPage.includes('Visit Reward Card') && cpPage.includes('Switch Account') && cpPage.includes('Active Table Orders'));
       assert.ok(!cpPage.includes('localStorage.'));
     });
+
+    it('CustomerRegistrationQrSection compact modals, actions menu, SSE sync, and PublicCustomerRegistrationPage returning-customer check', () => {
+      const regAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerRegistrationQrSection.jsx'), 'utf8');
+      const pubReg = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicCustomerRegistrationPage.jsx'), 'utf8');
+      const custAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+
+      assert.ok(regAdmin.includes('Create Registration QR') && regAdmin.includes('Copy &amp; Privacy') && regAdmin.includes('Download SVG') && regAdmin.includes('Confirm Rotate'));
+      assert.ok(regAdmin.includes('subscribeStaffRealtime') && !regAdmin.includes('v1.0-dev'));
+      assert.ok(pubReg.includes('restoreSession') && pubReg.includes('Welcome back,') && !pubReg.includes('v1.0-dev'));
+      assert.ok(custAdmin.includes('subscribeStaffRealtime'));
+    });
   });
 });

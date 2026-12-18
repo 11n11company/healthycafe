@@ -20,6 +20,7 @@ import {
 } from '../../utils/customerProfile';
 import { UserPlus, Eye, Pencil, Power, RefreshCw, MessageCircle, Settings2, Check, X } from 'lucide-react';
 import { interpolateQuickWhatsAppPreview } from '../../utils/whatsappAutomation';
+import { subscribeStaffRealtime } from '../../utils/realtimeClient';
 
 function WhatsAppIcon({ size = 15 }) {
   return (
@@ -191,6 +192,16 @@ export function CustomerAdmin() {
   useEffect(() => {
     fetchPendingGroupClaims();
   }, [fetchPendingGroupClaims]);
+
+  useEffect(() => {
+    return subscribeStaffRealtime({
+      domains: ['customer', 'loyalty'],
+      onEvent: () => {
+        fetchCustomers();
+        fetchPendingGroupClaims();
+      }
+    });
+  }, [fetchCustomers, fetchPendingGroupClaims]);
 
   const handleApproveGroupClaim = async (claim) => {
     if (!canApproveGroupCheckins) return;

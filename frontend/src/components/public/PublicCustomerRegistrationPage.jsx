@@ -17,6 +17,8 @@ export function PublicCustomerRegistrationPage({ publicToken }) {
   const [submitError, setSubmitError] = useState('');
   const [submittedMessage, setSubmittedMessage] = useState('');
   const [whatsappConnect, setWhatsappConnect] = useState(null);
+  const [returningCustomer, setReturningCustomer] = useState(null);
+  const [showRegisterForm, setShowRegisterForm] = useState(false);
   const submitLockRef = useRef(false);
 
   useEffect(() => {
@@ -25,12 +27,21 @@ export function PublicCustomerRegistrationPage({ publicToken }) {
     setSubmittedMessage('');
     setWhatsappConnect(null);
     setSubmitError('');
+    setReturningCustomer(null);
+    setShowRegisterForm(false);
 
-    api.publicRegistration.getConfig(publicToken)
-      .then((res) => {
+    Promise.all([
+      api.publicRegistration.getConfig(publicToken),
+      api.customerPortal?.restoreSession ? api.customerPortal.restoreSession().catch(() => null) : Promise.resolve(null)
+    ])
+      .then(([res, sessionRes]) => {
         if (cancelled) return;
         const payload = res?.data || res;
         setConfigState({ loading: false, error: '', data: payload });
+        const sessionData = sessionRes?.data || sessionRes;
+        if (sessionData?.authenticated && sessionData?.customer) {
+          setReturningCustomer(sessionData.customer);
+        }
       })
       .catch((err) => {
         if (cancelled) return;
@@ -60,7 +71,7 @@ export function PublicCustomerRegistrationPage({ publicToken }) {
     try {
       const res = await api.publicRegistration.submit(publicToken, {
         ...check.cleanPayload,
-        consentNoticeVersion: configState.data?.privacy_notice_version || 'v1.0-dev'
+        consentNoticeVersion: configState.data?.privacy_notice_version || 'v1.0'
       });
       const payload = res?.data || res;
       setSubmittedMessage(
@@ -168,6 +179,22 @@ export function PublicCustomerRegistrationPage({ publicToken }) {
                 WhatsApp loyalty alerts are not currently enabled at this café.
               </p>
             ) : null}
+          </div>
+        ) : returningCustomer && !showRegisterForm ? (
+          <div style={{ padding: '16px', background: '#ECFDF5', borderRadius: '12px', border: '1px solid #A7F3D0' }}>
+            <div style={{ fontWeight: 700, color: '#065F46', fontSize: '1.05rem', marginBottom: '6px' }}>
+              Welcome back, {returningCustomer.display_name || 'Guest'}!
+            </div>
+            <p style={{ margin: '0 0 12px', fontSize: '0.88rem', color: '#064E3B', lineHeight: 1.45 }}>
+              Your mobile number ({returningCustomer.phone_masked}) is already verified and linked to your HealthyCafe Rewards account.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowRegisterForm(true)}
+              style={{ width: '100%', padding: '10px 14px', borderRadius: '10px', border: '1px solid #065F46', background: '#FFFFFF', color: '#065F46', fontWeight: 700, cursor: 'pointer', fontSize: '0.88rem' }}
+            >
+              Register Another Guest
+            </button>
           </div>
         ) : (
           <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>

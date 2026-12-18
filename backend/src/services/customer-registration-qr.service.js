@@ -13,6 +13,7 @@ const QRCode = require('qrcode');
 const { pool } = require('../config/database');
 const { normalizePhoneNumber } = require('../utils/phone');
 const { recordAuditEventTx } = require('./audit.service');
+const { publishStaffDomainEvent } = require('./realtime-events.service');
 const {
   getPublicWhatsAppConnectAvailability,
   buildWhatsAppConnectPayload,
@@ -258,6 +259,7 @@ async function updateRegistrationSettings(companyId, userId, payload = {}, dbPoo
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'customer', 'REGISTRATION_QR_SETTINGS_UPDATED');
     return upd.rows[0];
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -403,6 +405,7 @@ async function createRegistrationQrCode(companyId, userId, payload = {}, dbPool 
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'customer', 'REGISTRATION_QR_CREATED', { qrId: ins.rows[0].id });
     return mapQrRow(ins.rows[0]);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -458,6 +461,7 @@ async function updateRegistrationQrCode(companyId, userId, qrId, payload = {}, d
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'customer', 'REGISTRATION_QR_UPDATED', { qrId: validQrId });
     return mapQrRow({ ...upd.rows[0], successful_registrations: cntRes.rows[0]?.cnt || 0 });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -509,6 +513,7 @@ async function setRegistrationQrStatus(companyId, userId, qrId, isActive, dbPool
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'customer', 'REGISTRATION_QR_STATUS_UPDATED', { qrId: validQrId, isActive: nextActive });
     return mapQrRow({ ...upd.rows[0], successful_registrations: cntRes.rows[0]?.cnt || 0 });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -559,6 +564,7 @@ async function rotateRegistrationQrToken(companyId, userId, qrId, dbPool = pool,
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'customer', 'REGISTRATION_QR_ROTATED', { qrId: validQrId });
     return mapQrRow({ ...upd.rows[0], successful_registrations: cntRes.rows[0]?.cnt || 0 });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -634,8 +640,8 @@ async function getPublicRegistrationConfig(rawToken, dbPool = pool) {
     `SELECT q.id AS qr_id, q.company_id, q.heading, q.welcome_message, q.is_active AS qr_active, q.expires_at,
             c.trade_name, c.legal_name, NULL::text AS logo_url, c.is_active AS company_active,
             COALESCE(s.public_registration_enabled, FALSE) AS public_registration_enabled,
-            COALESCE(s.privacy_notice, 'Your name and mobile number are stored for HealthyCafe CRM and loyalty participation.') AS privacy_notice,
-            COALESCE(s.privacy_notice_version, 'v1.0-dev') AS privacy_notice_version
+            COALESCE(s.privacy_notice, 'Your name and mobile number are used to register your HealthyCafe loyalty account. Promotional WhatsApp updates are optional.') AS privacy_notice,
+            COALESCE(s.privacy_notice_version, 'v1.0') AS privacy_notice_version
      FROM customer_registration_qr_codes q
      JOIN companies c ON c.id = q.company_id
      LEFT JOIN customer_registration_settings s ON s.company_id = q.company_id
@@ -769,7 +775,7 @@ async function submitPublicCustomerRegistration(rawToken, payload = {}, dbPool =
       `SELECT q.id AS qr_id, q.company_id, q.is_active AS qr_active, q.expires_at,
               c.is_active AS company_active,
               COALESCE(s.public_registration_enabled, FALSE) AS public_registration_enabled,
-              COALESCE(s.privacy_notice_version, 'v1.0-dev') AS privacy_notice_version
+              COALESCE(s.privacy_notice_version, 'v1.0') AS privacy_notice_version
        FROM customer_registration_qr_codes q
        JOIN companies c ON c.id = q.company_id
        LEFT JOIN customer_registration_settings s ON s.company_id = q.company_id
@@ -909,6 +915,7 @@ async function submitPublicCustomerRegistration(rawToken, payload = {}, dbPool =
     }
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(qr.company_id, 'customer', 'CUSTOMER_REGISTERED_VIA_QR', { qrId: qr.qr_id });
     return {
       accepted: true,
       message: NEUTRAL_CONFIRMATION_MESSAGE,
