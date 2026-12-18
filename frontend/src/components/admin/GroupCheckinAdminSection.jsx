@@ -133,16 +133,30 @@ export function GroupCheckinAdminSection() {
     }
   }, [page, sessionStatusFilter]);
 
+  const loadSettingsRef = useRef(null);
+  const loadSessionsRef = useRef(null);
+  loadSettingsRef.current = loadSettings;
+  loadSessionsRef.current = loadSessions;
+
   useEffect(() => {
     let active = true;
     setLoading(true);
-    Promise.all([loadSettings(), loadSessions()]).finally(() => {
+    Promise.all([loadSettingsRef.current?.(), loadSessionsRef.current?.()]).finally(() => {
       if (active) setLoading(false);
     });
     return () => {
       active = false;
     };
-  }, [loadSettings, loadSessions]);
+  }, []);
+
+  const hasMountedSessionsRef = useRef(false);
+  useEffect(() => {
+    if (!hasMountedSessionsRef.current) {
+      hasMountedSessionsRef.current = true;
+      return;
+    }
+    loadSessions();
+  }, [loadSessions]);
 
   useEffect(() => {
     return subscribeStaffRealtime({
@@ -150,13 +164,13 @@ export function GroupCheckinAdminSection() {
       onEvent: (evt) => {
         if (!evt?.eventType) return;
         if (evt.eventType === 'GROUP_CHECKIN_SETTINGS_UPDATED') {
-          loadSettings({ silent: true });
+          loadSettingsRef.current?.({ silent: true });
         } else {
-          loadSessions({ silent: true });
+          loadSessionsRef.current?.({ silent: true });
         }
       }
     });
-  }, [loadSettings, loadSessions]);
+  }, []);
 
   const updateField = (key, value) => {
     setForm((f) => ({ ...f, [key]: value }));

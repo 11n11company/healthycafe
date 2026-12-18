@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Gift, RefreshCw, Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
@@ -78,10 +78,16 @@ export function LoyaltyRewardsMonitor() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
+  const hasLoadedRewardsRef = useRef(false);
+  const reqSeqRef = useRef(0);
+  const loadRewardsRef = useRef(null);
+
   const loadRewards = useCallback(async ({ silent = false } = {}) => {
+    const reqId = ++reqSeqRef.current;
+    const isInitialLoad = !hasLoadedRewardsRef.current;
     if (!silent) {
-      setLoading(rewards.length === 0);
-      setRefreshing(rewards.length > 0);
+      setLoading(isInitialLoad);
+      setRefreshing(!isInitialLoad);
     }
     setError('');
     try {
@@ -90,18 +96,25 @@ export function LoyaltyRewardsMonitor() {
       if (searchQuery) params.search = searchQuery;
 
       const res = await api.loyalty.listRewards(params);
+      if (reqId !== reqSeqRef.current) return;
       const data = res?.data || res || {};
+      hasLoadedRewardsRef.current = true;
       if (data.summary) setSummary(data.summary);
       setRewards(Array.isArray(data.rewards) ? data.rewards : []);
       setFailedQueue(Array.isArray(data.failed_queue) ? data.failed_queue : []);
       if (data.pagination) setPagination(data.pagination);
     } catch (err) {
-      if (!silent) setError(err?.message || 'Failed to load customer rewards.');
+      if (reqId !== reqSeqRef.current) return;
+      if (!silent || isInitialLoad) setError(err?.message || 'Failed to load customer rewards.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqId === reqSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [page, statusFilter, searchQuery, rewards.length]);
+  }, [page, statusFilter, searchQuery]);
+
+  loadRewardsRef.current = loadRewards;
 
   useEffect(() => {
     loadRewards();
@@ -111,10 +124,10 @@ export function LoyaltyRewardsMonitor() {
     return subscribeStaffRealtime({
       domains: ['loyalty', 'invoice'],
       onEvent: () => {
-        loadRewards({ silent: true });
+        loadRewardsRef.current?.({ silent: true });
       }
     });
-  }, [loadRewards]);
+  }, []);
 
   const handleRetry = async (rewardId) => {
     if (!canManageRewards || retryingId) return;

@@ -2746,5 +2746,24 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(pubReg.includes('restoreSession') && pubReg.includes('Welcome back,') && !pubReg.includes('v1.0-dev'));
       assert.ok(custAdmin.includes('subscribeStaffRealtime'));
     });
+
+    it('LoyaltyAdmin, LoyaltyRewardsMonitor, GroupCheckinAdminSection, and CustomerAdmin prevent loading flicker loops and keep SSE subscriptions stable', () => {
+      const loyaltyAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyAdmin.jsx'), 'utf8');
+      const rewardsMonitor = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyRewardsMonitor.jsx'), 'utf8');
+      const groupCheckin = fs.readFileSync(path.join(__dirname, '../src/components/admin/GroupCheckinAdminSection.jsx'), 'utf8');
+      const custAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+
+      assert.ok(!loyaltyAdmin.includes('[applyServerSettings, products.length]'));
+      assert.ok(loyaltyAdmin.includes('settingsLoadedRef') && loyaltyAdmin.includes('productsLoadedRef') && loyaltyAdmin.includes('settingsReqSeqRef'));
+      assert.ok(loyaltyAdmin.includes('loadSettingsRef.current?.({ silent: true })'));
+
+      assert.ok(!rewardsMonitor.includes('[page, statusFilter, searchQuery, rewards.length]'));
+      assert.ok(rewardsMonitor.includes('hasLoadedRewardsRef') && rewardsMonitor.includes('reqSeqRef') && rewardsMonitor.includes('loadRewardsRef'));
+
+      assert.ok(groupCheckin.includes('hasMountedSessionsRef') && groupCheckin.includes('loadSettingsRef') && groupCheckin.includes('loadSessionsRef'));
+
+      assert.ok(custAdmin.includes('hasLoadedCustomersRef') && custAdmin.includes('customersReqSeqRef'));
+      assert.ok(custAdmin.includes('fetchCustomersRef.current?.({ silent: true })'));
+    });
   });
 });

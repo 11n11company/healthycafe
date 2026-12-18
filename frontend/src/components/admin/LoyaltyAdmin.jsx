@@ -180,6 +180,17 @@ export function LoyaltyAdmin() {
     isDirtyRef.current = isDirty;
   }, [isDirty]);
 
+  const settingsLoadedRef = useRef(false);
+  const productsLoadedRef = useRef(false);
+  const settingsReqSeqRef = useRef(0);
+  const activeProgramIdRef = useRef(null);
+  const versionsLoadedRef = useRef(false);
+  const loadSettingsRef = useRef(null);
+  const loadVersionsRef = useRef(null);
+
+  activeProgramIdRef.current = settings?.active_program_id || null;
+  versionsLoadedRef.current = versionsLoaded;
+
   const applyServerSettings = useCallback((data, { preserveDraft = false } = {}) => {
     setSettings(data || null);
     setPublishedVersion(data?.published_version || null);
@@ -193,29 +204,39 @@ export function LoyaltyAdmin() {
   }, []);
 
   const loadSettings = useCallback(async ({ silent = false } = {}) => {
-    if (!silent) setLoading(true);
-    setError('');
+    const reqId = ++settingsReqSeqRef.current;
+    const isInitialLoad = !settingsLoadedRef.current;
+    if (!silent && isInitialLoad) setLoading(true);
+    if (!silent) setError('');
     try {
       const [settingsRes, prodRes] = await Promise.all([
         api.loyalty.getSettings(),
-        products.length > 0 ? Promise.resolve(null) : api.products.list({ limit: 500 })
+        productsLoadedRef.current ? Promise.resolve(null) : api.products.list({ limit: 500 })
       ]);
+      if (reqId !== settingsReqSeqRef.current) return;
       const data = settingsRes?.data || settingsRes || null;
+      settingsLoadedRef.current = true;
       applyServerSettings(data, { preserveDraft: silent && isDirtyRef.current });
 
       if (prodRes) {
         const list = prodRes?.data?.products || prodRes?.products || prodRes?.data || [];
+        productsLoadedRef.current = true;
         setProducts(Array.isArray(list) ? list : []);
       }
     } catch (err) {
-      if (!silent) setError(err?.message || 'Failed to load loyalty settings.');
+      if (reqId !== settingsReqSeqRef.current) return;
+      if (!silent || isInitialLoad) {
+        setError(err?.message || 'Failed to load loyalty settings.');
+      }
     } finally {
-      if (!silent) setLoading(false);
+      if (reqId === settingsReqSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [applyServerSettings, products.length]);
+  }, [applyServerSettings]);
 
   const loadVersions = useCallback(async (programId, { silent = false } = {}) => {
-    const pid = programId || settings?.active_program_id;
+    const pid = programId || activeProgramIdRef.current;
     if (!pid) {
       setVersions([]);
       setVersionsLoaded(true);
@@ -232,7 +253,10 @@ export function LoyaltyAdmin() {
     } finally {
       if (!silent) setVersionsLoading(false);
     }
-  }, [settings?.active_program_id]);
+  }, []);
+
+  loadSettingsRef.current = loadSettings;
+  loadVersionsRef.current = loadVersions;
 
   useEffect(() => {
     loadSettings();
@@ -256,14 +280,14 @@ export function LoyaltyAdmin() {
           if (isDirtyRef.current) {
             setBgSyncNotice('Live loyalty settings were updated elsewhere. Your unsaved draft edits are preserved.');
           }
-          loadSettings({ silent: true });
-          if (versionsLoaded && settings?.active_program_id) {
-            loadVersions(settings.active_program_id, { silent: true });
+          loadSettingsRef.current?.({ silent: true });
+          if (versionsLoadedRef.current && activeProgramIdRef.current) {
+            loadVersionsRef.current?.(activeProgramIdRef.current, { silent: true });
           }
         }
       }
     });
-  }, [loadSettings, loadVersions, versionsLoaded, settings?.active_program_id]);
+  }, []);
 
   const updateField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));

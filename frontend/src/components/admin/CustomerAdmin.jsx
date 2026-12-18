@@ -153,6 +153,11 @@ export function CustomerAdmin() {
   const [waTplError, setWaTplError] = useState('');
   const [waTplSuccess, setWaTplSuccess] = useState('');
 
+  const hasLoadedCustomersRef = useRef(false);
+  const customersReqSeqRef = useRef(0);
+  const fetchCustomersRef = useRef(null);
+  const fetchPendingGroupClaimsRef = useRef(null);
+
   const fetchPendingGroupClaims = useCallback(async () => {
     if (!canReadGroupCheckins) return;
     try {
@@ -164,9 +169,11 @@ export function CustomerAdmin() {
     }
   }, [canReadGroupCheckins]);
 
-  const fetchCustomers = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  const fetchCustomers = useCallback(async ({ silent = false } = {}) => {
+    const reqId = ++customersReqSeqRef.current;
+    const isInitialLoad = !hasLoadedCustomersRef.current;
+    if (!silent && isInitialLoad) setLoading(true);
+    if (!silent) setError('');
     try {
       const res = await api.customers.list({
         search: search.trim(),
@@ -175,15 +182,21 @@ export function CustomerAdmin() {
         page,
         limit: 20
       });
+      if (reqId !== customersReqSeqRef.current) return;
       const payload = res?.data || res;
+      hasLoadedCustomersRef.current = true;
       setCustomers(payload?.items || []);
       setPagination(payload?.pagination || { page: 1, limit: 20, total: 0, totalPages: 1 });
     } catch (err) {
-      setError(err.message || 'Failed to load customers.');
+      if (reqId !== customersReqSeqRef.current) return;
+      if (!silent || isInitialLoad) setError(err.message || 'Failed to load customers.');
     } finally {
-      setLoading(false);
+      if (reqId === customersReqSeqRef.current) setLoading(false);
     }
   }, [search, statusFilter, sourceFilter, page]);
+
+  fetchCustomersRef.current = fetchCustomers;
+  fetchPendingGroupClaimsRef.current = fetchPendingGroupClaims;
 
   useEffect(() => {
     fetchCustomers();
@@ -197,11 +210,11 @@ export function CustomerAdmin() {
     return subscribeStaffRealtime({
       domains: ['customer', 'loyalty'],
       onEvent: () => {
-        fetchCustomers();
-        fetchPendingGroupClaims();
+        fetchCustomersRef.current?.({ silent: true });
+        fetchPendingGroupClaimsRef.current?.();
       }
     });
-  }, [fetchCustomers, fetchPendingGroupClaims]);
+  }, []);
 
   const handleApproveGroupClaim = async (claim) => {
     if (!canApproveGroupCheckins) return;
