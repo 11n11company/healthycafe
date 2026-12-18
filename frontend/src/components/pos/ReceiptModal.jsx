@@ -295,34 +295,25 @@ export function ReceiptContent({ invoice, company, isReprint: forceReprint = und
         </div>
       </div>
 
-      {/* Optional Group Loyalty QR & Bill OTP Section (Printable on 80mm Thermal Receipt) */}
+      {/* Dynamic Bill Loyalty QR Section (Printable on 58mm/80mm Thermal Receipt) */}
       {groupReceiptInfo && groupReceiptInfo.includeOnReceipt !== false && groupReceiptInfo.checkinUrl && (
         <>
           <div className="receipt-divider" />
-          <div style={{ textAlign: 'center', padding: '4px 0' }}>
-            <div style={{ fontWeight: 700, fontSize: '0.82rem', letterSpacing: '0.04em' }}>
-              JOIN GROUP LOYALTY ON THIS BILL
-            </div>
-            {groupReceiptInfo.joinOtp && (
-              <div style={{ fontWeight: 800, fontSize: '1.1rem', letterSpacing: '0.16em', margin: '3px 0' }}>
-                BILL OTP: {groupReceiptInfo.joinOtp}
-              </div>
-            )}
-            <div style={{ fontSize: '0.72rem' }}>
-              {groupReceiptInfo.additionalGuestSlots ? `${groupReceiptInfo.additionalGuestSlots} additional guest slot(s)` : 'Group check-in'}
-              {groupReceiptInfo.validityMinutes ? ` · Valid ${groupReceiptInfo.validityMinutes}m` : ''}
+          <div style={{ textAlign: 'center', padding: '6px 0' }}>
+            <div style={{ fontWeight: 800, fontSize: '0.85rem', letterSpacing: '0.05em' }}>
+              SCAN &amp; EARN REWARDS
             </div>
             {groupReceiptInfo.qrDataUrl && (
-              <div style={{ margin: '5px auto 2px' }}>
+              <div style={{ margin: '6px auto 4px' }}>
                 <img
                   src={groupReceiptInfo.qrDataUrl}
-                  alt="Bill Group Loyalty QR"
-                  style={{ width: '92px', height: '92px', display: 'inline-block' }}
+                  alt="Scan to earn rewards QR"
+                  style={{ width: '96px', height: '96px', display: 'inline-block' }}
                 />
               </div>
             )}
-            <div style={{ fontSize: '0.66rem', wordBreak: 'break-all' }}>
-              Scan QR{groupReceiptInfo.joinOtp ? ' & enter OTP' : ''} to record loyalty participation
+            <div style={{ fontWeight: 700, fontSize: '0.76rem' }}>
+              Valid for {Number(groupReceiptInfo.validityMinutes || 5)} {Number(groupReceiptInfo.validityMinutes || 5) === 1 ? 'minute' : 'minutes'}
             </div>
           </div>
         </>
@@ -356,9 +347,7 @@ export function ReceiptModal({
     initialGroupSession?.checkin_url
       ? {
           checkinUrl: initialGroupSession.checkin_url,
-          joinOtp: initialGroupSession.join_otp || '',
-          additionalGuestSlots: initialGroupSession.otp_max_redemptions || initialGroupSession.max_additional_guests || null,
-          validityMinutes: initialGroupSession.validity_minutes || null,
+          validityMinutes: initialGroupSession.validity_minutes || 5,
           qrDataUrl: null,
           includeOnReceipt: true
         }

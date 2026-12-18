@@ -3,7 +3,8 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { shouldNotifyNewPendingOrders } from '../utils/qrOrdering';
 
-const BASE_POLL_MS = 4000;
+const FALLBACK_POLL_MS = 4000;
+const SAFETY_POLL_MS = 15000;
 const MAX_BACKOFF_MS = 30000;
 
 export function playQrOrderBeep() {
@@ -42,7 +43,9 @@ export function useCashierQrOrders(enabled = true) {
   const seenPendingIdsRef = useRef(new Set());
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
-  const backoffMsRef = useRef(BASE_POLL_MS);
+  const [realtimeStatus, setRealtimeStatus] = useState('connecting');
+  const realtimeConnectedRef = useRef(false);
+  const backoffMsRef = useRef(FALLBACK_POLL_MS);
   const timerRef = useRef(null);
   const mountedRef = useRef(true);
 
@@ -59,7 +62,7 @@ export function useCashierQrOrders(enabled = true) {
       if (initializedRef.current) {
         const newPendingIds = shouldNotifyNewPendingOrders(seenPendingIdsRef.current, nextOrders);
         if (newPendingIds.length > 0) {
-          setBannerAlert(`${newPendingIds.length} new table QR ${newPendingIds.length === 1 ? 'order' : 'orders'} awaiting confirmation.`);
+          setBannerAlert(`${newPendingIds.length} new ${newPendingIds.length === 1 ? 'order' : 'orders'} waiting.`);
           if (soundEnabledRef.current) {
             playQrOrderBeep();
           }
@@ -77,10 +80,10 @@ export function useCashierQrOrders(enabled = true) {
       setOrders(nextOrders);
       setPendingCount(nextPending);
       setError('');
-      backoffMsRef.current = BASE_POLL_MS;
+      backoffMsRef.current = realtimeConnectedRef.current ? SAFETY_POLL_MS : FALLBACK_POLL_MS;
     } catch (err) {
       if (!mountedRef.current) return;
-      setError(err?.message || 'Failed to load incoming QR orders.');
+      setError(err?.message || 'Failed to load incoming orders.');
       backoffMsRef.current = Math.min(MAX_BACKOFF_MS, backoffMsRef.current * 2);
     } finally {
       fetchingRef.current = false;
@@ -94,18 +97,48 @@ export function useCashierQrOrders(enabled = true) {
     let cancelled = false;
     const scheduleNext = () => {
       if (cancelled) return;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      const delay = realtimeConnectedRef.current ? SAFETY_POLL_MS : backoffMsRef.current;
       timerRef.current = setTimeout(async () => {
         await fetchOrders();
         scheduleNext();
-      }, backoffMsRef.current);
+      }, delay);
     };
 
     fetchOrders().then(scheduleNext);
+
+    const unsubscribe = api.realtime.subscribeCashierStream({
+      onStatusChange: (status) => {
+        if (cancelled) return;
+        realtimeConnectedRef.current = status === 'connected';
+        setRealtimeStatus(status);
+        backoffMsRef.current = status === 'connected' ? SAFETY_POLL_MS : FALLBACK_POLL_MS;
+      },
+      onEvent: (eventName) => {
+        if (cancelled) return;
+        if (eventName === 'cashier_update' || eventName === 'connected') {
+          fetchOrders();
+        }
+      }
+    });
+
+    const handleResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchOrders();
+      }
+    };
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
 
     return () => {
       cancelled = true;
       mountedRef.current = false;
       if (timerRef.current) clearTimeout(timerRef.current);
+      unsubscribe();
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('pageshow', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
     };
   }, [canRead, fetchOrders]);
 
@@ -125,6 +158,7 @@ export function useCashierQrOrders(enabled = true) {
     setStatusFilter,
     soundEnabled,
     toggleSound,
+    realtimeStatus,
     error,
     setError,
     bannerAlert,

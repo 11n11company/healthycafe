@@ -9,6 +9,7 @@ const { closePool } = require('./config/database');
 const { startScheduledBackups, stopScheduledBackups } = require('./services/backup.service');
 const { startLoyaltyRecoveryWorker, stopLoyaltyRecoveryWorker } = require('./services/loyalty-streak.service');
 const { startWhatsappAutomationWorkers, stopWhatsappAutomationWorkers } = require('./services/whatsapp-automation.service');
+const { closeAllRealtimeStreams } = require('./services/realtime-events.service');
 const logger = require('./utils/logger');
 
 const PORT = config.PORT;
@@ -52,6 +53,7 @@ async function handleShutdown(signal) {
   stopScheduledBackups();
   stopLoyaltyRecoveryWorker();
   stopWhatsappAutomationWorkers();
+  closeAllRealtimeStreams();
   logger.info(`Received ${signal}. Initiating graceful shutdown...`);
 
   // Force shutdown if cleanup takes longer than 10 seconds

@@ -440,6 +440,9 @@ describe('Feature 11 — Administrator-Managed QR Digital Menu Integration Tests
     const migClient = await pool.connect();
     try {
       await migClient.query('BEGIN');
+      await migClient.query(`DELETE FROM qr_customer_orders`);
+      await migClient.query(`DELETE FROM qr_table_ordering_sessions`);
+      await migClient.query(readMig('060_qr_only_loyalty_and_persistent_ordering_sessions.down.sql'));
       await migClient.query(readMig('052_create_customer_loyalty_portal.down.sql'));
       await migClient.query(readMig('051_create_qr_self_ordering.down.sql'));
       await migClient.query(readMig('050_create_digital_menu.down.sql'));
@@ -448,6 +451,7 @@ describe('Feature 11 — Administrator-Managed QR Digital Menu Integration Tests
       await migClient.query(readMig('050_create_digital_menu.up.sql'));
       await migClient.query(readMig('051_create_qr_self_ordering.up.sql'));
       await migClient.query(readMig('052_create_customer_loyalty_portal.up.sql'));
+      await migClient.query(readMig('060_qr_only_loyalty_and_persistent_ordering_sessions.up.sql'));
       const back = await migClient.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'digital_menu_settings'`);
       assert.equal(back.rows.length, 1);
       await migClient.query('ROLLBACK');

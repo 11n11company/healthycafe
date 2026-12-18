@@ -3,6 +3,8 @@
  * Manages JWT tokens, standardized envelopes, idempotency keys, and domain endpoints.
  */
 
+import { subscribeSseStream } from '../utils/realtimeSse.js';
+
 export function resolveApiBase() {
   const configured =
     (typeof import.meta !== 'undefined' &&
@@ -1253,12 +1255,51 @@ export const api = {
     getMenu: (token) => request(`/public/digital-menu/${encodeURIComponent(token)}`)
   },
   publicQrOrdering: {
+    getSession: (token) =>
+      request(`/public/qr-orders/${encodeURIComponent(token)}/session`, { credentials: 'include' }),
+    saveDraftCart: (token, items) =>
+      request(`/public/qr-orders/${encodeURIComponent(token)}/cart`, {
+        method: 'PUT',
+        credentials: 'include',
+        body: { items }
+      }),
+    subscribeEvents: (token, { trackingToken = '', onEvent, onStatusChange } = {}) => {
+      const qs = trackingToken ? `?trackingToken=${encodeURIComponent(trackingToken)}` : '';
+      return subscribeSseStream({
+        url: `${API_BASE}/public/qr-orders/${encodeURIComponent(token)}/events${qs}`,
+        credentials: 'include',
+        onEvent,
+        onStatusChange
+      });
+    },
     previewOrder: (token, payload) =>
-      request(`/public/qr-orders/${encodeURIComponent(token)}/preview`, { method: 'POST', body: payload }),
+      request(`/public/qr-orders/${encodeURIComponent(token)}/preview`, {
+        method: 'POST',
+        credentials: 'include',
+        body: payload
+      }),
     submitOrder: (token, payload) =>
-      request(`/public/qr-orders/${encodeURIComponent(token)}/orders`, { method: 'POST', body: payload }),
+      request(`/public/qr-orders/${encodeURIComponent(token)}/orders`, {
+        method: 'POST',
+        credentials: 'include',
+        body: payload
+      }),
     trackOrder: (trackingToken) =>
-      request(`/public/qr-orders/track/${encodeURIComponent(trackingToken)}`)
+      request(`/public/qr-orders/track/${encodeURIComponent(trackingToken)}`, {
+        credentials: 'include'
+      })
+  },
+  realtime: {
+    subscribeCashierStream: ({ onEvent, onStatusChange } = {}) =>
+      subscribeSseStream({
+        url: `${API_BASE}/realtime/cashier/stream`,
+        getHeaders: () => {
+          const t = getToken();
+          return t ? { Authorization: `Bearer ${t}` } : {};
+        },
+        onEvent,
+        onStatusChange
+      })
   },
   qrOrdering: {
     getSettings: () => request('/qr-ordering/settings'),

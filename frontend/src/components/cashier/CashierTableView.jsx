@@ -49,6 +49,8 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
   sessionDetailsRef.current = sessionDetails;
 
   const lastItemsFingerprintRef = useRef('');
+  const loadTableDetailsRef = useRef(null);
+  const realtimeConnectedRef = useRef(false);
 
   // Fetch tables list
   const fetchTables = useCallback(async () => {
@@ -58,57 +60,58 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
       setTables(updatedList);
       setError(null);
 
-      // If a table is currently open in the settlement drawer, update its status pill
+      // Keep open settlement drawer strictly synchronized with table & active session state
       if (selectedTableRef.current) {
         const matching = updatedList.find((t) => t.id === selectedTableRef.current.id);
         if (matching) {
-          // If the table became AVAILABLE (e.g. closed elsewhere), close the drawer
           if (matching.status === 'AVAILABLE' || !matching.activeSession) {
-            setSelectedTable(null);
+            if (selectedTableRef.current.status !== 'AVAILABLE' || sessionDetailsRef.current) {
+              setSelectedTable(null);
+            }
             setSessionDetails(null);
             setKotsList([]);
             setCalcPreview(null);
             lastItemsFingerprintRef.current = '';
-          } else if (matching.status !== selectedTableRef.current.status) {
-            // Update table status without resetting details
-            setSelectedTable((prev) => (prev ? { ...prev, status: matching.status } : null));
+          } else {
+            const cur = sessionDetailsRef.current;
+            const sessionChanged =
+              !cur ||
+              cur.id !== matching.activeSession.id ||
+              Number(cur.orderedItemsCount || (cur.items || []).length) !== Number(matching.activeSession.orderedItemsCount || 0) ||
+              String(cur.totalAmount || '0') !== String(matching.activeSession.currentOrderAmount || '0') ||
+              matching.status !== selectedTableRef.current.status;
+            setSelectedTable((prev) => (prev ? { ...prev, ...matching } : matching));
+            if (sessionChanged && !checkoutModalOpenRef.current && loadTableDetailsRef.current) {
+              loadTableDetailsRef.current(matching, true);
+            }
           }
         }
       }
+      return updatedList;
     } catch (err) {
       setError(err.message || 'Failed to load restaurant floor tables');
+      return [];
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // Load detailed session data & tax preview when table selected
+  // Load detailed session data & tax preview authoritatively via api.tables.get
   const loadTableDetails = useCallback(async (table, isBackground = false) => {
-    if (!table) return;
+    if (!table || !table.id) return;
 
-    if (!table.activeSession) {
-      setSelectedTable(table);
-      setSessionDetails(null);
-      setKotsList([]);
-      setCalcPreview(null);
-      lastItemsFingerprintRef.current = '';
-      return;
-    }
-
-    // Only show full loading spinner if there are no session details loaded yet (first open)
     if (!isBackground && !sessionDetailsRef.current) {
       setLoadingDetails(true);
     }
 
     try {
-      const [tableRes, kotRes] = await Promise.all([
-        api.tables.get(table.id),
-        api.tables.listKots(table.activeSession.id).catch(() => ({ data: [] }))
-      ]);
-
-      const detailedTable = tableRes.data;
+      const tableRes = await api.tables.get(table.id);
+      const detailedTable = tableRes?.data;
       if (!detailedTable || !detailedTable.activeSession) {
-        setSelectedTable(table);
+        setSelectedTable((prev) => {
+          if (detailedTable) return detailedTable;
+          return prev && prev.id === table.id ? { ...prev, ...table } : table;
+        });
         setSessionDetails(null);
         setKotsList([]);
         setCalcPreview(null);
@@ -116,8 +119,10 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
         return;
       }
 
+      const kotRes = await api.tables.listKots(detailedTable.activeSession.id).catch(() => ({ data: [] }));
+
       // Update states smoothly without unmounting or flickering
-      setSelectedTable((prev) => (prev && prev.id === table.id ? { ...prev, ...detailedTable } : detailedTable));
+      setSelectedTable(detailedTable);
       setSessionDetails(detailedTable.activeSession);
       setKotsList(kotRes.data || []);
 
@@ -165,30 +170,70 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
     }
   }, []);
 
-  // Poll tables status every 4 seconds for live cashier updates, plus reactive sale_completed listener
+  loadTableDetailsRef.current = loadTableDetails;
+
+  // Real-time SSE sync + visibility/focus refresh + adaptive fallback polling
   useEffect(() => {
-    fetchTables();
-    const interval = setInterval(() => {
-      fetchTables();
+    let cancelled = false;
+    let pollTimer = null;
+
+    const refreshAll = async (isBackground = true) => {
+      if (cancelled) return;
+      const updated = await fetchTables();
       const currentTable = selectedTableRef.current;
-      // Do not poll drawer details if checkout modal is currently open or no table selected
       if (currentTable && !checkoutModalOpenRef.current) {
-        loadTableDetails(currentTable, true);
+        const match = updated.find((t) => t.id === currentTable.id) || currentTable;
+        if (match && match.status !== 'AVAILABLE') {
+          await loadTableDetails(match, isBackground);
+        }
       }
-    }, 4000);
+    };
+
+    const schedulePoll = () => {
+      if (cancelled) return;
+      if (pollTimer) clearTimeout(pollTimer);
+      const delay = realtimeConnectedRef.current ? 15000 : 4000;
+      pollTimer = setTimeout(async () => {
+        await refreshAll(true);
+        schedulePoll();
+      }, delay);
+    };
+
+    fetchTables().then(schedulePoll);
+
+    const unsubscribe = api.realtime.subscribeCashierStream({
+      onStatusChange: (status) => {
+        realtimeConnectedRef.current = status === 'connected';
+      },
+      onEvent: (eventName) => {
+        if (cancelled) return;
+        if (eventName === 'cashier_update' || eventName === 'connected') {
+          refreshAll(true);
+        }
+      }
+    });
 
     const handleSaleCompleted = () => {
-      fetchTables();
-      const currentTable = selectedTableRef.current;
-      if (currentTable) {
-        loadTableDetails(currentTable, true);
+      refreshAll(true);
+    };
+    const handleResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        refreshAll(true);
       }
     };
 
     window.addEventListener('sale_completed', handleSaleCompleted);
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
     return () => {
-      clearInterval(interval);
+      cancelled = true;
+      if (pollTimer) clearTimeout(pollTimer);
+      unsubscribe();
       window.removeEventListener('sale_completed', handleSaleCompleted);
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('pageshow', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
     };
   }, [fetchTables, loadTableDetails]);
 
@@ -230,15 +275,13 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
     setCompletedGroupSession(groupSession || null);
     setCompletedGroupError(groupError || null);
     setCompletedGroupRetryParams(groupRetryParams || null);
-    if (groupSession?.join_otp || groupError) {
+    if (groupSession?.checkin_url || groupError) {
       setSettledInvoice(invoice);
       setReceiptModalOpen(true);
     }
     setPrintNotification({
       type: groupError ? 'warning' : 'success',
-      message: groupSession?.join_otp
-        ? `Bill sent to printer · Group OTP ${groupSession.join_otp} (${groupSession.otp_max_redemptions || groupSession.max_additional_guests || ''} guest slots, ${groupSession.validity_minutes || ''}m)`
-        : (groupError ? `Bill settled safely · Group OTP pending retry: ${groupError}` : 'Bill sent to printer')
+      message: groupError ? `Bill settled · Loyalty QR pending retry` : 'Bill sent to printer'
     });
   };
 
@@ -278,8 +321,7 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
       {/* HEADER BANNER */}
       <div className="cashier-floor-header">
         <div className="header-info">
-          <h2>Restaurant Dine-in Tables &amp; Settlements</h2>
-          <p>Retrieve active dine-in table orders, collect customer payments, print tax receipts, and close tables.</p>
+          <h2>Tables &amp; Orders</h2>
         </div>
 
         {onOpenPos && (
@@ -300,13 +342,14 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
           <QrIncomingOrdersPanel
             sharedQrState={sharedQrState}
             onOrderAccepted={async (tableId) => {
-              await fetchTables();
-              const match = tables.find((t) => t.id === tableId);
-              if (match) handleSelectTable(match);
+              const freshTables = await fetchTables();
+              const match = freshTables.find((t) => t.id === tableId);
+              await loadTableDetails(match || { id: tableId, status: 'OCCUPIED' }, false);
             }}
-            onSelectTableById={(tableId) => {
-              const match = tables.find((t) => t.id === tableId);
-              if (match) handleSelectTable(match);
+            onSelectTableById={async (tableId) => {
+              const freshTables = await fetchTables();
+              const match = freshTables.find((t) => t.id === tableId);
+              await loadTableDetails(match || { id: tableId }, false);
             }}
           />
           <TableGrid
@@ -502,14 +545,14 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
               ) : (
                 <div className="drawer-empty-table">
                   <h3>Table {selectedTable.tableNumber} is Available</h3>
-                  <p>There is no active dining session at this table currently.</p>
+                  <p>No active order on this table.</p>
                 </div>
               )}
             </div>
           ) : (
             <div className="drawer-placeholder">
               <h3>Select a Table</h3>
-              <p>Touch any occupied table or bill-requested table on the floor grid to review items, calculate taxes, and collect payment.</p>
+              <p>Select an occupied table to view items and collect payment.</p>
             </div>
           )}
         </aside>

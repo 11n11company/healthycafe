@@ -19,6 +19,7 @@ import {
   buildCustomerHistoryQuery
 } from '../../utils/customerProfile';
 import { UserPlus, Eye, Pencil, Power, RefreshCw, MessageCircle, Settings2, Check, X } from 'lucide-react';
+import { interpolateQuickWhatsAppPreview } from '../../utils/whatsappAutomation';
 
 function WhatsAppIcon({ size = 15 }) {
   return (
@@ -656,7 +657,7 @@ export function CustomerAdmin() {
                   Pending Group Bill Check-In Requests ({pendingGroupClaims.length})
                 </div>
                 <div style={{ fontSize: '0.78rem', color: '#78350F' }}>
-                  Submitted via Bill OTP / QR while Manual Approval is active. Approve to add the customer to the CRM directory.
+                  Submitted via Bill QR while Manual Approval is active. Approve to add the customer to the CRM directory.
                 </div>
               </div>
               <Button size="sm" variant="secondary" onClick={() => Promise.all([fetchPendingGroupClaims(), fetchCustomers()])}>
@@ -1680,7 +1681,7 @@ export function CustomerAdmin() {
                   >
                     {waTplError && <Alert type="danger">{waTplError}</Alert>}
                     <div style={{ fontSize: '0.78rem', fontWeight: 600, color: '#065F46' }}>
-                      Edit Default Saved Template ({waMode === 'near_streak' ? 'Near-Streak Reminder' : 'General Message'})
+                      Edit Default Saved Template ({waMode === 'near_streak' ? 'Reward Reminder' : 'General Message'})
                     </div>
                     <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
                       {(waDraft.placeholders || []).map((ph) => (
@@ -1759,23 +1760,15 @@ export function CustomerAdmin() {
         <Modal
           isOpen={waTplModalOpen}
           onClose={() => setWaTplModalOpen(false)}
-          title="WhatsApp Quick Message Templates"
+          title="WhatsApp Quick Messages"
         >
           <form onSubmit={handleSaveQuickTemplates} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             {waTplError && <Alert type="danger">{waTplError}</Alert>}
             {waTplSuccess && <Alert type="success">{waTplSuccess}</Alert>}
 
-            <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
-              Customize the messages pre-filled when clicking the WhatsApp icon in the Customers list.
-              Available variables:{' '}
-              <code>{'{{name}}'}</code>, <code>{'{{first_name}}'}</code>, <code>{'{{remaining_visits}}'}</code>,{' '}
-              <code>{'{{visit_word}}'}</code>, <code>{'{{completed_visits}}'}</code>, <code>{'{{required_visits}}'}</code>,{' '}
-              <code>{'{{reward_text}}'}</code>, <code>{'{{cafe_name}}'}</code>.
-            </div>
-
             <div>
               <label className="form-label" htmlFor="wa-tpl-near-streak">
-                Near-Streak Reminder Template
+                Reward Reminder
               </label>
               <textarea
                 id="wa-tpl-near-streak"
@@ -1786,11 +1779,16 @@ export function CustomerAdmin() {
                 placeholder="Hi {{name}}, you are just {{remaining_visits}} {{visit_word}} away from getting {{reward_text}} at {{cafe_name}}!"
                 required
               />
+              {waTplForm.near_streak && (
+                <div style={{ marginTop: '0.35rem', padding: '0.5rem 0.65rem', borderRadius: '6px', backgroundColor: '#F0FDF4', border: '1px solid #DCFCE7', fontSize: '0.78rem', color: '#166534' }}>
+                  <strong>Preview:</strong> {interpolateQuickWhatsAppPreview(waTplForm.near_streak)}
+                </div>
+              )}
             </div>
 
             <div>
               <label className="form-label" htmlFor="wa-tpl-general">
-                General Customer Message Template
+                General Message
               </label>
               <textarea
                 id="wa-tpl-general"
@@ -1801,14 +1799,28 @@ export function CustomerAdmin() {
                 placeholder="Hi {{name}}, thank you for visiting {{cafe_name}}!"
                 required
               />
+              {waTplForm.general && (
+                <div style={{ marginTop: '0.35rem', padding: '0.5rem 0.65rem', borderRadius: '6px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: '0.78rem', color: '#334155' }}>
+                  <strong>Preview:</strong> {interpolateQuickWhatsAppPreview(waTplForm.general)}
+                </div>
+              )}
             </div>
+
+            <details style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', backgroundColor: '#F8FAFC', padding: '0.45rem 0.65rem', borderRadius: '6px', border: '1px solid #E2E8F0' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600, color: '#0F172A' }}>Available variables</summary>
+              <div style={{ marginTop: '0.4rem', lineHeight: 1.5 }}>
+                <code>{'{{name}}'}</code>, <code>{'{{first_name}}'}</code>, <code>{'{{remaining_visits}}'}</code>,{' '}
+                <code>{'{{visit_word}}'}</code>, <code>{'{{completed_visits}}'}</code>, <code>{'{{required_visits}}'}</code>,{' '}
+                <code>{'{{reward_text}}'}</code>, <code>{'{{cafe_name}}'}</code>
+              </div>
+            </details>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
               <Button type="button" variant="ghost" onClick={() => setWaTplModalOpen(false)}>
                 Close
               </Button>
               <Button type="submit" variant="primary" disabled={waTplSaving}>
-                {waTplSaving ? 'Saving...' : 'Save Templates'}
+                {waTplSaving ? 'Saving...' : 'Save'}
               </Button>
             </div>
           </form>

@@ -28,7 +28,6 @@ export function GroupCheckinAdminSection() {
     guest_streak_eligible: false,
     allow_new_customer_registration: true,
     allow_cashier_manual_add: true,
-    require_bill_otp: true,
     approval_mode: 'MANUAL_APPROVAL',
     include_otp_on_thermal_receipt: true,
     checkin_instructions: '',
@@ -88,9 +87,8 @@ export function GroupCheckinAdminSection() {
         guestStreakEligible: Boolean(form.guest_streak_eligible),
         allowNewCustomerRegistration: Boolean(form.allow_new_customer_registration),
         allowCashierManualAdd: Boolean(form.allow_cashier_manual_add),
-        requireBillOtp: Boolean(form.require_bill_otp),
         approvalMode: form.approval_mode || 'MANUAL_APPROVAL',
-        includeOtpOnThermalReceipt: form.include_otp_on_thermal_receipt !== false,
+        includeQrOnThermalReceipt: form.include_otp_on_thermal_receipt !== false,
         checkinInstructions: form.checkin_instructions,
         privacyNotice: form.privacy_notice,
         privacyNoticeVersion: form.privacy_notice_version
@@ -215,16 +213,6 @@ export function GroupCheckinAdminSection() {
           Allow Cashier Manual Add
         </label>
 
-        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
-          <input
-            type="checkbox"
-            checked={Boolean(form.require_bill_otp)}
-            disabled={!canConfigure}
-            onChange={(e) => setForm((f) => ({ ...f, require_bill_otp: e.target.checked }))}
-          />
-          Require Bill OTP &amp; Headcount Cap
-        </label>
-
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <input
             type="checkbox"
@@ -232,7 +220,7 @@ export function GroupCheckinAdminSection() {
             disabled={!canConfigure}
             onChange={(e) => setForm((f) => ({ ...f, include_otp_on_thermal_receipt: e.target.checked }))}
           />
-          Include Loyalty QR &amp; Bill OTP on Thermal Receipt
+          Include Rewards QR on Thermal Receipt
         </label>
 
         <div>

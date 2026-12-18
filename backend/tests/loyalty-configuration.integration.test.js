@@ -725,6 +725,8 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
       .replace(/^\s*BEGIN;\s*/i, '')
       .replace(/\s*COMMIT;\s*$/i, '');
 
+    const down060Sql = readMig('060_qr_only_loyalty_and_persistent_ordering_sessions.down.sql');
+    const up060Sql = readMig('060_qr_only_loyalty_and_persistent_ordering_sessions.up.sql');
     const down052Sql = readMig('052_create_customer_loyalty_portal.down.sql');
     const up052Sql = readMig('052_create_customer_loyalty_portal.up.sql');
     const down051Sql = readMig('051_create_qr_self_ordering.down.sql');
@@ -747,6 +749,9 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query(`DELETE FROM qr_customer_orders`);
+      await client.query(`DELETE FROM qr_table_ordering_sessions`);
+      await client.query(down060Sql);
       await client.query(down052Sql);
       await client.query(down051Sql);
       await client.query(down050Sql);
@@ -771,6 +776,7 @@ describe('Feature 04 — Admin Loyalty Program Customization Integration Tests',
       await client.query(up050Sql);
       await client.query(up051Sql);
       await client.query(up052Sql);
+      await client.query(up060Sql);
 
       const tblBack = await client.query(
         `SELECT 1 FROM information_schema.tables WHERE table_name IN ('loyalty_programs', 'loyalty_program_versions', 'loyalty_settings')`

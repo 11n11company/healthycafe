@@ -421,15 +421,13 @@ export function POSScreen({ activeDraft = null, onClearActiveDraft = null }) {
     setCompletedGroupSession(groupSession || null);
     setCompletedGroupError(groupError || null);
     setCompletedGroupRetryParams(groupRetryParams || null);
-    if (groupSession?.join_otp || groupError) {
+    if (groupSession?.checkin_url || groupError) {
       setCompletedInvoice(invoice);
       setReceiptOpen(true);
     }
     setPrintNotification({
       type: groupError ? 'warning' : 'success',
-      message: groupSession?.join_otp
-        ? `Bill sent to printer · Group OTP ${groupSession.join_otp} (${groupSession.otp_max_redemptions || groupSession.max_additional_guests || ''} guest slots, ${groupSession.validity_minutes || ''}m)`
-        : (groupError ? `Bill settled safely · Group OTP pending retry: ${groupError}` : 'Bill sent to printer')
+      message: groupError ? `Bill settled · Loyalty QR pending retry` : 'Bill sent to printer'
     });
   };
 

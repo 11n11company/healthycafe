@@ -43,7 +43,6 @@ export function InvoiceGroupCheckinPanel({
     initialGroupSession?.validity_minutes ||
     5
   );
-  const [activeJoinOtp, setActiveJoinOtp] = useState(initialGroupSession?.join_otp || '');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadDetails = useCallback(async ({ silent = false } = {}) => {
@@ -69,19 +68,17 @@ export function InvoiceGroupCheckinPanel({
   useEffect(() => {
     if (!onReceiptGroupChange) return;
     const sess = details?.session;
-    if (sess?.status === 'OPEN' && !sess.otp_exhausted && !sess.otp_locked) {
+    if (sess?.status === 'OPEN') {
       onReceiptGroupChange({
         checkinUrl: qrAssets?.checkin_url || sess.checkin_url,
-        joinOtp: activeJoinOtp || initialGroupSession?.join_otp || '',
-        additionalGuestSlots: sess.otp_max_redemptions ?? sess.max_additional_guests ?? details?.capacity?.additional_guest_slots_total,
-        validityMinutes: sess.validity_minutes,
+        validityMinutes: sess.validity_minutes || 5,
         qrDataUrl: qrAssets?.png_data_url || null,
         includeOnReceipt: details?.settings?.include_otp_on_thermal_receipt !== false
       });
     } else if (details) {
       onReceiptGroupChange(null);
     }
-  }, [details, qrAssets, activeJoinOtp, initialGroupSession?.join_otp, onReceiptGroupChange]);
+  }, [details, qrAssets, onReceiptGroupChange]);
 
   useEffect(() => {
     loadDetails();
@@ -95,12 +92,6 @@ export function InvoiceGroupCheckinPanel({
     }, 4000);
     return () => clearInterval(pollTimer);
   }, [invoiceId, canRead, isPaid, details?.session?.status, loadDetails]);
-
-  useEffect(() => {
-    if (initialGroupSession?.join_otp) {
-      setActiveJoinOtp(initialGroupSession.join_otp);
-    }
-  }, [initialGroupSession]);
 
   useEffect(() => {
     if (initialGroupError) {
@@ -141,21 +132,16 @@ export function InvoiceGroupCheckinPanel({
     setFeedback('');
     try {
       const cleanValidity = Math.max(1, Math.min(120, Number(validityMinutesInput) || 5));
-      const res = await api.groupCheckin.createSession(invoiceId, {
+      await api.groupCheckin.createSession(invoiceId, {
         forceRegenerate,
         totalGroupSize: headcount.totalGroupSize,
         guestsCount: headcount.additionalGuestSlots,
-        validityMinutes: cleanValidity,
-        requireOtp: true
+        validityMinutes: cleanValidity
       });
-      const created = res?.data || res;
-      if (created?.join_otp) {
-        setActiveJoinOtp(created.join_otp);
-      }
       setFeedback(
         forceRegenerate
-          ? `New bill OTP generated (${headcount.totalGroupSize} total · ${headcount.additionalGuestSlots} additional guest slot(s) · ${cleanValidity}m).`
-          : `Group check-in OTP generated (${headcount.totalGroupSize} total · ${headcount.additionalGuestSlots} additional guest slot(s) · ${cleanValidity}m).`
+          ? `New bill rewards QR generated (${cleanValidity}m validity).`
+          : `Bill rewards QR generated (${cleanValidity}m validity).`
       );
       await loadDetails();
     } catch (err) {
@@ -170,12 +156,8 @@ export function InvoiceGroupCheckinPanel({
     setBusy(true);
     setError('');
     try {
-      const res = await api.groupCheckin.rotateSession(details.session.id);
-      const rotated = res?.data || res;
-      if (rotated?.join_otp) {
-        setActiveJoinOtp(rotated.join_otp);
-      }
-      setFeedback('Session token & OTP rotated; previous QR and OTP are now invalid.');
+      await api.groupCheckin.rotateSession(details.session.id);
+      setFeedback('Bill QR rotated; previous link is now invalid.');
       await loadDetails();
     } catch (err) {
       setError(err?.message || 'Failed to rotate session token.');
@@ -275,7 +257,7 @@ export function InvoiceGroupCheckinPanel({
             <span>{error}</span>
             {canManage && (!details?.session || details.session.status !== 'OPEN') && (
               <Button size="sm" variant="primary" onClick={() => handleCreateOrRotate(false)} disabled={busy}>
-                Retry Generate Bill OTP
+                Retry Rewards QR
               </Button>
             )}
           </div>
@@ -320,15 +302,12 @@ export function InvoiceGroupCheckinPanel({
                 {(!session || session.status !== 'OPEN') ? (
                   <Button size="sm" variant="primary" onClick={() => handleCreateOrRotate(Boolean(session))} disabled={busy}>
                     <QrCode size={14} style={{ marginRight: '4px' }} />
-                    {session ? 'Generate New Bill OTP & QR' : 'Open Group Check-In QR'}
+                    {session ? 'Generate New Rewards QR' : 'Open Rewards QR'}
                   </Button>
                 ) : (
                   <>
-                    <Button size="sm" variant="secondary" onClick={() => handleCreateOrRotate(true)} disabled={busy}>
-                      <RefreshCw size={13} style={{ marginRight: '4px' }} /> New OTP
-                    </Button>
                     <Button size="sm" variant="secondary" onClick={handleRotateToken} disabled={busy}>
-                      <RotateCw size={13} style={{ marginRight: '4px' }} /> Rotate Link
+                      <RotateCw size={13} style={{ marginRight: '4px' }} /> Rotate QR
                     </Button>
                     <Button size="sm" variant="secondary" onClick={handleCloseSession} disabled={busy}>
                       <Power size={13} style={{ marginRight: '4px' }} /> Close
@@ -347,31 +326,9 @@ export function InvoiceGroupCheckinPanel({
           {session && (
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.78rem', color: '#475569' }}>
               <span>Status: <strong>{session.status}</strong></span>
-              {session.otp_required && (
-                <span>
-                  · OTP Uses: <strong>{session.otp_redemptions_count} / {session.otp_max_redemptions}</strong>
-                  {session.otp_exhausted ? ' (Exhausted — Invalid)' : session.otp_locked ? ' (Locked)' : ''}
-                </span>
-              )}
               {session.status === 'OPEN' && (
                 <span>· Time Left: <strong>{formatOtpCountdown(session.expires_at, nowMs)}</strong></span>
               )}
-            </div>
-          )}
-
-          {session?.status === 'OPEN' && session?.otp_required && activeJoinOtp && (
-            <div style={{ padding: '0.6rem 0.75rem', borderRadius: '8px', backgroundColor: '#ECFDF5', border: '1px solid #6EE7B7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#065F46', textTransform: 'uppercase' }}>
-                  Bill Group Loyalty OTP (Share with {session.otp_max_redemptions} {session.otp_max_redemptions === 1 ? 'guest' : 'guests'})
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#047857' }}>
-                  Valid only for this bill · Auto-expires after {session.otp_max_redemptions} uses or {formatOtpCountdown(session.expires_at, nowMs)}
-                </div>
-              </div>
-              <div className="mono" style={{ fontSize: '1.35rem', fontWeight: 800, letterSpacing: '0.18em', color: '#065F46', background: '#FFFFFF', padding: '0.25rem 0.65rem', borderRadius: '6px', border: '1px solid #A7F3D0' }}>
-                {activeJoinOtp}
-              </div>
             </div>
           )}
 

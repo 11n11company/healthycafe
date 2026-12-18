@@ -8,9 +8,22 @@ const {
   sendKotForTableSession
 } = require('./table.service');
 const { dispatchCancellationKot } = require('./kot.service');
+const {
+  publishCashierEvent,
+  publishCustomerOrderEvent,
+  subscribeCustomerOrderStream
+} = require('./realtime-events.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_REGEX = /^[A-Za-z0-9_-]{16,128}$/;
+
+function hashOrderingCookie(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken || ''), 'utf8').digest('hex');
+}
+
+function generateOrderingCookieToken() {
+  return crypto.randomBytes(24).toString('base64url');
+}
 
 class QrOrderingError extends Error {
   constructor(message, code = 'QR_ORDERING_ERROR', statusCode = 400, details = null) {
@@ -622,6 +635,7 @@ async function fetchOrderWithItemsTx(client, companyId, orderId) {
     status: order.status,
     fulfillment_mode_snapshot: order.fulfillment_mode_snapshot,
     menu_revision_snapshot: Number(order.menu_revision_snapshot),
+    customer_ordering_session_id: order.customer_ordering_session_id || null,
     estimated_subtotal: order.estimated_subtotal,
     estimated_tax: order.estimated_tax,
     estimated_total: order.estimated_total,
@@ -712,7 +726,242 @@ async function previewPublicQrOrder(rawToken, payload = {}, dbPool = pool) {
   }
 }
 
-async function submitPublicQrOrder(rawToken, payload = {}, dbPool = pool) {
+async function getPublicCustomerOrderingSession(rawToken, rawCookieToken = '', dbPool = pool) {
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!TOKEN_REGEX.test(token) || !rawCookieToken || !TOKEN_REGEX.test(String(rawCookieToken).trim())) {
+    return { active: false, orders: [], draft_cart: [], summary: null };
+  }
+
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    let ctx;
+    try {
+      ctx = await resolveTableOrderingQrTx(client, token);
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+      return { active: false, orders: [], draft_cart: [], summary: null };
+    }
+
+    const cookieHash = hashOrderingCookie(String(rawCookieToken).trim());
+    const sessRes = await client.query(
+      `SELECT os.*, ts.closed_at AS table_closed_at, ts.status AS table_session_status
+       FROM qr_table_ordering_sessions os
+       LEFT JOIN table_sessions ts ON ts.id = os.table_session_id AND ts.company_id = os.company_id
+       WHERE os.cookie_token_hash = $1
+         AND os.company_id = $2
+         AND os.table_id = $3
+       LIMIT 1
+       FOR UPDATE OF os`,
+      [cookieHash, ctx.companyId, ctx.tableId]
+    );
+    if (sessRes.rows.length === 0) {
+      await client.query('COMMIT');
+      return { active: false, orders: [], draft_cart: [], summary: null };
+    }
+
+    const os = sessRes.rows[0];
+    const isClosed = os.status === 'CLOSED' || Boolean(os.table_closed_at) || ['COMPLETED', 'CANCELLED'].includes(os.table_session_status);
+    if (isClosed) {
+      if (os.status !== 'CLOSED') {
+        await client.query(
+          `UPDATE qr_table_ordering_sessions
+           SET status = 'CLOSED', closed_at = COALESCE(closed_at, CURRENT_TIMESTAMP),
+               closed_reason = COALESCE(closed_reason, 'Dining session ended'),
+               draft_cart_json = '[]'::jsonb, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [os.id]
+        );
+      }
+      await client.query('COMMIT');
+      return {
+        active: false,
+        session_closed: true,
+        clear_cookie: true,
+        orders: [],
+        draft_cart: [],
+        summary: null
+      };
+    }
+
+    await expireStalePendingOrdersTx(client, ctx.companyId, ctx.tableId);
+    await client.query(
+      `UPDATE qr_table_ordering_sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE id = $1`,
+      [os.id]
+    );
+
+    const ordRes = await client.query(
+      `SELECT id
+       FROM qr_customer_orders
+       WHERE company_id = $1 AND customer_ordering_session_id = $2
+       ORDER BY submitted_at ASC`,
+      [ctx.companyId, os.id]
+    );
+    const orders = [];
+    for (const row of ordRes.rows) {
+      const full = await fetchOrderWithItemsTx(client, ctx.companyId, row.id);
+      orders.push(toPublicOrderSummary(full));
+    }
+
+    await client.query('COMMIT');
+
+    const billableOrders = orders.filter((o) => !['REJECTED', 'EXPIRED', 'CANCELLED'].includes(o.status));
+    const totalAmount = billableOrders.reduce((s, o) => s + Number(o.estimated_total || 0), 0);
+    const totalItems = billableOrders.reduce(
+      (s, o) => s + (o.items || []).reduce((isum, it) => isum + Number(it.quantity || 0), 0),
+      0
+    );
+
+    return {
+      active: true,
+      session_id: os.id,
+      table_number: ctx.tableNumber,
+      table_name: ctx.tableName,
+      draft_cart: Array.isArray(os.draft_cart_json) ? os.draft_cart_json : [],
+      orders,
+      summary: {
+        order_count: orders.length,
+        active_order_count: billableOrders.length,
+        total_items: totalItems,
+        total_amount: totalAmount.toFixed(2)
+      }
+    };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function savePublicQrDraftCart(rawToken, rawCookieToken = '', rawItems = [], dbPool = pool) {
+  const cleanCart = Array.isArray(rawItems)
+    ? rawItems
+        .slice(0, 50)
+        .filter((i) => i && typeof i.productId === 'string' && Number.isInteger(Number(i.quantity)) && Number(i.quantity) > 0)
+        .map((i) => ({
+          productId: String(i.productId).trim(),
+          name: String(i.name || '').slice(0, 120),
+          display_price: i.display_price,
+          quantity: Math.min(50, Number(i.quantity)),
+          preparationInstructions: String(i.preparationInstructions || '').slice(0, 200)
+        }))
+    : [];
+
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const ctx = await resolveTableOrderingQrTx(client, rawToken);
+    const trimmedCookie = typeof rawCookieToken === 'string' ? rawCookieToken.trim() : '';
+
+    let newCookieToken = null;
+    if (TOKEN_REGEX.test(trimmedCookie)) {
+      const cookieHash = hashOrderingCookie(trimmedCookie);
+      const sessRes = await client.query(
+        `SELECT os.*, ts.closed_at AS table_closed_at
+         FROM qr_table_ordering_sessions os
+         LEFT JOIN table_sessions ts ON ts.id = os.table_session_id AND ts.company_id = os.company_id
+         WHERE os.cookie_token_hash = $1 AND os.company_id = $2 AND os.table_id = $3
+         LIMIT 1 FOR UPDATE OF os`,
+        [cookieHash, ctx.companyId, ctx.tableId]
+      );
+      if (sessRes.rows.length > 0) {
+        const os = sessRes.rows[0];
+        if (os.status === 'CLOSED' || os.table_closed_at) {
+          throw new QrOrderingError('Your table bill has been settled. Reload the menu to start a new order.', 'SESSION_CLOSED_REFRESH', 409);
+        }
+        await client.query(
+          `UPDATE qr_table_ordering_sessions
+           SET draft_cart_json = $1::jsonb, last_seen_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $2`,
+          [JSON.stringify(cleanCart), os.id]
+        );
+        await client.query('COMMIT');
+        return { saved: true, draft_cart: cleanCart, newCookieToken: null };
+      }
+    }
+
+    if (cleanCart.length === 0) {
+      await client.query('COMMIT');
+      return { saved: true, draft_cart: [], newCookieToken: null };
+    }
+
+    newCookieToken = generateOrderingCookieToken();
+    await client.query(
+      `INSERT INTO qr_table_ordering_sessions (
+         id, company_id, table_id, qr_code_id, cookie_token_hash, status, draft_cart_json
+       ) VALUES ($1, $2, $3, $4, $5, 'ACTIVE', $6::jsonb)`,
+      [crypto.randomUUID(), ctx.companyId, ctx.tableId, ctx.qrId, hashOrderingCookie(newCookieToken), JSON.stringify(cleanCart)]
+    );
+    await client.query('COMMIT');
+    return { saved: true, draft_cart: cleanCart, newCookieToken };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function subscribePublicQrOrderStream(rawToken, { cookieToken = '', trackingToken = '', req, res, dbPool = pool }) {
+  const client = await dbPool.connect();
+  let orderingSessionId = null;
+  let sessionClosed = false;
+  try {
+    const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+    if (TOKEN_REGEX.test(token) && cookieToken && TOKEN_REGEX.test(String(cookieToken).trim())) {
+      const ctx = await resolveTableOrderingQrTx(client, token).catch(() => null);
+      if (ctx) {
+        const osRes = await client.query(
+          `SELECT os.id, os.status, ts.closed_at AS table_closed_at
+           FROM qr_table_ordering_sessions os
+           LEFT JOIN table_sessions ts ON ts.id = os.table_session_id AND ts.company_id = os.company_id
+           WHERE os.cookie_token_hash = $1 AND os.company_id = $2 AND os.table_id = $3
+           LIMIT 1`,
+          [hashOrderingCookie(String(cookieToken).trim()), ctx.companyId, ctx.tableId]
+        );
+        if (osRes.rows.length > 0) {
+          if (osRes.rows[0].status === 'CLOSED' || osRes.rows[0].table_closed_at) {
+            sessionClosed = true;
+          } else {
+            orderingSessionId = osRes.rows[0].id;
+          }
+        }
+      }
+    }
+  } finally {
+    client.release();
+  }
+
+  if (sessionClosed) {
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, private');
+    res.write(`id: 1\nevent: customer_order_update\ndata: ${JSON.stringify({ type: 'TABLE_SESSION_CLOSED', sessionClosed: true, version: 1 })}\n\n`);
+    res.end();
+    return;
+  }
+
+  const validTrack = trackingToken && TOKEN_REGEX.test(String(trackingToken).trim()) ? String(trackingToken).trim() : null;
+  if (!orderingSessionId && !validTrack) {
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, private');
+    res.write(`id: 0\nevent: connected\ndata: ${JSON.stringify({ version: 0, passive: true })}\n\n`);
+    // Wait quietly on passive stream until client closes or reconnects after ordering
+    const hb = setInterval(() => {
+      if (res.writableEnded || res.destroyed) return clearInterval(hb);
+      try { res.write(`: ping\n\n`); } catch { clearInterval(hb); }
+    }, 25000);
+    if (typeof hb.unref === 'function') hb.unref();
+    req.on('close', () => clearInterval(hb));
+    return;
+  }
+
+  subscribeCustomerOrderStream({ orderingSessionId, trackingToken: validTrack, req, res });
+}
+
+async function submitPublicQrOrder(rawToken, payload = {}, dbPool = pool, options = {}) {
   const idempotencyKey = typeof (payload.idempotencyKey ?? payload.idempotency_key) === 'string'
     ? String(payload.idempotencyKey ?? payload.idempotency_key).trim()
     : '';
@@ -798,27 +1047,97 @@ async function submitPublicQrOrder(rawToken, payload = {}, dbPool = pool) {
       );
     }
 
+    const cookieInput = options?.cookieToken ?? options?.orderingCookieToken;
+    const rawCookieToken = typeof cookieInput === 'string' ? cookieInput.trim() : '';
+    let orderingSessionId = null;
+    let linkedTableSessionId = null;
+    let newCookieToken = null;
+
+    if (TOKEN_REGEX.test(rawCookieToken)) {
+      const osRes = await client.query(
+        `SELECT os.*, ts.closed_at AS table_closed_at, ts.status AS table_session_status
+         FROM qr_table_ordering_sessions os
+         LEFT JOIN table_sessions ts ON ts.id = os.table_session_id AND ts.company_id = os.company_id
+         WHERE os.cookie_token_hash = $1 AND os.company_id = $2 AND os.table_id = $3
+         LIMIT 1
+         FOR UPDATE OF os`,
+        [hashOrderingCookie(rawCookieToken), ctx.companyId, ctx.tableId]
+      );
+      if (osRes.rows.length > 0) {
+        const os = osRes.rows[0];
+        if (os.status === 'CLOSED' || os.table_closed_at || ['COMPLETED', 'CANCELLED'].includes(os.table_session_status)) {
+          await client.query(
+            `UPDATE qr_table_ordering_sessions
+             SET status = 'CLOSED', closed_at = COALESCE(closed_at, CURRENT_TIMESTAMP), draft_cart_json = '[]'::jsonb, updated_at = CURRENT_TIMESTAMP
+             WHERE id = $1`,
+            [os.id]
+          );
+          throw new QrOrderingError(
+            'Your table bill has been settled. Please reload the menu to start a new order.',
+            'SESSION_CLOSED_REFRESH',
+            409
+          );
+        }
+        orderingSessionId = os.id;
+        linkedTableSessionId = os.table_session_id || null;
+        if (linkedTableSessionId) {
+          // Serialize with concurrent checkoutTableSession on the same dining session
+          const tsLockRes = await client.query(
+            `SELECT status, closed_at FROM table_sessions WHERE id = $1 AND company_id = $2 FOR SHARE`,
+            [linkedTableSessionId, ctx.companyId]
+          );
+          if (tsLockRes.rows.length === 0 || tsLockRes.rows[0].closed_at) {
+            throw new QrOrderingError(
+              'Your table bill has been settled. Please reload the menu to start a new order.',
+              'SESSION_CLOSED_REFRESH',
+              409
+            );
+          }
+        }
+        await client.query(
+          `UPDATE qr_table_ordering_sessions
+           SET draft_cart_json = '[]'::jsonb, last_seen_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [os.id]
+        );
+      }
+    }
+
+    if (!orderingSessionId) {
+      orderingSessionId = crypto.randomUUID();
+      newCookieToken = generateOrderingCookieToken();
+      await client.query(
+        `INSERT INTO qr_table_ordering_sessions (
+           id, company_id, table_id, qr_code_id, cookie_token_hash, status, draft_cart_json
+         ) VALUES ($1, $2, $3, $4, $5, 'ACTIVE', '[]'::jsonb)`,
+        [orderingSessionId, ctx.companyId, ctx.tableId, ctx.qrId, hashOrderingCookie(newCookieToken)]
+      );
+    }
+
     const orderId = crypto.randomUUID();
     const trackingToken = crypto.randomBytes(24).toString('base64url');
     const publicOrderRef = `QRO-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
     await client.query(
       `INSERT INTO qr_customer_orders (
-         id, company_id, table_id, qr_code_id, public_order_ref, tracking_token,
+         id, company_id, table_id, qr_code_id, customer_ordering_session_id,
+         public_order_ref, tracking_token,
          idempotency_key, request_fingerprint, status, fulfillment_mode_snapshot,
          menu_revision_snapshot, estimated_subtotal, estimated_tax, estimated_total,
          customer_instructions, submitted_at, expires_at
        ) VALUES (
-         $1, $2, $3, $4, $5, $6,
-         $7, $8, 'PENDING', $9,
-         $10, $11, $12, $13,
-         $14, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + ($15 * INTERVAL '1 minute')
+         $1, $2, $3, $4, $5,
+         $6, $7,
+         $8, $9, 'PENDING', $10,
+         $11, $12, $13, $14,
+         $15, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + ($16 * INTERVAL '1 minute')
        )`,
       [
         orderId,
         ctx.companyId,
         ctx.tableId,
         ctx.qrId,
+        orderingSessionId,
         publicOrderRef,
         trackingToken,
         idempotencyKey,
@@ -867,7 +1186,29 @@ async function submitPublicQrOrder(rawToken, payload = {}, dbPool = pool) {
 
     const created = await fetchOrderWithItemsTx(client, ctx.companyId, orderId);
     await client.query('COMMIT');
-    return { duplicate: false, order: toPublicOrderSummary(created) };
+
+    publishCashierEvent(ctx.companyId, {
+      type: 'QR_ORDER_CREATED',
+      tableId: ctx.tableId,
+      tableSessionId: linkedTableSessionId,
+      orderId: created.id,
+      status: 'PENDING'
+    });
+    publishCustomerOrderEvent({
+      orderingSessionId,
+      trackingToken: created.tracking_token,
+      type: 'ORDER_SUBMITTED',
+      tableId: ctx.tableId,
+      tableSessionId: linkedTableSessionId,
+      orderId: created.id,
+      status: 'PENDING'
+    });
+
+    return {
+      duplicate: false,
+      order: toPublicOrderSummary(created),
+      ...(newCookieToken ? { newSessionCookieToken: newCookieToken } : {})
+    };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;
@@ -1159,6 +1500,16 @@ async function acceptQrOrder(companyId, userId, orderId, dbPool = pool, auditCon
       kotResult = await sendKotForTableSession(companyId, sessionId, userId, null, client);
     }
 
+    if (order.customer_ordering_session_id) {
+      await client.query(
+        `UPDATE qr_table_ordering_sessions
+         SET table_session_id = COALESCE(table_session_id, $1),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2 AND company_id = $3`,
+        [sessionId, order.customer_ordering_session_id, companyId]
+      );
+    }
+
     await client.query(
       `UPDATE qr_customer_orders
        SET status = 'ACCEPTED',
@@ -1200,6 +1551,24 @@ async function acceptQrOrder(companyId, userId, orderId, dbPool = pool, auditCon
 
     const updatedOrder = await fetchOrderWithItemsTx(client, companyId, validOrderId);
     await client.query('COMMIT');
+
+    publishCashierEvent(companyId, {
+      type: 'QR_ORDER_ACCEPTED',
+      tableId: order.table_id,
+      tableSessionId: sessionId,
+      orderId: updatedOrder.id,
+      status: 'ACCEPTED'
+    });
+    publishCustomerOrderEvent({
+      orderingSessionId: updatedOrder.customer_ordering_session_id,
+      trackingToken: updatedOrder.tracking_token,
+      type: 'ORDER_ACCEPTED',
+      tableId: order.table_id,
+      tableSessionId: sessionId,
+      orderId: updatedOrder.id,
+      status: 'ACCEPTED'
+    });
+
     return {
       order: updatedOrder,
       table_session_id: sessionId,
@@ -1266,6 +1635,22 @@ async function rejectQrOrder(companyId, userId, orderId, reason = '', dbPool = p
 
     const updatedOrder = await fetchOrderWithItemsTx(client, companyId, validOrderId);
     await client.query('COMMIT');
+
+    publishCashierEvent(companyId, {
+      type: 'QR_ORDER_REJECTED',
+      tableId: updatedOrder.table_id,
+      orderId: updatedOrder.id,
+      status: 'REJECTED'
+    });
+    publishCustomerOrderEvent({
+      orderingSessionId: updatedOrder.customer_ordering_session_id,
+      trackingToken: updatedOrder.tracking_token,
+      type: 'ORDER_REJECTED',
+      tableId: updatedOrder.table_id,
+      orderId: updatedOrder.id,
+      status: 'REJECTED'
+    });
+
     return updatedOrder;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1337,6 +1722,24 @@ async function updateQrOrderFulfillmentStatus(companyId, userId, orderId, nextSt
 
     const updatedOrder = await fetchOrderWithItemsTx(client, companyId, validOrderId);
     await client.query('COMMIT');
+
+    publishCashierEvent(companyId, {
+      type: `QR_ORDER_${target}`,
+      tableId: updatedOrder.table_id,
+      tableSessionId: updatedOrder.table_session_id,
+      orderId: updatedOrder.id,
+      status: target
+    });
+    publishCustomerOrderEvent({
+      orderingSessionId: updatedOrder.customer_ordering_session_id,
+      trackingToken: updatedOrder.tracking_token,
+      type: `ORDER_${target}`,
+      tableId: updatedOrder.table_id,
+      tableSessionId: updatedOrder.table_session_id,
+      orderId: updatedOrder.id,
+      status: target
+    });
+
     return updatedOrder;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1500,6 +1903,24 @@ async function cancelQrOrder(companyId, userId, orderId, reason = '', dbPool = p
 
     const updatedOrder = await fetchOrderWithItemsTx(client, companyId, validOrderId);
     await client.query('COMMIT');
+
+    publishCashierEvent(companyId, {
+      type: 'QR_ORDER_CANCELLED',
+      tableId: updatedOrder.table_id,
+      tableSessionId: updatedOrder.table_session_id,
+      orderId: updatedOrder.id,
+      status: 'CANCELLED'
+    });
+    publishCustomerOrderEvent({
+      orderingSessionId: updatedOrder.customer_ordering_session_id,
+      trackingToken: updatedOrder.tracking_token,
+      type: 'ORDER_CANCELLED',
+      tableId: updatedOrder.table_id,
+      tableSessionId: updatedOrder.table_session_id,
+      orderId: updatedOrder.id,
+      status: 'CANCELLED'
+    });
+
     return updatedOrder;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1518,7 +1939,7 @@ async function markQrOrdersBilledForSessionTx(client, { companyId, sessionId, in
     [invoiceId, companyId]
   );
   if (invRes.rows.length === 0 || invRes.rows[0].payment_status !== 'PAID') {
-    return 0;
+    return { billedCount: 0, closedOrderingSessionIds: [], trackingTokens: [] };
   }
 
   const billedRes = await client.query(
@@ -1530,7 +1951,7 @@ async function markQrOrdersBilledForSessionTx(client, { companyId, sessionId, in
      WHERE company_id = $2
        AND table_session_id = $3
        AND status IN ('ACCEPTED', 'PREPARING', 'SERVED')
-     RETURNING id, status`,
+     RETURNING id, status, customer_ordering_session_id, tracking_token`,
     [invoiceId, companyId, sessionId]
   );
 
@@ -1546,17 +1967,48 @@ async function markQrOrdersBilledForSessionTx(client, { companyId, sessionId, in
     });
   }
 
+  const directSessionIds = [...new Set(
+    billedRes.rows.map((r) => r.customer_ordering_session_id).filter(Boolean)
+  )];
+
+  const closedSessionRes = await client.query(
+    `UPDATE qr_table_ordering_sessions
+     SET status = 'CLOSED',
+         closed_reason = 'BILLED',
+         closed_at = CURRENT_TIMESTAMP,
+         draft_cart_json = '[]'::jsonb,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE company_id = $1
+       AND status = 'ACTIVE'
+       AND (table_session_id = $2 OR id = ANY($3::uuid[]))
+     RETURNING id`,
+    [companyId, sessionId, directSessionIds]
+  );
+
   // Also expire any unaccepted PENDING QR orders on that table so a new party doesn't inherit stale requests
+  let expiredTokens = [];
   if (tableId) {
-    await invalidatePendingQrOrdersForTableTx(client, {
+    const expiredRes = await invalidatePendingQrOrdersForTableTx(client, {
       companyId,
       tableId,
       userId,
       reason: 'Table occupancy ended before order was accepted'
     });
+    if (Array.isArray(expiredRes?.trackingTokens)) {
+      expiredTokens = expiredRes.trackingTokens;
+    }
   }
 
-  return billedRes.rows.length;
+  const trackingTokens = [...new Set([
+    ...billedRes.rows.map((r) => r.tracking_token).filter(Boolean),
+    ...expiredTokens
+  ])];
+
+  return {
+    billedCount: billedRes.rows.length,
+    closedOrderingSessionIds: closedSessionRes.rows.map((r) => r.id),
+    trackingTokens
+  };
 }
 
 async function invalidatePendingQrOrdersForTableTx(client, { companyId, tableId, userId = null, reason = 'Table session closed' }) {
@@ -1567,7 +2019,7 @@ async function invalidatePendingQrOrdersForTableTx(client, { companyId, tableId,
      WHERE company_id = $1
        AND table_id = $2
        AND status = 'PENDING'
-     RETURNING id`,
+     RETURNING id, tracking_token, customer_ordering_session_id`,
     [companyId, tableId]
   );
 
@@ -1583,7 +2035,11 @@ async function invalidatePendingQrOrdersForTableTx(client, { companyId, tableId,
     });
   }
 
-  return res.rows.length;
+  return {
+    expiredCount: res.rows.length,
+    trackingTokens: res.rows.map((r) => r.tracking_token).filter(Boolean),
+    orderingSessionIds: [...new Set(res.rows.map((r) => r.customer_ordering_session_id).filter(Boolean))]
+  };
 }
 
 module.exports = {
@@ -1595,6 +2051,9 @@ module.exports = {
   previewPublicQrOrder,
   submitPublicQrOrder,
   getPublicQrOrderTracking,
+  getPublicCustomerOrderingSession,
+  savePublicQrDraftCart,
+  subscribePublicQrOrderStream,
   listIncomingQrOrders,
   acceptQrOrder,
   rejectQrOrder,

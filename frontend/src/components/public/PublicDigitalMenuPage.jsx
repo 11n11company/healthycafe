@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { api } from '../../services/api';
 import {
   isValidDigitalMenuToken,
@@ -22,7 +22,7 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [brokenImages, setBrokenImages] = useState({});
 
-  // Feature 12: Self-ordering cart & tracking state (TABLE_MENU only)
+  // Feature 12 / Phase 4: Persistent table self-ordering & real-time sync (TABLE_MENU only)
   const [cart, setCart] = useState([]);
   const [orderInstructions, setOrderInstructions] = useState('');
   const [cartOpen, setCartOpen] = useState(false);
@@ -31,7 +31,16 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [orderError, setOrderError] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
-  const [trackedOrder, setTrackedOrder] = useState(null);
+  const [sessionOrders, setSessionOrders] = useState([]);
+  const [sseReconnectNonce, setSseReconnectNonce] = useState(0);
+
+  const searchInputRef = useRef(null);
+  const hasInteractedWithCartRef = useRef(false);
+  const sessionOrdersRef = useRef(sessionOrders);
+  sessionOrdersRef.current = sessionOrders;
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
+  const realtimeConnectedRef = useRef(false);
 
   const canSelfOrder = Boolean(!previewData && menu?.available && menu?.qr_type === 'TABLE_MENU' && menu?.self_ordering?.enabled);
   const maxQtyPerItem = menu?.self_ordering?.max_qty_per_item || 10;
@@ -69,38 +78,183 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
     loadMenu();
   }, [loadMenu]);
 
-  useEffect(() => {
-    if (!publicToken || previewData) return;
+  const clearClientOrderTracking = useCallback((clearCartToo = false) => {
+    setSessionOrders([]);
     try {
-      const savedToken = window.sessionStorage?.getItem(`hc_qr_track_${publicToken}`);
-      if (savedToken) {
-        api.publicQrOrdering.trackOrder(savedToken)
-          .then((res) => setTrackedOrder(res?.data?.order || null))
-          .catch(() => {});
+      if (publicToken) {
+        window.sessionStorage?.removeItem(`hc_qr_track_${publicToken}`);
       }
     } catch {
       // Ignore storage errors
     }
-  }, [publicToken, previewData]);
+    if (clearCartToo) {
+      hasInteractedWithCartRef.current = false;
+      setCart([]);
+      setOrderInstructions('');
+      setPreviewQuote(null);
+      setCartOpen(false);
+    }
+  }, [publicToken]);
+
+  const loadActiveSession = useCallback(async () => {
+    if (!publicToken || previewData || !isValidDigitalMenuToken(publicToken)) return;
+    if (menuRef.current && menuRef.current.qr_type !== 'TABLE_MENU') return;
+    try {
+      const res = await api.publicQrOrdering.getSession(publicToken);
+      const data = res?.data || {};
+      if (data.session_closed) {
+        clearClientOrderTracking(true);
+        return;
+      }
+
+      const incomingOrders = Array.isArray(data.orders) ? data.orders : [];
+      if (incomingOrders.length > 0) {
+        setSessionOrders(incomingOrders);
+        try {
+          const latestToken = incomingOrders[incomingOrders.length - 1]?.tracking_token;
+          if (latestToken) window.sessionStorage?.setItem(`hc_qr_track_${publicToken}`, latestToken);
+        } catch {
+          // Ignore storage errors
+        }
+      } else {
+        // Backward-compatible single-token sessionStorage fallback
+        let savedToken = '';
+        try {
+          savedToken = window.sessionStorage?.getItem(`hc_qr_track_${publicToken}`) || '';
+        } catch {
+          savedToken = '';
+        }
+        if (savedToken) {
+          try {
+            const trackRes = await api.publicQrOrdering.trackOrder(savedToken);
+            const tracked = trackRes?.data?.order;
+            if (tracked && tracked.status !== 'BILLED') {
+              setSessionOrders([tracked]);
+            } else {
+              clearClientOrderTracking(false);
+            }
+          } catch {
+            clearClientOrderTracking(false);
+          }
+        } else {
+          setSessionOrders([]);
+        }
+      }
+
+      if (!hasInteractedWithCartRef.current && Array.isArray(data.draft_cart) && data.draft_cart.length > 0) {
+        const productsMap = new Map((menuRef.current?.products || []).map((p) => [p.id, p]));
+        const hydrated = data.draft_cart
+          .filter((it) => it && it.productId && Number(it.quantity) > 0)
+          .map((it) => {
+            const liveProd = productsMap.get(it.productId);
+            return {
+              productId: it.productId,
+              name: liveProd?.name || it.name || 'Item',
+              display_price: liveProd?.display_price ?? it.display_price ?? 0,
+              tax_label: liveProd?.tax_label || it.tax_label || '',
+              quantity: Number(it.quantity),
+              preparationInstructions: it.preparationInstructions || ''
+            };
+          });
+        if (hydrated.length > 0) {
+          setCart(hydrated);
+        }
+      }
+    } catch {
+      // Ignore transient session load errors
+    }
+  }, [publicToken, previewData, clearClientOrderTracking]);
 
   useEffect(() => {
-    if (!trackedOrder?.tracking_token || !trackingEnabled) return undefined;
-    if (TERMINAL_QR_ORDER_STATUSES.includes(trackedOrder.status)) return undefined;
+    if (!menu?.available || menu?.qr_type !== 'TABLE_MENU' || previewData) return;
+    loadActiveSession();
+  }, [menu?.available, menu?.qr_type, previewData, loadActiveSession]);
 
-    const timer = setInterval(async () => {
-      try {
-        const res = await api.publicQrOrdering.trackOrder(trackedOrder.tracking_token);
-        if (res?.data?.order) setTrackedOrder(res.data.order);
-      } catch {
-        // Ignore transient polling errors
+  // Debounced server-side draft cart persistence while browsing
+  useEffect(() => {
+    if (!canSelfOrder || !hasInteractedWithCartRef.current) return undefined;
+    const timer = setTimeout(() => {
+      api.publicQrOrdering.saveDraftCart(
+        publicToken,
+        cart.map((i) => ({
+          productId: i.productId,
+          name: i.name,
+          display_price: i.display_price,
+          tax_label: i.tax_label,
+          quantity: i.quantity,
+          preparationInstructions: i.preparationInstructions || ''
+        }))
+      ).catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [cart, canSelfOrder, publicToken]);
+
+  // Real-time SSE + visibility/focus refresh + adaptive fallback polling
+  useEffect(() => {
+    if (!canSelfOrder || !trackingEnabled) return undefined;
+
+    let cancelled = false;
+    let pollTimer = null;
+    const primaryTrackingToken = sessionOrdersRef.current[0]?.tracking_token || '';
+
+    const scheduleFallback = () => {
+      if (cancelled) return;
+      if (pollTimer) clearTimeout(pollTimer);
+      const hasActive = sessionOrdersRef.current.some((o) => !TERMINAL_QR_ORDER_STATUSES.includes(o.status));
+      const delay = realtimeConnectedRef.current ? 15000 : (hasActive ? 4000 : 15000);
+      pollTimer = setTimeout(async () => {
+        if (sessionOrdersRef.current.length > 0) {
+          await loadActiveSession();
+        }
+        scheduleFallback();
+      }, delay);
+    };
+
+    scheduleFallback();
+
+    const unsubscribe = api.publicQrOrdering.subscribeEvents(publicToken, {
+      trackingToken: primaryTrackingToken,
+      onStatusChange: (status) => {
+        if (cancelled) return;
+        realtimeConnectedRef.current = status === 'connected';
+      },
+      onEvent: (eventName, payload) => {
+        if (cancelled) return;
+        if (eventName === 'customer_order_update') {
+          if (payload?.type === 'TABLE_SESSION_CLOSED' || payload?.sessionClosed === true) {
+            clearClientOrderTracking(true);
+          } else {
+            loadActiveSession();
+          }
+        } else if (eventName === 'connected' && sessionOrdersRef.current.length > 0) {
+          loadActiveSession();
+        }
       }
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [trackedOrder?.tracking_token, trackedOrder?.status, trackingEnabled]);
+    });
+
+    const handleResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        loadActiveSession();
+      }
+    };
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearTimeout(pollTimer);
+      unsubscribe();
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('pageshow', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [publicToken, canSelfOrder, trackingEnabled, sseReconnectNonce, loadActiveSession, clearClientOrderTracking]);
 
   const cartTotals = useMemo(() => computeCartTotals(cart), [cart]);
 
   const handleAdjustCart = (product, delta) => {
+    hasInteractedWithCartRef.current = true;
     setOrderError('');
     setPreviewQuote(null);
     setIdempotencyKey(generateIdempotencyKey());
@@ -145,24 +299,36 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
         }))
       });
       const submitted = res?.data?.order || null;
-      if (submitted) {
-        setTrackedOrder(submitted);
-        try {
-          window.sessionStorage?.setItem(`hc_qr_track_${publicToken}`, submitted.tracking_token);
-        } catch {
-          // Ignore storage errors
-        }
-      }
+      hasInteractedWithCartRef.current = false;
       setCart([]);
       setOrderInstructions('');
       setPreviewQuote(null);
       setCartOpen(false);
       setIdempotencyKey(generateIdempotencyKey());
+      if (submitted) {
+        setSessionOrders((prev) => {
+          const filtered = prev.filter((o) => o.public_order_ref !== submitted.public_order_ref);
+          return [...filtered, submitted];
+        });
+        try {
+          window.sessionStorage?.setItem(`hc_qr_track_${publicToken}`, submitted.tracking_token);
+        } catch {
+          // Ignore storage errors
+        }
+        setSseReconnectNonce((n) => n + 1);
+      }
+      loadActiveSession();
     } catch (err) {
+      if (err?.code === 'SESSION_CLOSED_REFRESH') {
+        clearClientOrderTracking(false);
+        setOrderError('Your previous bill was settled. Tap Place Order again to start a fresh order.');
+        setIdempotencyKey(generateIdempotencyKey());
+        return;
+      }
       if (err?.code === 'PRICE_OR_AVAILABILITY_CHANGED' && err?.details) {
         setPreviewQuote(err.details);
       }
-      setOrderError(err?.message || 'Failed to submit order. Please tap Submit again.');
+      setOrderError(err?.message || 'Failed to place order. Please tap again.');
     } finally {
       setSubmittingOrder(false);
     }
@@ -210,7 +376,7 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
               </span>
             )}
           </div>
-          <h1 style={{ margin: '6px 0 4px', fontSize: '24px', fontWeight: 800 }}>
+          <h1 style={{ margin: '6px 0 4px', fontSize: '24px', fontWeight: 800, color: '#FFFFFF' }}>
             {menu?.menu_title || 'Our Menu'}
           </h1>
           {menu?.welcome_message && (
@@ -250,12 +416,100 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
 
         {!loading && !error && menu?.available && (
           <>
+            {/* Persistent My Order & Live Order Status */}
+            {trackingEnabled && sessionOrders.length > 0 && (
+              <div style={{
+                marginBottom: '16px',
+                backgroundColor: '#FFFFFF',
+                borderRadius: '14px',
+                border: `2px solid ${accent}`,
+                padding: '14px'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                  <div>
+                    <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
+                      My Order ({sessionOrders.length})
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+                      Order Status · Total {formatMenuPrice(
+                        sessionOrders
+                          .filter((o) => !['REJECTED', 'EXPIRED', 'CANCELLED'].includes(o.status))
+                          .reduce((sum, o) => sum + Number(o.estimated_total || 0), 0)
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '999px',
+                      border: `1px solid ${accent}`,
+                      backgroundColor: '#ECFDF5',
+                      color: accent,
+                      fontWeight: 700,
+                      fontSize: '12px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    + Add Items
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {sessionOrders.map((ord, idx) => (
+                    <div
+                      key={ord.id || idx}
+                      style={{
+                        borderTop: idx > 0 ? '1px solid #E2E8F0' : 'none',
+                        paddingTop: idx > 0 ? '8px' : '0'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                          {ord.public_order_ref}
+                        </span>
+                        <span style={{
+                          fontSize: '11px',
+                          fontWeight: 800,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          backgroundColor: ord.status === 'PENDING' ? '#FEF3C7' : ['REJECTED', 'CANCELLED', 'EXPIRED'].includes(ord.status) ? '#FEE2E2' : '#ECFDF5',
+                          color: ord.status === 'PENDING' ? '#92400E' : ['REJECTED', 'CANCELLED', 'EXPIRED'].includes(ord.status) ? '#991B1B' : '#065F46'
+                        }}>
+                          {QR_ORDER_STATUS_LABELS[ord.status] || ord.status}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: '4px', gap: '8px' }}>
+                        <div style={{ fontSize: '13px', color: '#0F172A' }}>
+                          {(ord.items || []).map((it, itIdx) => (
+                            <div key={it.id || itIdx}>
+                              {it.quantity}× {it.product_name}
+                            </div>
+                          ))}
+                        </div>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A', flexShrink: 0 }}>
+                          {formatMenuPrice(ord.estimated_total)}
+                        </div>
+                      </div>
+                      {ord.rejection_reason && (
+                        <div style={{ marginTop: '4px', fontSize: '12px', color: '#991B1B' }}>
+                          Note: {ord.rejection_reason}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Search & Category Filters */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '16px' }}>
               <input
+                ref={searchInputRef}
                 type="search"
                 aria-label="Search menu"
-                placeholder="Search dishes, drinks, or descriptions..."
+                placeholder="Search items..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 style={{
@@ -456,34 +710,6 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
             )}
           </>
         )}
-
-        {/* Live Order Tracker */}
-        {trackedOrder && trackingEnabled && (
-          <div style={{
-            marginTop: '18px',
-            backgroundColor: '#FFFFFF',
-            borderRadius: '14px',
-            border: `2px solid ${accent}`,
-            padding: '14px'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-              <div>
-                <div style={{ fontSize: '11px', color: '#64748B', fontWeight: 700 }}>ORDER STATUS · {trackedOrder.public_order_ref}</div>
-                <div style={{ fontSize: '16px', fontWeight: 800, color: accent }}>
-                  {QR_ORDER_STATUS_LABELS[trackedOrder.status] || trackedOrder.status}
-                </div>
-              </div>
-              <div style={{ fontSize: '14px', fontWeight: 800 }}>
-                {formatMenuPrice(trackedOrder.estimated_total)}
-              </div>
-            </div>
-            {trackedOrder.rejection_reason && (
-              <div style={{ marginTop: '8px', fontSize: '12px', color: '#991B1B', backgroundColor: '#FEF2F2', padding: '8px', borderRadius: '8px' }}>
-                Note: {trackedOrder.rejection_reason}
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Sticky Bottom Cart Bar */}
@@ -554,7 +780,7 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
             padding: '18px'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>Your Table Order</h2>
+              <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>My Order</h2>
               <button type="button" onClick={() => setCartOpen(false)} style={{ border: 'none', background: 'transparent', fontSize: '18px', cursor: 'pointer' }}>✕</button>
             </div>
 
@@ -577,7 +803,10 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
                       maxLength={200}
                       placeholder="Item notes (optional, e.g. less sugar)"
                       value={item.preparationInstructions || ''}
-                      onChange={(e) => setCart((prev) => updateCartItemInstructions(prev, item.productId, e.target.value))}
+                      onChange={(e) => {
+                        hasInteractedWithCartRef.current = true;
+                        setCart((prev) => updateCartItemInstructions(prev, item.productId, e.target.value));
+                      }}
                       style={{ marginTop: '6px', width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', boxSizing: 'border-box' }}
                     />
                   )}
@@ -587,11 +816,11 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
 
             {specialInstrEnabled && (
               <div style={{ marginBottom: '12px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Order Instructions</label>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Kitchen Note (optional)</label>
                 <input
                   type="text"
                   maxLength={300}
-                  placeholder="Any special request for staff?"
+                  placeholder="Any request for kitchen/staff?"
                   value={orderInstructions}
                   onChange={(e) => setOrderInstructions(e.target.value)}
                   style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', boxSizing: 'border-box' }}
@@ -601,19 +830,19 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
 
             <div style={{ backgroundColor: '#F8FAFC', borderRadius: '10px', padding: '10px 12px', marginBottom: '14px', fontSize: '13px' }}>
               {previewLoading ? (
-                <div>Calculating authoritative total...</div>
+                <div>Updating total...</div>
               ) : previewQuote ? (
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Subtotal</span><span>{formatMenuPrice(previewQuote.estimated_subtotal)}</span></div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Tax (GST)</span><span>{formatMenuPrice(previewQuote.estimated_tax)}</span></div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '15px', marginTop: '4px' }}>
-                    <span>Estimated Total</span>
+                    <span>Total</span>
                     <span>{formatMenuPrice(previewQuote.estimated_total)}</span>
                   </div>
                 </>
               ) : (
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
-                  <span>Estimated Total</span>
+                  <span>Total</span>
                   <span>{formatMenuPrice(cartTotals.estimatedDisplayTotal)}</span>
                 </div>
               )}
@@ -636,7 +865,7 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
                 opacity: submittingOrder ? 0.7 : 1
               }}
             >
-              {submittingOrder ? 'Sending to Staff...' : 'Send Order to Staff'}
+              {submittingOrder ? 'Sending Order...' : 'Place Order'}
             </button>
           </div>
         </div>

@@ -38,14 +38,8 @@ export function validateGroupCheckinSettings(form = {}) {
   return { valid: errors.length === 0, errors };
 }
 
-export function validatePublicGroupClaimForm({ fullName, phone, privacyAcknowledged, otpRequired = false, otp = '' }) {
+export function validatePublicGroupClaimForm({ fullName, phone, privacyAcknowledged }) {
   const errors = {};
-  if (otpRequired) {
-    const cleanOtp = String(otp || '').trim();
-    if (!/^\d{6}$/.test(cleanOtp)) {
-      errors.otp = 'Please enter the 6-digit bill OTP provided by the cashier.';
-    }
-  }
   const cleanName = String(fullName || '').trim();
   if (cleanName.length < 2 || cleanName.length > 150) {
     errors.fullName = 'Please enter your full name (2–150 characters).';

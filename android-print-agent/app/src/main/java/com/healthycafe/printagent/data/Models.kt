@@ -190,10 +190,6 @@ data class PrintJobPayload(
 
 data class GroupCheckinReceiptPayload(
     val checkinUrl: String?,
-    val joinOtp: String? = null,
-    val otpRequired: Boolean = false,
-    val additionalGuestSlots: Int? = null,
-    val totalGroupSize: Int? = null,
     val validityMinutes: Int? = null,
     val expiresAt: String? = null
 ) {
@@ -201,10 +197,6 @@ data class GroupCheckinReceiptPayload(
         fun fromJson(json: JSONObject): GroupCheckinReceiptPayload {
             return GroupCheckinReceiptPayload(
                 checkinUrl = if (json.isNull("checkinUrl")) null else json.optString("checkinUrl", null),
-                joinOtp = if (json.isNull("joinOtp")) null else json.optString("joinOtp", null),
-                otpRequired = json.optBoolean("otpRequired", false),
-                additionalGuestSlots = if (json.isNull("additionalGuestSlots")) null else json.optInt("additionalGuestSlots"),
-                totalGroupSize = if (json.isNull("totalGroupSize")) null else json.optInt("totalGroupSize"),
                 validityMinutes = if (json.isNull("validityMinutes")) null else json.optInt("validityMinutes"),
                 expiresAt = if (json.isNull("expiresAt")) null else json.optString("expiresAt", null)
             )

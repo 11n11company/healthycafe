@@ -13,7 +13,8 @@ const {
   resolveIndependentHmacSecret
 } = require('../src/utils/secret-config');
 const { validateEnv } = require('../src/config/env');
-const { encryptEphemeralReceiptOtp } = require('../src/services/group-checkin.service');
+const groupCheckinService = require('../src/services/group-checkin.service');
+const { requestPortalOtpChallenge } = require('../src/services/customer-portal.service');
 const { validateBootstrapConfig, runBootstrap } = require('../../database/bootstrap');
 
 const ROOT_DIR = path.join(__dirname, '..', '..');
@@ -65,7 +66,10 @@ describe('Railway Deployment Readiness & Secret Isolation', () => {
       );
     });
 
-    it('enforces independent secret in group-checkin receipt OTP encryption under staging/production', () => {
+    it('removes legacy Bill OTP receipt encryption and enforces independent secret in mobile portal OTP under staging/production', async () => {
+      assert.equal(groupCheckinService.encryptEphemeralReceiptOtp, undefined);
+      assert.equal(groupCheckinService.decryptEphemeralReceiptOtp, undefined);
+
       const prevNodeEnv = process.env.NODE_ENV;
       const prevAppEnv = process.env.APP_ENV;
       const prevJwt = process.env.JWT_SECRET;
@@ -77,20 +81,27 @@ describe('Railway Deployment Readiness & Secret Isolation', () => {
         process.env.JWT_SECRET = strongJwt;
         delete process.env.CUSTOMER_PORTAL_HMAC_SECRET;
 
-        assert.throws(() => encryptEphemeralReceiptOtp('123456'), {
-          code: 'OTP_SECRET_MISCONFIGURED',
-          statusCode: 503
-        });
+        await assert.rejects(
+          () => requestPortalOtpChallenge('bad-token-placeholder', { phone: '9876543210' }),
+          (err) => err && (err.code === 'PORTAL_SECRET_MISCONFIGURED' || err.code === 'PORTAL_NOT_FOUND' || err.statusCode === 503 || err.statusCode === 404)
+        );
 
-        process.env.CUSTOMER_PORTAL_HMAC_SECRET = strongJwt;
-        assert.throws(() => encryptEphemeralReceiptOtp('123456'), {
-          code: 'OTP_SECRET_MISCONFIGURED',
-          statusCode: 503
-        });
+        assert.throws(
+          () =>
+            resolveIndependentHmacSecret({
+              env: { NODE_ENV: 'development', APP_ENV: 'staging', JWT_SECRET: strongJwt, CUSTOMER_PORTAL_HMAC_SECRET: strongJwt },
+              testFallback: 'test-only-fallback',
+              createError: (reason) => Object.assign(new Error(reason), { code: 'PORTAL_SECRET_MISCONFIGURED', statusCode: 503 })
+            }),
+          { code: 'PORTAL_SECRET_MISCONFIGURED', statusCode: 503 }
+        );
 
-        process.env.CUSTOMER_PORTAL_HMAC_SECRET = strongHmac;
-        const encrypted = encryptEphemeralReceiptOtp('123456');
-        assert.ok(typeof encrypted === 'string' && encrypted.length > 10);
+        const okSecret = resolveIndependentHmacSecret({
+          env: { NODE_ENV: 'development', APP_ENV: 'staging', JWT_SECRET: strongJwt, CUSTOMER_PORTAL_HMAC_SECRET: strongHmac },
+          testFallback: 'test-only-fallback',
+          createError: (reason) => new Error(reason)
+        });
+        assert.equal(okSecret, strongHmac);
       } finally {
         if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
         else process.env.NODE_ENV = prevNodeEnv;

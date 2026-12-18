@@ -86,3 +86,23 @@ export function formatWhatsAppStatusBadge(status) {
   };
   return map[status] || 'ui-badge--neutral';
 }
+
+const SAMPLE_QUICK_WA_VARS = {
+  name: 'Aisha',
+  first_name: 'Aisha',
+  remaining_visits: '1',
+  visit_word: 'visit',
+  completed_visits: '3',
+  required_visits: '4',
+  reward_text: '1x Free Coffee'
+};
+
+export function interpolateQuickWhatsAppPreview(template = '', cafeName = 'HealthyCafe') {
+  const vars = {
+    ...SAMPLE_QUICK_WA_VARS,
+    cafe_name: cafeName || 'HealthyCafe'
+  };
+  return String(template || '').replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (match, key) => (
+    Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
+  ));
+}

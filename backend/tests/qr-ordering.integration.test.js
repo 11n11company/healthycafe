@@ -250,6 +250,8 @@ describe('Feature 12 — Secure QR Self-Ordering Integration Tests', () => {
     }
     const targetIds = [companyId, otherCompanyId].filter(Boolean);
     if (targetIds.length > 0) {
+      await pool.query('UPDATE qr_customer_orders SET customer_ordering_session_id = NULL WHERE company_id = ANY($1::uuid[])', [targetIds]).catch(() => {});
+      await pool.query('DELETE FROM qr_table_ordering_sessions WHERE company_id = ANY($1::uuid[])', [targetIds]).catch(() => {});
       await pool.query('DELETE FROM qr_customer_orders WHERE company_id = ANY($1::uuid[])', [targetIds]).catch(() => {});
     }
     await closePool();
@@ -637,6 +639,9 @@ describe('Feature 12 — Secure QR Self-Ordering Integration Tests', () => {
     const c1 = await pool.connect();
     try {
       await c1.query('BEGIN');
+      await c1.query(`UPDATE qr_customer_orders SET customer_ordering_session_id = NULL`);
+      await c1.query(`DELETE FROM qr_table_ordering_sessions`);
+      await c1.query(readMig('060_qr_only_loyalty_and_persistent_ordering_sessions.down.sql'));
       await c1.query(readMig('052_create_customer_loyalty_portal.down.sql'));
       await assert.rejects(() => c1.query(readMig('051_create_qr_self_ordering.down.sql')), /Cannot roll back Migration 051/);
       await c1.query('ROLLBACK');
@@ -648,12 +653,15 @@ describe('Feature 12 — Secure QR Self-Ordering Integration Tests', () => {
     try {
       await c2.query('BEGIN');
       await c2.query(`DELETE FROM qr_customer_orders`);
+      await c2.query(`DELETE FROM qr_table_ordering_sessions`);
+      await c2.query(readMig('060_qr_only_loyalty_and_persistent_ordering_sessions.down.sql'));
       await c2.query(readMig('052_create_customer_loyalty_portal.down.sql'));
       await c2.query(readMig('051_create_qr_self_ordering.down.sql'));
       const gone = await c2.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'qr_customer_orders'`);
       assert.equal(gone.rows.length, 0);
       await c2.query(readMig('051_create_qr_self_ordering.up.sql'));
       await c2.query(readMig('052_create_customer_loyalty_portal.up.sql'));
+      await c2.query(readMig('060_qr_only_loyalty_and_persistent_ordering_sessions.up.sql'));
       await c2.query('ROLLBACK');
     } finally {
       c2.release();

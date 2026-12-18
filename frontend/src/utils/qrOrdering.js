@@ -1,12 +1,12 @@
 export const QR_ORDER_STATUS_LABELS = {
-  PENDING: 'Awaiting Staff Confirmation',
-  ACCEPTED: 'Confirmed by Staff',
+  PENDING: 'Awaiting Staff',
+  ACCEPTED: 'Confirmed',
   PREPARING: 'Preparing',
   SERVED: 'Served',
   REJECTED: 'Declined',
   EXPIRED: 'Expired',
   CANCELLED: 'Cancelled',
-  BILLED: 'Billed'
+  BILLED: 'Settled'
 };
 
 export const TERMINAL_QR_ORDER_STATUSES = ['REJECTED', 'EXPIRED', 'CANCELLED', 'BILLED'];

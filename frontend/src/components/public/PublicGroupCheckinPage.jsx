@@ -20,8 +20,7 @@ export function PublicGroupCheckinPage({ publicToken }) {
   const [mobileOtp, setMobileOtp] = useState('');
   const [challenge, setChallenge] = useState(null);
 
-  // Separate Bill OTP & new customer registration fields
-  const [billOtp, setBillOtp] = useState('');
+  // New customer registration fields
   const [fullName, setFullName] = useState('');
   const [loyaltyConsent, setLoyaltyConsent] = useState(true);
   const [whatsappConsent, setWhatsappConsent] = useState(false);
@@ -87,12 +86,12 @@ export function PublicGroupCheckinPage({ publicToken }) {
   }, [publicToken]);
 
   const handleSessionErrorRefresh = async (err) => {
-    if (['OTP_LIMIT_REACHED', 'SESSION_EXPIRED', 'SESSION_CLOSED', 'OTP_LOCKED'].includes(err?.code)) {
+    if (['SESSION_EXPIRED', 'SESSION_CLOSED', 'SESSION_FULL'].includes(err?.code)) {
       await refreshConfigAndSession().catch(() => {});
     }
   };
 
-  // Step 1: Request Mobile Verification OTP (strictly separate from Bill OTP)
+  // Step 1: Request Mobile Verification OTP
   const handleRequestMobileOtp = async (e) => {
     e.preventDefault();
     if (submitLockRef.current || submitting) return;
@@ -167,14 +166,10 @@ export function PublicGroupCheckinPage({ publicToken }) {
     }
   };
 
-  // Step 3A: One-tap claim for authenticated returning customer
+  // Step 3A: One-tap claim for authenticated returning customer (no OTP needed)
   const handleAuthenticatedClaim = async (e) => {
     e.preventDefault();
     if (submitLockRef.current || submitting) return;
-    if (config?.otp_required && !/^\d{6}$/.test(String(billOtp || '').trim())) {
-      setFieldErrors({ billOtp: 'Please enter the 6-digit Bill OTP shown on the receipt.' });
-      return;
-    }
     setFieldErrors({});
     setSubmitError('');
     setSubmitting(true);
@@ -182,13 +177,13 @@ export function PublicGroupCheckinPage({ publicToken }) {
     try {
       const res = await api.publicGroupCheckin.submitAuthenticatedClaim(
         publicToken,
-        { ...(config?.otp_required ? { otp: billOtp.trim() } : {}) },
+        {},
         sessionInfo?.csrfToken || ''
       );
       setSubmittedResult(res?.data || res);
       await refreshConfigAndSession().catch(() => {});
     } catch (err) {
-      setSubmitError(err?.message || 'Could not record your visit. Please ask the cashier.');
+      setSubmitError(err?.message || 'Could not record your visit. Please ask our staff.');
       await handleSessionErrorRefresh(err);
     } finally {
       setSubmitting(false);
@@ -196,22 +191,17 @@ export function PublicGroupCheckinPage({ publicToken }) {
     }
   };
 
-  // Step 3B: Complete verified new customer registration + separate consents + Bill OTP claim
+  // Step 3B: Complete verified new customer registration + separate consents & claim rewards
   const handleCompleteRegistrationAndClaim = async (e) => {
     e.preventDefault();
     if (submitLockRef.current || submitting) return;
     const validation = validatePublicGroupClaimForm({
       fullName,
       phone,
-      privacyAcknowledged,
-      otpRequired: Boolean(config?.otp_required),
-      otp: billOtp
+      privacyAcknowledged
     });
     if (!validation.valid) {
-      setFieldErrors({
-        ...validation.errors,
-        ...(validation.errors.otp ? { billOtp: validation.errors.otp } : {})
-      });
+      setFieldErrors(validation.errors);
       return;
     }
     setFieldErrors({});
@@ -227,8 +217,7 @@ export function PublicGroupCheckinPage({ publicToken }) {
         loyaltyConsent: Boolean(loyaltyConsent),
         whatsappConsent: Boolean(whatsappConsent),
         privacyAcknowledged: true,
-        consentNoticeVersion: config?.privacy_notice_version,
-        ...(config?.otp_required ? { otp: billOtp.trim() } : {})
+        consentNoticeVersion: config?.privacy_notice_version
       });
       setSubmittedResult(res?.data || res);
       await refreshConfigAndSession().catch(() => {});
@@ -254,7 +243,6 @@ export function PublicGroupCheckinPage({ publicToken }) {
       setPhone('');
       setMobileOtp('');
       setChallenge(null);
-      setBillOtp('');
       setFieldErrors({});
       setSubmitError('');
       setSubmitting(false);
@@ -287,17 +275,17 @@ export function PublicGroupCheckinPage({ publicToken }) {
       }}>
         <div style={{ textAlign: 'center', marginBottom: '20px' }}>
           <div style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#065F46' }}>
-            {config?.company_name || 'HealthyCafe'} — Bill Loyalty Check-In
+            {config?.company_name || 'HealthyCafe'} · Claim Rewards
           </div>
           {config?.available && (
             <>
               <h1 style={{ margin: '8px 0 6px', fontSize: '21px', fontWeight: 700 }}>
-                {sessionInfo?.authenticated ? 'Welcome Back!' : 'Claim Your Bill Visit'}
+                {sessionInfo?.authenticated ? 'Welcome Back!' : 'Claim Rewards'}
               </h1>
               <p style={{ margin: 0, fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
                 {sessionInfo?.authenticated
-                  ? 'Confirm your visit on this bill in one tap.'
-                  : config.checkin_instructions}
+                  ? 'Tap below to record your visit.'
+                  : 'Enter your mobile number to record your visit and earn rewards.'}
               </p>
             </>
           )}
@@ -403,47 +391,26 @@ export function PublicGroupCheckinPage({ publicToken }) {
               <div style={{ padding: '12px', borderRadius: '10px', backgroundColor: '#ECFDF5', border: '1px solid #A7F3D0', color: '#065F46', fontSize: '13px', textAlign: 'center', fontWeight: 600 }}>
                 {sessionInfo.claim_status === 'APPROVED'
                   ? 'Your visit on this bill has already been recorded.'
-                  : 'Your check-in request for this bill is pending cashier confirmation.'}
+                  : 'Your reward claim for this bill is pending confirmation.'}
               </div>
             ) : (
-              <>
-                {config.otp_required && (
-                  <div>
-                    <label htmlFor="gc-auth-bill-otp" style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '4px' }}>
-                      Bill OTP (6-digit code on receipt) *
-                    </label>
-                    <input
-                      id="gc-auth-bill-otp"
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={billOtp}
-                      onChange={(e) => setBillOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="Enter 6-digit Bill OTP"
-                      style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #065F46', backgroundColor: '#F0FDF4', fontSize: '18px', fontWeight: 700, letterSpacing: '0.2em', textAlign: 'center', boxSizing: 'border-box' }}
-                    />
-                    {fieldErrors.billOtp && <div style={{ color: '#B91C1C', fontSize: '12px', marginTop: '4px' }}>{fieldErrors.billOtp}</div>}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  style={{
-                    width: '100%',
-                    padding: '12px',
-                    borderRadius: '10px',
-                    border: 'none',
-                    backgroundColor: submitting ? '#94A3B8' : '#065F46',
-                    color: '#FFFFFF',
-                    fontSize: '15px',
-                    fontWeight: 700,
-                    cursor: submitting ? 'not-allowed' : 'pointer'
-                  }}
-                >
-                  {submitting ? 'Claiming Visit...' : 'One-Tap Claim Visit'}
-                </button>
-              </>
+              <button
+                type="submit"
+                disabled={submitting}
+                style={{
+                  width: '100%',
+                  padding: '12px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  backgroundColor: submitting ? '#94A3B8' : '#065F46',
+                  color: '#FFFFFF',
+                  fontSize: '15px',
+                  fontWeight: 700,
+                  cursor: submitting ? 'not-allowed' : 'pointer'
+                }}
+              >
+                {submitting ? 'Claiming...' : 'Claim Rewards'}
+              </button>
             )}
           </form>
         )}
@@ -509,7 +476,7 @@ export function PublicGroupCheckinPage({ publicToken }) {
           </form>
         )}
 
-        {/* Unauthenticated Flow Step 2: Verify Mobile OTP (distinct from Bill OTP) */}
+        {/* Unauthenticated Flow Step 2: Verify Mobile OTP */}
         {!loading && !loadError && config?.available && !submittedResult && !sessionInfo?.authenticated && authStep === 'MOBILE_OTP_VERIFY' && (
           <form onSubmit={handleVerifyMobileOtp} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             {submitError && (
@@ -567,7 +534,7 @@ export function PublicGroupCheckinPage({ publicToken }) {
           </form>
         )}
 
-        {/* Unauthenticated Flow Step 3B: New Customer Verified Registration + Separate Consents + Bill OTP */}
+        {/* Unauthenticated Flow Step 3B: New Customer Verified Registration + Separate Consents */}
         {!loading && !loadError && config?.available && !submittedResult && !sessionInfo?.authenticated && authStep === 'NEW_CUSTOMER_REGISTER' && (
           <form onSubmit={handleCompleteRegistrationAndClaim} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             {submitError && (
@@ -577,27 +544,8 @@ export function PublicGroupCheckinPage({ publicToken }) {
             )}
 
             <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: '#ECFDF5', color: '#065F46', fontSize: '12px', fontWeight: 600 }}>
-              Mobile {challenge?.phone_masked || phone} verified! Complete your profile to claim this visit.
+              Mobile {challenge?.phone_masked || phone} verified! Complete your profile to claim your rewards.
             </div>
-
-            {config.otp_required && (
-              <div>
-                <label htmlFor="gc-bill-otp" style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '4px' }}>
-                  Bill OTP (6-digit code from cashier) *
-                </label>
-                <input
-                  id="gc-bill-otp"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={billOtp}
-                  onChange={(e) => setBillOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="Enter 6-digit Bill OTP"
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #065F46', backgroundColor: '#F0FDF4', fontSize: '18px', fontWeight: 700, letterSpacing: '0.2em', textAlign: 'center', boxSizing: 'border-box' }}
-                />
-                {fieldErrors.billOtp && <div style={{ color: '#B91C1C', fontSize: '12px', marginTop: '4px' }}>{fieldErrors.billOtp}</div>}
-              </div>
-            )}
 
             <div>
               <label htmlFor="gc-fullname" style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '4px' }}>
@@ -653,7 +601,7 @@ export function PublicGroupCheckinPage({ publicToken }) {
                 cursor: submitting ? 'not-allowed' : 'pointer'
               }}
             >
-              {submitting ? 'Submitting...' : 'Complete & Claim Visit'}
+              {submitting ? 'Submitting...' : 'Claim Rewards'}
             </button>
           </form>
         )}

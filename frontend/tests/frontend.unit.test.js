@@ -2404,7 +2404,7 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(appCode.includes('extractGroupCheckinTokenFromPath') && appCode.includes('PublicGroupCheckinPage'));
       assert.ok(pubCode.includes('submitLockRef') && pubCode.includes('Check-in Unavailable') && pubCode.includes('useState(false)'));
       assert.ok(panelCode.includes("hasPermission('group_checkin:approve')") && panelCode.includes('Approve') && panelCode.includes('Reject'));
-      assert.ok(panelCode.includes('Open Group Check-In QR') && panelCode.includes('Add Guest') && panelCode.includes('loadDetails({ silent: true })'));
+      assert.ok(panelCode.includes('Open Rewards QR') && panelCode.includes('Add Guest') && panelCode.includes('loadDetails({ silent: true })'));
       assert.ok(adminCode.includes("hasPermission('group_checkin:configure')") && adminCode.includes('Group Bill Check-In Settings'));
       assert.ok(adminCode.includes('Pending Check-In Requests') && adminCode.includes('privacy_notice'));
       assert.ok(receiptCode.includes('InvoiceGroupCheckinPanel'));
@@ -2456,7 +2456,7 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(menuAdminCode.includes('t.tableNumber ?? t.table_number'), 'DigitalMenuAdmin must map tableNumber from GET /tables');
       assert.ok(menuAdminCode.includes('Scan to view our menu') && menuAdminCode.includes('Preview Menu'));
       assert.ok(pubMenuCode.includes('Menu Unavailable') && pubMenuCode.includes('Sold Out') && pubMenuCode.includes('No Image'));
-      assert.ok(!pubMenuCode.includes('Add to Cart') && !pubMenuCode.includes('Place Order') && !pubMenuCode.includes('Pay Now'));
+      assert.ok(!pubMenuCode.includes('Add to Cart') && !pubMenuCode.includes('Pay Now'));
     });
   });
 
@@ -2496,7 +2496,7 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.deepEqual(newPending, ['o2']);
     });
 
-    it('wires public self-ordering cart, admin settings card, and cashier incoming orders panel', () => {
+    it('wires public self-ordering cart, admin settings card, cashier incoming orders panel, and real-time SSE hooks', () => {
       const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
       const pubMenuCode = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicDigitalMenuPage.jsx'), 'utf8');
       const menuAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/DigitalMenuAdmin.jsx'), 'utf8');
@@ -2506,13 +2506,14 @@ describe('Frontend POS & Administration Interface Tests', () => {
       const hookCode = fs.readFileSync(path.join(__dirname, '../src/hooks/useCashierQrOrders.js'), 'utf8');
       const bannerCode = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierQrAlertBanner.jsx'), 'utf8');
 
-      assert.ok(apiCode.includes('publicQrOrdering:') && apiCode.includes('qrOrdering:'));
-      assert.ok(pubMenuCode.includes('Review Order') && pubMenuCode.includes('Send Order to Staff') && pubMenuCode.includes('PRICE_OR_AVAILABILITY_CHANGED'));
+      assert.ok(apiCode.includes('publicQrOrdering:') && apiCode.includes('qrOrdering:') && apiCode.includes('subscribeCashierStream'));
+      assert.ok(apiCode.includes('getSession:') && apiCode.includes('saveDraftCart:') && apiCode.includes('subscribeEvents:'));
+      assert.ok(pubMenuCode.includes('Review Order') && pubMenuCode.includes('Place Order') && pubMenuCode.includes('My Order') && pubMenuCode.includes('Order Status') && pubMenuCode.includes('PRICE_OR_AVAILABILITY_CHANGED'));
       assert.ok(menuAdminCode.includes('Table QR Self-Ordering Settings') && menuAdminCode.includes('CASHIER_ONLY') && menuAdminCode.includes('CASHIER_KOT'));
-      assert.ok(cashierPanelCode.includes('Incoming Table QR Orders') && cashierPanelCode.includes('Accept') && cashierPanelCode.includes('Reject'));
-      assert.ok(cashierTablesCode.includes('QrIncomingOrdersPanel') && cashierTablesCode.includes('sharedQrState'));
+      assert.ok(cashierPanelCode.includes('Incoming Orders') && cashierPanelCode.includes('Accept') && cashierPanelCode.includes('Reject'));
+      assert.ok(cashierTablesCode.includes('Tables &amp; Orders') && cashierTablesCode.includes('QrIncomingOrdersPanel') && cashierTablesCode.includes('sharedQrState'));
       assert.ok(appCode.includes('CashierQrAlertBanner') && appCode.includes('useCashierQrOrders'));
-      assert.ok(hookCode.includes('MAX_BACKOFF_MS') && hookCode.includes('clearTimeout') && hookCode.includes('fetchingRef'));
+      assert.ok(hookCode.includes('MAX_BACKOFF_MS') && hookCode.includes('clearTimeout') && hookCode.includes('fetchingRef') && hookCode.includes('subscribeCashierStream'));
       assert.ok(bannerCode.includes('View &amp; Accept Table Orders'));
     });
   });
@@ -2624,24 +2625,24 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(custAdminCode.includes('setSelectedCustomer(updRes?.data || updRes);'));
     });
 
-    it('Customers table provides WhatsApp icon action and editable near-streak templates', () => {
+    it('Customers table provides WhatsApp icon action and simplified templates modal with sample preview', () => {
       const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
       const custAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
       const waAdminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/WhatsAppAutomationAdmin.jsx'), 'utf8');
 
       assert.ok(apiCode.includes('getWhatsAppQuickDraft') && apiCode.includes('openWhatsAppQuickMessage') && apiCode.includes('saveQuickTemplates'));
       assert.ok(custAdminCode.includes('WhatsAppIcon') && custAdminCode.includes('openWhatsAppQuickModal') && custAdminCode.includes('Open in WhatsApp'));
-      assert.ok(custAdminCode.includes('WhatsApp Templates') && custAdminCode.includes('Near-Streak Reminder'));
+      assert.ok(custAdminCode.includes('WhatsApp Templates') && custAdminCode.includes('Reward Reminder') && custAdminCode.includes('General Message') && custAdminCode.includes('Available variables') && custAdminCode.includes('interpolateQuickWhatsAppPreview'));
       assert.ok(waAdminCode.includes('Quick Click-to-WhatsApp Message Templates') && waAdminCode.includes('Save Quick Templates'));
     });
 
-    it('validates bill-specific Group Loyalty OTP form helpers and CheckoutModal/ReceiptModal/PublicPage wiring', async () => {
+    it('validates QR-only Group Loyalty form helpers and simplified CheckoutModal/ReceiptModal/PublicPage wiring (zero Bill OTP)', async () => {
       const mod = await import('../src/utils/groupCheckin.js');
-      const okRes = mod.validatePublicGroupClaimForm({ fullName: 'Ayaan', phone: '9876543210', privacyAcknowledged: true, otp: '000421', otpRequired: true });
+      const okRes = mod.validatePublicGroupClaimForm({ fullName: 'Ayaan', phone: '9876543210', privacyAcknowledged: true });
       assert.equal(okRes.valid, true);
-      const badRes = mod.validatePublicGroupClaimForm({ fullName: 'Ayaan', phone: '9876543210', privacyAcknowledged: true, otp: '12ab', otpRequired: true });
-      assert.equal(badRes.valid, false);
-      assert.ok(badRes.errors.otp);
+      const badPhone = mod.validatePublicGroupClaimForm({ fullName: 'Ayaan', phone: '123', privacyAcknowledged: true });
+      assert.equal(badPhone.valid, false);
+      assert.ok(badPhone.errors.phone);
       assert.equal(mod.formatOtpCountdown(new Date(100000 + 125000).toISOString(), 100000), '02:05');
       assert.equal(mod.formatOtpCountdown(new Date(99000).toISOString(), 100000), '00:00');
 
@@ -2657,14 +2658,14 @@ describe('Frontend POS & Administration Interface Tests', () => {
       const adminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/GroupCheckinAdminSection.jsx'), 'utf8');
       const pubCode = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicGroupCheckinPage.jsx'), 'utf8');
 
-      assert.ok(checkoutCode.includes('Generate Bill Group Loyalty OTP on Print Bill') && checkoutCode.includes('Total People in Group') && checkoutCode.includes('Additional Guest Slots:'));
+      assert.ok(!checkoutCode.includes('Bill Group Loyalty OTP') && checkoutCode.includes('Total People in Group') && checkoutCode.includes('Additional Guest Slots:'));
       assert.ok(checkoutCode.includes('hasPrimaryCustomer: Boolean(custState.selectedCustomer?.id)'));
       assert.ok(!checkoutCode.includes('customerState.customer'));
       assert.ok(posCode.includes('initialGroupSession={completedGroupSession}') && posCode.includes('initialGroupError={completedGroupError}'));
-      assert.ok(panelCode.includes('Bill Group Loyalty OTP') && panelCode.includes('activeJoinOtp') && panelCode.includes('Retry Generate Bill OTP'));
-      assert.ok(receiptCode.includes('JOIN GROUP LOYALTY ON THIS BILL') && receiptCode.includes('BILL OTP:'));
-      assert.ok(adminCode.includes('AUTOMATIC_APPROVAL') && adminCode.includes('MANUAL_APPROVAL') && adminCode.includes('Include Loyalty QR &amp; Bill OTP on Thermal Receipt'));
-      assert.ok(pubCode.includes('Bill OTP (6-digit code from cashier)') && pubCode.includes('config.otp_required'));
+      assert.ok(!panelCode.includes('Bill OTP') && !panelCode.includes('activeJoinOtp') && panelCode.includes('Rewards QR') && panelCode.includes('Retry Rewards QR'));
+      assert.ok(receiptCode.includes('SCAN &amp; EARN REWARDS') && receiptCode.includes('Valid for') && !receiptCode.includes('BILL OTP'));
+      assert.ok(adminCode.includes('AUTOMATIC_APPROVAL') && adminCode.includes('MANUAL_APPROVAL') && adminCode.includes('Include Rewards QR on Thermal Receipt') && !adminCode.includes('Bill OTP'));
+      assert.ok(!pubCode.includes('Bill OTP') && pubCode.includes('Claim Rewards') && pubCode.includes('Visit Progress'));
     });
   });
 });

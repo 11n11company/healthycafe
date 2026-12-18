@@ -772,7 +772,13 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     }
   });
 
-  it('9. Bill-specific Group Loyalty OTP enforces bill binding, headcount cap, brute-force lock, and variable time expiry', async () => {
+  it('9. QR-only Group Loyalty enforces bill binding, headcount cap, duplicate prevention, and variable time expiry without Bill OTP', async () => {
+    await apiRequest('/api/v1/group-checkins/settings', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { approvalMode: 'AUTOMATIC_APPROVAL', maxParticipantsPerInvoice: 5, guestStreakEligible: true }
+    });
+
     const otpInv1 = await createTestInvoice({ customerId: primaryCustId, grandTotal: '260.00', paymentStatus: 'PAID' });
     const otpInv2 = await createTestInvoice({ customerId: primaryCustId, grandTotal: '280.00', paymentStatus: 'PAID' });
     const otpInvExp = await createTestInvoice({ customerId: primaryCustId, grandTotal: '240.00', paymentStatus: 'PAID' });
@@ -780,178 +786,113 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     const s1Res = await apiRequest(`/api/v1/group-checkins/invoices/${otpInv1}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { guestsCount: 2, validityMinutes: 3, requireOtp: true }
+      body: { guestsCount: 2, validityMinutes: 3 }
     });
     assert.equal(s1Res.status, 201);
     const s1 = s1Res.body.data;
-    assert.equal(s1.otp_required, true);
-    assert.match(String(s1.join_otp), /^\d{6}$/);
-    assert.equal(Number(s1.otp_max_redemptions), 2);
-    assert.equal(Number(s1.otp_redemptions_count), 0);
+    assert.equal(s1.otp_required, undefined);
+    assert.equal(s1.join_otp, undefined);
     assert.equal(Number(s1.validity_minutes), 3);
 
-    // Public GET must indicate otp_required without exposing plaintext join_otp
     const pubCfgRes = await apiRequest(`/api/v1/public/group-checkins/${s1.public_token}`);
     assert.equal(pubCfgRes.status, 200);
-    assert.equal(pubCfgRes.body.data.otp_required, true);
+    assert.equal(pubCfgRes.body.data.otp_required, undefined);
     assert.equal(pubCfgRes.body.data.join_otp, undefined);
 
     const s2Res = await apiRequest(`/api/v1/group-checkins/invoices/${otpInv2}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { guestsCount: 1, validityMinutes: 2, requireOtp: true }
+      body: { guestsCount: 1, validityMinutes: 2 }
     });
     assert.equal(s2Res.status, 201);
     const s2 = s2Res.body.data;
+    assert.notEqual(s1.public_token, s2.public_token);
 
-    // Missing OTP must be rejected with BILL_OTP_REQUIRED
-    const missingOtpRes = await apiRequest(`/api/v1/public/group-checkins/${s1.public_token}/claims`, {
-      method: 'POST',
-      body: { fullName: 'Missing Otp Guest', phone: '9876591000', privacyAcknowledged: true, loyaltyConsent: true }
-    });
-    assert.equal(missingOtpRes.status, 400);
-    assert.equal(missingOtpRes.body.error?.code, 'BILL_OTP_REQUIRED');
-
-    // Cross-bill OTP must fail on s2 (when generated digits differ)
-    if (s1.join_otp !== s2.join_otp) {
-      const crossBillRes = await apiRequest(`/api/v1/public/group-checkins/${s2.public_token}/claims`, {
-        method: 'POST',
-        body: { fullName: 'Cross Bill', phone: '9876591009', otp: s1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
-      });
-      assert.equal(crossBillRes.status, 401);
-      assert.equal(crossBillRes.body.error?.code, 'INVALID_BILL_OTP');
-    }
-
-    // Wrong OTP attempt fails 401
-    const wrongOtp = s1.join_otp === '000000' ? '999999' : '000000';
-    const badOtpRes = await apiRequest(`/api/v1/public/group-checkins/${s1.public_token}/claims`, {
-      method: 'POST',
-      body: { fullName: 'Friend One', phone: '9876591001', otp: wrongOtp, privacyAcknowledged: true, loyaltyConsent: true }
-    });
-    assert.equal(badOtpRes.status, 401);
-    assert.equal(badOtpRes.body.error?.code, 'INVALID_BILL_OTP');
-
-    // Friend 1 submits with exact OTP -> consumes slot 1 of 2
+    // Friend 1 claims without Bill OTP -> consumes slot 1 of 2
     const c1Res = await apiRequest(`/api/v1/public/group-checkins/${s1.public_token}/claims`, {
       method: 'POST',
-      body: { fullName: 'Friend One', phone: '9876591001', otp: s1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+      body: { fullName: 'Friend One', phone: '9876591001', privacyAcknowledged: true, loyaltyConsent: true }
     });
     assert.equal(c1Res.status, 200);
     assert.equal(c1Res.body.data.accepted, true);
-    assert.equal((await pool.query(`SELECT otp_redemptions_count FROM invoice_group_checkin_sessions WHERE id = $1`, [s1.id])).rows[0].otp_redemptions_count, 1);
 
     // Duplicate claim with same phone returns neutral 200 without consuming slot 2
     const dupRes = await apiRequest(`/api/v1/public/group-checkins/${s1.public_token}/claims`, {
       method: 'POST',
-      body: { fullName: 'Friend One', phone: '9876591001', otp: s1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+      body: { fullName: 'Friend One', phone: '9876591001', privacyAcknowledged: true, loyaltyConsent: true }
     });
     assert.equal(dupRes.status, 200);
     assert.equal(dupRes.body.data.accepted, true);
-    assert.equal((await pool.query(`SELECT otp_redemptions_count FROM invoice_group_checkin_sessions WHERE id = $1`, [s1.id])).rows[0].otp_redemptions_count, 1);
+    const afterDupCnt = (await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM invoice_customer_participants
+       WHERE company_id = $1 AND invoice_id = $2 AND participant_role = 'GROUP_PARTICIPANT' AND approval_status = 'APPROVED'`,
+      [companyId, otpInv1]
+    )).rows[0].cnt;
+    assert.equal(afterDupCnt, 1);
 
-    // Friend 2 submits with exact OTP -> consumes slot 2 of 2 and immediately closes OTP session
+    // Friend 2 claims -> consumes slot 2 of 2 and immediately closes Bill QR session
     const c2Res = await apiRequest(`/api/v1/public/group-checkins/${s1.public_token}/claims`, {
       method: 'POST',
-      body: { fullName: 'Friend Two', phone: '9876591002', otp: s1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+      body: { fullName: 'Friend Two', phone: '9876591002', privacyAcknowledged: true, loyaltyConsent: true }
     });
     assert.equal(c2Res.status, 200);
 
     const closedRow = (await pool.query(
-      `SELECT status, otp_redemptions_count, otp_max_redemptions, otp_exhausted_at
-       FROM invoice_group_checkin_sessions WHERE id = $1`,
+      `SELECT status, closed_at FROM invoice_group_checkin_sessions WHERE id = $1`,
       [s1.id]
     )).rows[0];
     assert.equal(closedRow.status, 'CLOSED');
-    assert.equal(Number(closedRow.otp_redemptions_count), 2);
-    assert.ok(closedRow.otp_exhausted_at);
+    assert.ok(closedRow.closed_at);
 
     // 3rd person immediately blocked even though ~3 minutes remain on timer
     const c3Res = await apiRequest(`/api/v1/public/group-checkins/${s1.public_token}/claims`, {
       method: 'POST',
-      body: { fullName: 'Friend Three', phone: '9876591003', otp: s1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+      body: { fullName: 'Friend Three', phone: '9876591003', privacyAcknowledged: true, loyaltyConsent: true }
     });
-    assert.equal(c3Res.status, 409);
-    assert.equal(c3Res.body.error?.code, 'OTP_LIMIT_REACHED');
+    assert.ok([403, 409, 410].includes(c3Res.status));
 
     const pubExhausted = await apiRequest(`/api/v1/public/group-checkins/${s1.public_token}`);
     assert.equal(pubExhausted.status, 200);
     assert.equal(pubExhausted.body.data.available, false);
-    assert.equal(pubExhausted.body.data.reason_code, 'OTP_LIMIT_REACHED');
 
-    // Variable timer expiration rejects expired OTP with 410
+    // Variable timer expiration rejects expired Bill QR with 410
     const sExpRes = await apiRequest(`/api/v1/group-checkins/invoices/${otpInvExp}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { guestsCount: 2, validityMinutes: 1, requireOtp: true }
+      body: { guestsCount: 2, validityMinutes: 1 }
     });
     assert.equal(sExpRes.status, 201);
     const sExp = sExpRes.body.data;
     await pool.query(`UPDATE invoice_group_checkin_sessions SET expires_at = NOW() - INTERVAL '10 seconds' WHERE id = $1`, [sExp.id]);
     const expClaimRes = await apiRequest(`/api/v1/public/group-checkins/${sExp.public_token}/claims`, {
       method: 'POST',
-      body: { fullName: 'Late Friend', phone: '9876591004', otp: sExp.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+      body: { fullName: 'Late Friend', phone: '9876591004', privacyAcknowledged: true, loyaltyConsent: true }
     });
     assert.equal(expClaimRes.status, 410);
-
-    // Brute-force wrong OTP lock (resetting s2 counter cleanly first)
-    await pool.query(`UPDATE invoice_group_checkin_sessions SET otp_failed_attempts = 0, otp_locked_at = NULL WHERE id = $1`, [s2.id]);
-    const wrongOtp2 = s2.join_otp === '111111' ? '222222' : '111111';
-    for (let attempt = 1; attempt <= 4; attempt += 1) {
-      const failRes = await apiRequest(`/api/v1/public/group-checkins/${s2.public_token}/claims`, {
-        method: 'POST',
-        body: { fullName: `Brute ${attempt}`, phone: `987659101${attempt}`, otp: wrongOtp2, privacyAcknowledged: true, loyaltyConsent: true }
-      });
-      assert.equal(failRes.status, 401);
-    }
-    const fifthLockRes = await apiRequest(`/api/v1/public/group-checkins/${s2.public_token}/claims`, {
-      method: 'POST',
-      body: { fullName: 'Brute 5', phone: '9876591015', otp: wrongOtp2, privacyAcknowledged: true, loyaltyConsent: true }
-    });
-    assert.equal(fifthLockRes.status, 429);
-    const afterLockRes = await apiRequest(`/api/v1/public/group-checkins/${s2.public_token}/claims`, {
-      method: 'POST',
-      body: { fullName: 'Legit After Lock', phone: '9876591016', otp: s2.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
-    });
-    assert.equal(afterLockRes.status, 429);
-
-    // Migration 055 fail-closed rollback guard blocks rollback when historical OTP records exist
-    const down055 = fs.readFileSync(path.join(__dirname, '../../database/migrations/055_add_group_checkin_bill_otp.down.sql'), 'utf8')
-      .replace(/^\s*BEGIN;\s*/i, '').replace(/\s*COMMIT;\s*$/i, '');
-    const migClient = await pool.connect();
-    try {
-      await migClient.query('BEGIN');
-      await assert.rejects(() => migClient.query(down055), /Cannot roll back Migration 055/i);
-      await migClient.query('ROLLBACK');
-    } finally {
-      migClient.release();
-    }
   });
 
-  it('10. Headcount breakdown, anonymous invoices, invoice-wide rotation cap, brute-force persistence, manual sync, and pending review after OTP exhaustion', async () => {
-    // Ensure settings are max 3 (1 primary + 2 additional guests, or 3 guests on anonymous bill)
+  it('10. Headcount breakdown, anonymous invoices, invoice-wide rotation cap with public_token_hash, manual sync, and pending review after closure', async () => {
     await apiRequest('/api/v1/group-checkins/settings', {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${adminToken}` },
-      body: { maxParticipantsPerInvoice: 3, approvalMode: 'MANUAL_APPROVAL', includeOtpOnThermalReceipt: true }
+      body: { maxParticipantsPerInvoice: 3, approvalMode: 'MANUAL_APPROVAL', includeQrOnThermalReceipt: true }
     });
 
     const regInv = await createTestInvoice({ customerId: primaryCustId, grandTotal: '400.00', paymentStatus: 'PAID' });
     const anonInv = await createTestInvoice({ customerId: null, grandTotal: '400.00', paymentStatus: 'PAID' });
     const manInv = await createTestInvoice({ customerId: primaryCustId, grandTotal: '400.00', paymentStatus: 'PAID' });
 
-    // Exceeding configured max_participants_per_invoice is rejected on backend
     const overMaxRes = await apiRequest(`/api/v1/group-checkins/invoices/${regInv}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { totalGroupSize: 4, validityMinutes: 3, requireOtp: true }
+      body: { totalGroupSize: 4, validityMinutes: 3 }
     });
     assert.equal(overMaxRes.status, 400);
 
-    // Anonymous bill: 3 total people => 0 primary + 3 additional guest slots
     const anonSessRes = await apiRequest(`/api/v1/group-checkins/invoices/${anonInv}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { totalGroupSize: 3, validityMinutes: 3, requireOtp: true }
+      body: { totalGroupSize: 3, validityMinutes: 3 }
     });
     assert.equal(anonSessRes.status, 201);
     const anonDet = await apiRequest(`/api/v1/group-checkins/invoices/${anonInv}`, {
@@ -961,62 +902,51 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     assert.equal(anonDet.body.data.capacity.additional_guest_slots_total, 3);
     assert.equal(anonDet.body.data.capacity.remaining_guest_slots, 3);
 
-    // Registered primary bill: 3 total people => 1 primary + 2 additional guest slots
     const regSessRes = await apiRequest(`/api/v1/group-checkins/invoices/${regInv}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { totalGroupSize: 3, validityMinutes: 3, requireOtp: true }
+      body: { totalGroupSize: 3, validityMinutes: 3 }
     });
     assert.equal(regSessRes.status, 201);
     const regSess1 = regSessRes.body.data;
-    assert.equal(regSess1.otp_max_redemptions, 2);
+    const regDet1 = await apiRequest(`/api/v1/group-checkins/invoices/${regInv}`, {
+      headers: { Authorization: `Bearer ${cashierToken}` }
+    });
+    assert.equal(regDet1.body.data.capacity.additional_guest_slots_total, 2);
 
-    // Guest 1 claims slot 1 of 2 (remains PENDING)
+    const hashRow = (await pool.query(
+      `SELECT public_token_hash FROM invoice_group_checkin_sessions WHERE id = $1`,
+      [regSess1.id]
+    )).rows[0];
+    assert.equal(hashRow.public_token_hash, crypto.createHash('sha256').update(regSess1.public_token).digest('hex'));
+
     const g1Claim = await apiRequest(`/api/v1/public/group-checkins/${regSess1.public_token}/claims`, {
       method: 'POST',
-      body: { fullName: 'Pending Guest One', phone: '9876592001', otp: regSess1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+      body: { fullName: 'Pending Guest One', phone: '9876592001', privacyAcknowledged: true, loyaltyConsent: true }
     });
     assert.equal(g1Claim.status, 200);
 
-    // Fail once on regSess1 so otp_failed_attempts = 1
-    const wrongOtp1 = regSess1.join_otp === '000001' ? '000002' : '000001';
-    assert.equal((await apiRequest(`/api/v1/public/group-checkins/${regSess1.public_token}/claims`, {
-      method: 'POST',
-      body: { fullName: 'Wrong Try', phone: '9876592009', otp: wrongOtp1, privacyAcknowledged: true, loyaltyConsent: true }
-    })).status, 401);
-
-    // Rotate OTP -> old token & old OTP immediately invalid, capacity capped at REMAINING 1 slot, failed attempts preserved!
     const rotRes = await apiRequest(`/api/v1/group-checkins/sessions/${regSess1.id}/rotate`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` }
     });
     assert.equal(rotRes.status, 200);
     const regSess2 = rotRes.body.data;
-    assert.equal(regSess2.otp_max_redemptions, 1);
-    assert.equal(regSess2.otp_failed_attempts, 1);
+    const regDet2 = await apiRequest(`/api/v1/group-checkins/invoices/${regInv}`, {
+      headers: { Authorization: `Bearer ${cashierToken}` }
+    });
+    assert.equal(regDet2.body.data.capacity.remaining_guest_slots, 1);
     assert.notEqual(regSess2.public_token, regSess1.public_token);
 
-    // Old token fails immediately
     const oldTokCfg = await apiRequest(`/api/v1/public/group-checkins/${regSess1.public_token}`);
     assert.equal(oldTokCfg.body.data.available, false);
 
-    // Old OTP fails on new token (when different)
-    if (regSess1.join_otp !== regSess2.join_otp) {
-      const oldOtpTry = await apiRequest(`/api/v1/public/group-checkins/${regSess2.public_token}/claims`, {
-        method: 'POST',
-        body: { fullName: 'Old OTP Guest', phone: '9876592002', otp: regSess1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
-      });
-      assert.equal(oldOtpTry.status, 401);
-    }
-
-    // Guest 2 claims last slot using rotated OTP -> exhausts & closes session!
     const g2Claim = await apiRequest(`/api/v1/public/group-checkins/${regSess2.public_token}/claims`, {
       method: 'POST',
-      body: { fullName: 'Pending Guest Two', phone: '9876592002', otp: regSess2.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+      body: { fullName: 'Pending Guest Two', phone: '9876592002', privacyAcknowledged: true, loyaltyConsent: true }
     });
     assert.equal(g2Claim.status, 200);
 
-    // Manual add blocked when remaining slots are held by pending claims
     const manualBlocked = await apiRequest(`/api/v1/group-checkins/invoices/${regInv}/participants`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
@@ -1024,13 +954,11 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     });
     assert.equal(manualBlocked.status, 409);
 
-    // Staff can STILL review & approve existing pending claims after OTP exhaustion!
     const regDetails = await apiRequest(`/api/v1/group-checkins/invoices/${regInv}`, {
       headers: { Authorization: `Bearer ${cashierToken}` }
     });
     assert.equal(regDetails.body.data.pending_claims.length, 2);
 
-    // Admin / Customer overview endpoint also exposes pending claims even after session auto-closed on final OTP use
     const adminSessionsRes = await apiRequest('/api/v1/group-checkins/admin/sessions', {
       headers: { Authorization: `Bearer ${adminToken}` }
     });
@@ -1051,18 +979,16 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       assert.equal(appRes.status, 200);
     }
 
-    // Approved GROUP_CHECKIN guests are searchable/filterable in Customers CRM
     const crmGroupRes = await apiRequest('/api/v1/customers?registrationSource=GROUP_CHECKIN', {
       headers: { Authorization: `Bearer ${adminToken}` }
     });
     assert.equal(crmGroupRes.status, 200);
     assert.ok((crmGroupRes.body.data.items || []).some((c) => c.registration_source === 'GROUP_CHECKIN'));
 
-    // Manual add filling last slot on open OTP session closes the OTP session automatically
     const manSess = (await apiRequest(`/api/v1/group-checkins/invoices/${manInv}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { totalGroupSize: 3, validityMinutes: 5, requireOtp: true }
+      body: { totalGroupSize: 3, validityMinutes: 5 }
     })).body.data;
     await apiRequest(`/api/v1/group-checkins/invoices/${manInv}/participants`, {
       method: 'POST',
@@ -1075,22 +1001,14 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       body: { fullName: 'Manual B', phone: '9876592012', loyaltyConsent: true }
     });
     const closedByManual = (await pool.query(
-      `SELECT status, otp_exhausted_at FROM invoice_group_checkin_sessions WHERE id = $1`,
+      `SELECT status, closed_at FROM invoice_group_checkin_sessions WHERE id = $1`,
       [manSess.id]
     )).rows[0];
     assert.equal(closedByManual.status, 'CLOSED');
-    assert.ok(closedByManual.otp_exhausted_at);
-
-    // Locked OTP session cannot be rotated
-    await pool.query(`UPDATE invoice_group_checkin_sessions SET otp_locked_at = clock_timestamp(), otp_failed_attempts = 5 WHERE id = $1`, [anonSessRes.body.data.id]);
-    const rotLockedRes = await apiRequest(`/api/v1/group-checkins/sessions/${anonSessRes.body.data.id}/rotate`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${cashierToken}` }
-    });
-    assert.equal(rotLockedRes.status, 429);
+    assert.ok(closedByManual.closed_at);
   });
 
-  it('11. Configurable AUTOMATIC_APPROVAL mode, non-verified phone & WhatsApp non-auto-optin, 5-way concurrent claim race, and Migration 056 rollback guard', async () => {
+  it('11. Configurable AUTOMATIC_APPROVAL mode, non-verified phone & WhatsApp non-auto-optin, 5-way concurrent claim race, and Migration 056 integrity', async () => {
     await apiRequest('/api/v1/group-checkins/settings', {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -1101,17 +1019,15 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     const autoSess = (await apiRequest(`/api/v1/group-checkins/invoices/${autoInv}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { totalGroupSize: 3, validityMinutes: 3, requireOtp: true }
+      body: { totalGroupSize: 3, validityMinutes: 3 }
     })).body.data;
     assert.equal(autoSess.approval_mode, 'AUTOMATIC_APPROVAL');
 
-    // Public submission with valid OTP automatically approves WITHOUT marking phone VERIFIED or enabling WhatsApp
     const autoClaimRes = await apiRequest(`/api/v1/public/group-checkins/${autoSess.public_token}/claims`, {
       method: 'POST',
       body: {
         fullName: 'Auto Guest Unverified',
         phone: '9876593001',
-        otp: autoSess.join_otp,
         privacyAcknowledged: true,
         loyaltyConsent: true,
         whatsappConsent: false
@@ -1137,30 +1053,12 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     )).rows[0];
     assert.equal(autoPart.approval_status, 'APPROVED');
 
-    // Migration 056 fail-closed guard when AUTOMATIC_APPROVAL settings/sessions exist
-    const down056 = fs.readFileSync(path.join(__dirname, '../../database/migrations/056_add_group_approval_mode_and_receipt_otp.down.sql'), 'utf8')
-      .replace(/^\s*BEGIN;\s*/i, '').replace(/\s*COMMIT;\s*$/i, '');
-    const m56Client = await pool.connect();
-    try {
-      await m56Client.query('BEGIN');
-      await assert.rejects(() => m56Client.query(down056), /Cannot roll back Migration 056/i);
-      await m56Client.query('ROLLBACK');
-    } finally {
-      m56Client.release();
-    }
-
-    // Switch back to MANUAL_APPROVAL and test 5 simultaneous distinct submissions against 2-slot OTP
-    await apiRequest('/api/v1/group-checkins/settings', {
-      method: 'PATCH',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: { approvalMode: 'MANUAL_APPROVAL', maxParticipantsPerInvoice: 3 }
-    });
-
+    // 5 simultaneous distinct submissions against 2-slot QR session -> strictly 2 wins, 3 rejected, session closed!
     const raceInv = await createTestInvoice({ customerId: primaryCustId, grandTotal: '500.00', paymentStatus: 'PAID' });
     const raceSess = (await apiRequest(`/api/v1/group-checkins/invoices/${raceInv}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { totalGroupSize: 3, validityMinutes: 3, requireOtp: true }
+      body: { totalGroupSize: 3, validityMinutes: 3 }
     })).body.data;
 
     const racePromises = [1, 2, 3, 4, 5].map((i) =>
@@ -1169,7 +1067,6 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
         body: {
           fullName: `Race Guest ${i}`,
           phone: `987659400${i}`,
-          otp: raceSess.join_otp,
           privacyAcknowledged: true,
           loyaltyConsent: true
         }
@@ -1177,24 +1074,23 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     );
     const raceResults = await Promise.all(racePromises);
     const successes = raceResults.filter((r) => r.status === 200);
-    const limitRejected = raceResults.filter((r) => r.status === 409 && r.body?.error?.code === 'OTP_LIMIT_REACHED');
+    const limitRejected = raceResults.filter((r) => [403, 409, 410].includes(r.status));
     assert.equal(successes.length, 2, `Expected exactly 2 concurrent wins, got ${successes.length}`);
     assert.equal(limitRejected.length, 3, `Expected 3 concurrent rejections, got ${limitRejected.length}`);
 
     const raceRow = (await pool.query(
-      `SELECT otp_redemptions_count, status, otp_exhausted_at FROM invoice_group_checkin_sessions WHERE id = $1`,
+      `SELECT status, closed_at FROM invoice_group_checkin_sessions WHERE id = $1`,
       [raceSess.id]
     )).rows[0];
-    assert.equal(raceRow.otp_redemptions_count, 2);
     assert.equal(raceRow.status, 'CLOSED');
-    assert.ok(raceRow.otp_exhausted_at);
+    assert.ok(raceRow.closed_at);
 
     // Concurrent duplicate-phone submissions consume only 1 slot
     const dupRaceInv = await createTestInvoice({ customerId: primaryCustId, grandTotal: '500.00', paymentStatus: 'PAID' });
     const dupRaceSess = (await apiRequest(`/api/v1/group-checkins/invoices/${dupRaceInv}/session`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cashierToken}` },
-      body: { totalGroupSize: 3, validityMinutes: 3, requireOtp: true }
+      body: { totalGroupSize: 3, validityMinutes: 3 }
     })).body.data;
     const dupResults = await Promise.all([1, 2, 3].map(() =>
       apiRequest(`/api/v1/public/group-checkins/${dupRaceSess.public_token}/claims`, {
@@ -1202,27 +1098,24 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
         body: {
           fullName: 'Same Phone Concurrent',
           phone: '9876594999',
-          otp: dupRaceSess.join_otp,
           privacyAcknowledged: true,
           loyaltyConsent: true
         }
       })
     ));
     assert.ok(dupResults.every((r) => r.status === 200));
-    const dupRow = (await pool.query(
-      `SELECT otp_redemptions_count, (SELECT COUNT(*)::int FROM invoice_group_checkin_claims WHERE session_id = $1) AS claim_cnt
-       FROM invoice_group_checkin_sessions WHERE id = $1`,
-      [dupRaceSess.id]
-    )).rows[0];
-    assert.equal(dupRow.otp_redemptions_count, 1);
-    assert.equal(dupRow.claim_cnt, 1);
+    const dupParts = (await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM invoice_customer_participants
+       WHERE company_id = $1 AND invoice_id = $2 AND participant_role = 'GROUP_PARTICIPANT'`,
+      [companyId, dupRaceInv]
+    )).rows[0].cnt;
+    assert.equal(dupParts, 1);
   });
 
-  it('12. Receipt print-job OTP encryption & KOT isolation, partial-payment completion, and post-settlement failure isolation', async () => {
+  it('12. Receipt print-job QR-only footer payload & KOT isolation, partial-payment completion, and post-settlement failure isolation', async () => {
     const printerService = require('../src/services/printer.service');
     const billingService = require('../src/services/billing.service');
 
-    // Provision COUNTER_RECEIPT printer + CASHIER_TABLET agent and KITCHEN_KOT printer + WAITER_TABLET agent
     const counterPrinter = await printerService.createPrinter(companyId, {
       printerCode: `CTR-F10-${Date.now().toString(36)}`,
       printerName: 'Counter Thermal F10',
@@ -1254,14 +1147,12 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       deviceType: 'WAITER_TABLET'
     });
 
-    // Ensure receipt inclusion is enabled
     await apiRequest('/api/v1/group-checkins/settings', {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${adminToken}` },
-      body: { maxParticipantsPerInvoice: 4, includeOtpOnThermalReceipt: true }
+      body: { maxParticipantsPerInvoice: 4, includeQrOnThermalReceipt: true }
     });
 
-    // Create minimal brand/category/tax/product so finalize triggers & invoice_items snapshots pass
     const bId = (await pool.query(`INSERT INTO brands (company_id, name, code) VALUES ($1, 'HC Brand', 'HCB') RETURNING id`, [companyId])).rows[0].id;
     const trId = (await pool.query(`INSERT INTO tax_rates (company_id, name, rate_percentage, cgst_rate, sgst_rate, igst_rate, is_active) VALUES ($1, 'GST 0', 0.00, 0.00, 0.00, 0.00, TRUE) RETURNING id`, [companyId])).rows[0].id;
     const catId = (await pool.query(`INSERT INTO categories (company_id, brand_id, name) VALUES ($1, $2, 'Beverages') RETURNING id`, [companyId, bId])).rows[0].id;
@@ -1290,7 +1181,6 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       );
     };
 
-    // Partial payment invoice: interim payment stays PARTIALLY_PAID & cannot open OTP session
     const partInv = await createTestInvoice({ customerId: primaryCustId, grandTotal: '400.00', paymentStatus: 'PENDING' });
     await attachInvoiceItem(partInv, '400.00');
     const midPay = await billingService.recordPartialPayment({
@@ -1303,7 +1193,6 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     assert.equal(midPay.payment_status, 'PARTIALLY_PAID');
     assert.equal(midPay.group_checkin_session, undefined);
 
-    // Completing payment transitions invoice to PAID, generates OTP post-commit, and enqueues receipt job
     const finalPay = await billingService.recordPartialPayment({
       companyId,
       userId: adminUserId,
@@ -1312,21 +1201,20 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       idempotencyKey: `partial-done-${partInv}`
     });
     assert.equal(finalPay.payment_status, 'PAID');
-    assert.ok(finalPay.group_checkin_session?.join_otp);
+    assert.ok(finalPay.group_checkin_session?.public_token);
+    assert.equal(finalPay.group_checkin_session?.join_otp, undefined);
     assert.ok(finalPay.receipt_print_job_id);
 
-    const plainOtp = finalPay.group_checkin_session.join_otp;
-
-    // Database payload at rest must NOT contain plaintext OTP!
     const storedJobRow = (await pool.query(
-      `SELECT payload, payload::text AS raw_text FROM print_jobs WHERE id = $1`,
+      `SELECT payload FROM print_jobs WHERE id = $1`,
       [finalPay.receipt_print_job_id]
     )).rows[0];
-    assert.ok(!storedJobRow.raw_text.includes(plainOtp), 'Plaintext OTP must never be stored in print_jobs.payload');
-    assert.ok(storedJobRow.payload.groupCheckin?.otpEncrypted);
+    assert.equal(storedJobRow.payload.groupCheckin?.otpEncrypted, undefined);
+    assert.equal(storedJobRow.payload.groupCheckin?.joinOtp, undefined);
+    assert.equal(storedJobRow.payload.groupCheckin?.otpRequired, undefined);
     assert.ok(storedJobRow.payload.groupCheckin?.checkinUrl.includes('/check-in/'));
+    assert.equal(Number(storedJobRow.payload.groupCheckin?.validityMinutes), 3);
 
-    // Also enqueue a KOT job -> waiter agent must never see RECEIPT/OTP jobs
     const kotJobId = crypto.randomUUID();
     await pool.query(
       `INSERT INTO print_jobs (id, company_id, invoice_id, printer_id, payload, job_type, status, attempts_count)
@@ -1341,7 +1229,6 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     });
     assert.ok(waiterClaimed.every((j) => j.job_type !== 'RECEIPT' && !j.payload?.groupCheckin));
 
-    // Counter receipt agent receives transient decrypted joinOtp and checkinUrl
     const counterClaimed = await printerService.claimNextPrintJobs({
       companyId,
       agentId: cashierAgent.agent.id,
@@ -1351,24 +1238,21 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     });
     const claimedReceipt = counterClaimed.find((j) => j.id === finalPay.receipt_print_job_id);
     assert.ok(claimedReceipt);
-    assert.equal(claimedReceipt.payload.groupCheckin.joinOtp, plainOtp);
+    assert.equal(claimedReceipt.payload.groupCheckin.joinOtp, undefined);
     assert.equal(claimedReceipt.payload.groupCheckin.otpEncrypted, undefined);
+    assert.ok(claimedReceipt.payload.groupCheckin.checkinUrl.includes('/check-in/'));
 
-    // Completing print job scrubs otpEncrypted from database
     await printerService.completePrintJob({
       companyId,
       agentId: cashierAgent.agent.id,
       jobId: claimedReceipt.id,
       claimToken: claimedReceipt.claimToken
     });
-    const scrubbedRow = (await pool.query(`SELECT payload FROM print_jobs WHERE id = $1`, [claimedReceipt.id])).rows[0];
-    assert.equal(scrubbedRow.payload.groupCheckin?.otpEncrypted, undefined);
 
-    // Disabled receipt OTP inclusion omits groupCheckin from new receipt print jobs
     await apiRequest('/api/v1/group-checkins/settings', {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${adminToken}` },
-      body: { includeOtpOnThermalReceipt: false }
+      body: { includeQrOnThermalReceipt: false }
     });
     const omittedJob = await printerService.enqueueReceiptPrintJob(pool, {
       companyId,
@@ -1380,22 +1264,21 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     const omittedRow = (await pool.query(`SELECT payload FROM print_jobs WHERE id = $1`, [omittedJob.printJobId])).rows[0];
     assert.equal(omittedRow.payload.groupCheckin, undefined);
 
-    // Failed post-commit OTP generation (e.g. totalGroupSize above max 4 -> 99) never rolls back paid settlement
-    const failOtpInv = await createTestInvoice({ customerId: primaryCustId, grandTotal: '300.00', paymentStatus: 'PENDING' });
-    await attachInvoiceItem(failOtpInv, '300.00');
-    const paidWithOtpErr = await billingService.checkoutInvoice(
+    const failQrInv = await createTestInvoice({ customerId: primaryCustId, grandTotal: '300.00', paymentStatus: 'PENDING' });
+    await attachInvoiceItem(failQrInv, '300.00');
+    const paidWithQrErr = await billingService.checkoutInvoice(
       companyId,
       adminUserId,
-      failOtpInv,
+      failQrInv,
       {
         tenders: [{ paymentMethod: 'CASH', amount: 300, tenderedAmount: 300 }],
         customerId: primaryCustId,
         groupCheckin: { enabled: true, totalGroupSize: 99, validityMinutes: 2 }
       },
-      `fail-otp-safe-${failOtpInv}`
+      `fail-qr-safe-${failQrInv}`
     );
-    assert.equal(paidWithOtpErr.payment_status, 'PAID');
-    assert.ok(paidWithOtpErr.group_checkin_error);
-    assert.equal(paidWithOtpErr.group_checkin_session, undefined);
+    assert.equal(paidWithQrErr.payment_status, 'PAID');
+    assert.ok(paidWithQrErr.group_checkin_error);
+    assert.equal(paidWithQrErr.group_checkin_session, undefined);
   });
 });

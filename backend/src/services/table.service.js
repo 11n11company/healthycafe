@@ -11,6 +11,7 @@ const { recordAuditEvent, recordAuditEventTx } = require('./audit.service');
 const { dispatchKotToKitchenPrinters, dispatchCancellationKot } = require('./kot.service');
 const { normalizeRole } = require('../middleware/authorize');
 const { DEFAULT_BUSINESS_NAME, DEFAULT_KOT_HEADER } = require('../config/branding');
+const { publishCashierEvent, publishCustomerOrderEvent } = require('./realtime-events.service');
 
 class TableError extends Error {
   constructor(message, code = 'TABLE_ERROR', statusCode = 400) {
@@ -286,7 +287,15 @@ async function openTableSession(companyId, tableId, waiterId, options = {}, clie
       newValues: { tableId, tableNumber: table.table_number, guestCount }
     }, dbClient);
 
-    if (shouldCommit) await dbClient.query('COMMIT');
+    if (shouldCommit) {
+      await dbClient.query('COMMIT');
+      publishCashierEvent(companyId, {
+        type: 'TABLE_UPDATED',
+        tableId: session.table_id,
+        tableSessionId: session.id,
+        status: session.status
+      });
+    }
 
     return {
       sessionId: session.id,
@@ -551,7 +560,15 @@ async function addOrUpdateTableItems(companyId, sessionId, userId, items, client
 
     const updatedItems = await getSessionItems(companyId, sessionId, dbClient);
 
-    if (shouldCommit) await dbClient.query('COMMIT');
+    if (shouldCommit) {
+      await dbClient.query('COMMIT');
+      publishCashierEvent(companyId, {
+        type: 'TABLE_UPDATED',
+        tableId: session.table_id,
+        tableSessionId: sessionId,
+        status: newStatus
+      });
+    }
 
     return {
       sessionId,
@@ -622,6 +639,13 @@ async function removeTableItem(companyId, sessionId, itemId, userId, dbPool = po
     `UPDATE table_sessions SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
     [newStatus, sessionId]
   );
+
+  publishCashierEvent(companyId, {
+    type: 'TABLE_UPDATED',
+    tableId: item.table_id,
+    tableSessionId: sessionId,
+    status: newStatus
+  });
 
   return { success: true, removedItemId: itemId, newStatus };
 }
@@ -890,7 +914,14 @@ async function sendKotForTableSession(companyId, sessionId, waiterId, idempotenc
       newValues: { tableId: session.table_id, sessionId, kotNumber, batchNumber, isAdditional, itemsCount: itemsToDispatch.length }
     }, dbClient);
 
-    if (shouldCommit) await dbClient.query('COMMIT');
+    if (shouldCommit) {
+      await dbClient.query('COMMIT');
+      publishCashierEvent(companyId, {
+        type: 'TABLE_UPDATED',
+        tableId: session.table_id,
+        tableSessionId: sessionId
+      });
+    }
 
     return responsePayload;
   } catch (err) {
@@ -941,6 +972,13 @@ async function requestBillForTable(companyId, sessionId, waiterId, dbPool = pool
     newValues: { tableNumber: session.table_number }
   }, dbPool);
 
+  publishCashierEvent(companyId, {
+    type: 'TABLE_UPDATED',
+    tableId: session.table_id,
+    tableSessionId: sessionId,
+    status: 'BILL_REQUESTED'
+  });
+
   return {
     success: true,
     sessionId,
@@ -957,13 +995,20 @@ async function reopenTableOrder(companyId, sessionId, userId, dbPool = pool) {
     `UPDATE table_sessions
      SET status = 'OCCUPIED', updated_at = CURRENT_TIMESTAMP
      WHERE id = $1 AND company_id = $2 AND closed_at IS NULL
-     RETURNING id, status`,
+     RETURNING id, table_id, status`,
     [sessionId, companyId]
   );
 
   if (res.rows.length === 0) {
     throw new TableError('Active table session not found.', 'SESSION_NOT_FOUND', 404);
   }
+
+  publishCashierEvent(companyId, {
+    type: 'TABLE_UPDATED',
+    tableId: res.rows[0].table_id,
+    tableSessionId: sessionId,
+    status: 'OCCUPIED'
+  });
 
   return { success: true, sessionId, status: 'OCCUPIED' };
 }
@@ -1081,7 +1126,7 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
     );
 
     const { markQrOrdersBilledForSessionTx } = require('./qr-ordering.service');
-    await markQrOrdersBilledForSessionTx(client, {
+    const billingQrResult = await markQrOrdersBilledForSessionTx(client, {
       companyId,
       sessionId,
       invoiceId: settledInvoice.id,
@@ -1104,6 +1149,35 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
     });
 
     await client.query('COMMIT');
+
+    publishCashierEvent(companyId, {
+      type: 'TABLE_SETTLED',
+      tableId: session.table_id,
+      tableSessionId: sessionId,
+      status: 'AVAILABLE',
+      invoiceId: settledInvoice.id
+    });
+
+    for (const osId of billingQrResult?.closedOrderingSessionIds || []) {
+      publishCustomerOrderEvent({
+        orderingSessionId: osId,
+        type: 'TABLE_SESSION_CLOSED',
+        tableId: session.table_id,
+        tableSessionId: sessionId,
+        status: 'BILLED',
+        sessionClosed: true
+      });
+    }
+    for (const trackingToken of billingQrResult?.trackingTokens || []) {
+      publishCustomerOrderEvent({
+        trackingToken,
+        type: 'TABLE_SESSION_CLOSED',
+        tableId: session.table_id,
+        tableSessionId: sessionId,
+        status: 'BILLED',
+        sessionClosed: true
+      });
+    }
 
     // Post-commit receipt & Group Bill QR/OTP dispatch (never rolls back committed financial checkout)
     if (txRes.isSettled) {
@@ -1219,12 +1293,24 @@ async function releaseEmptyTableSession(companyId, userId, sessionId, dbPool = p
   }
 
   const { invalidatePendingQrOrdersForTableTx } = require('./qr-ordering.service');
-  await invalidatePendingQrOrdersForTableTx(dbPool, {
+  const expiredInfo = await invalidatePendingQrOrdersForTableTx(dbPool, {
     companyId,
     tableId: session.table_id,
     userId,
     reason: 'Empty table session released'
   });
+
+  const releasedOsRes = await dbPool.query(
+    `UPDATE qr_table_ordering_sessions
+     SET status = 'CLOSED',
+         closed_reason = 'RELEASED',
+         closed_at = CURRENT_TIMESTAMP,
+         draft_cart_json = '[]'::jsonb,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE company_id = $1 AND table_session_id = $2 AND status = 'ACTIVE'
+     RETURNING id`,
+    [companyId, sessionId]
+  );
 
   await recordAuditEvent({
     companyId,
@@ -1234,6 +1320,33 @@ async function releaseEmptyTableSession(companyId, userId, sessionId, dbPool = p
     entityId: sessionId,
     newValues: { tableNumber: session.table_number, reason: 'Released with no order items' }
   }, dbPool);
+
+  publishCashierEvent(companyId, {
+    type: 'TABLE_RELEASED',
+    tableId: session.table_id,
+    tableSessionId: sessionId,
+    status: 'AVAILABLE'
+  });
+  for (const osId of releasedOsRes.rows.map((r) => r.id)) {
+    publishCustomerOrderEvent({
+      orderingSessionId: osId,
+      type: 'TABLE_SESSION_CLOSED',
+      tableId: session.table_id,
+      tableSessionId: sessionId,
+      status: 'CANCELLED',
+      sessionClosed: true
+    });
+  }
+  for (const trackingToken of expiredInfo?.trackingTokens || []) {
+    publishCustomerOrderEvent({
+      trackingToken,
+      type: 'TABLE_SESSION_CLOSED',
+      tableId: session.table_id,
+      tableSessionId: sessionId,
+      status: 'EXPIRED',
+      sessionClosed: true
+    });
+  }
 
   return { sessionId, tableNumber: session.table_number, released: true };
 }
@@ -1549,6 +1662,8 @@ async function cancelDineInOrder(companyId, userId, userRole, sessionId, { reaso
     });
 
     const nextStatus = isFullCancel ? 'CANCELLED' : session.status;
+    let cancelOrderingSessionIds = [];
+    let cancelTrackingTokens = [];
     if (isFullCancel) {
       await client.query(
         `UPDATE table_sessions
@@ -1558,13 +1673,46 @@ async function cancelDineInOrder(companyId, userId, userRole, sessionId, { reaso
          WHERE id = $1`,
         [sessionId]
       );
+      const cancelledQrRes = await client.query(
+        `UPDATE qr_customer_orders
+         SET status = 'CANCELLED',
+             cancelled_at = CURRENT_TIMESTAMP,
+             rejection_reason = COALESCE(rejection_reason, 'Dine-in order cancelled'),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE company_id = $1 AND table_session_id = $2
+           AND status IN ('ACCEPTED', 'PREPARING', 'SERVED')
+         RETURNING id, customer_ordering_session_id, tracking_token`,
+        [companyId, sessionId]
+      );
       const { invalidatePendingQrOrdersForTableTx } = require('./qr-ordering.service');
-      await invalidatePendingQrOrdersForTableTx(client, {
+      const expRes = await invalidatePendingQrOrdersForTableTx(client, {
         companyId,
         tableId: session.table_id,
         userId,
         reason: 'Dine-in order cancelled'
       });
+      const osClosedRes = await client.query(
+        `UPDATE qr_table_ordering_sessions
+         SET status = 'CLOSED',
+             closed_reason = 'CANCELLED',
+             closed_at = CURRENT_TIMESTAMP,
+             draft_cart_json = '[]'::jsonb,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE company_id = $1
+           AND status = 'ACTIVE'
+           AND (table_session_id = $2 OR id = ANY($3::uuid[]))
+         RETURNING id`,
+        [
+          companyId,
+          sessionId,
+          [...new Set(cancelledQrRes.rows.map((r) => r.customer_ordering_session_id).filter(Boolean))]
+        ]
+      );
+      cancelOrderingSessionIds = osClosedRes.rows.map((r) => r.id);
+      cancelTrackingTokens = [...new Set([
+        ...cancelledQrRes.rows.map((r) => r.tracking_token).filter(Boolean),
+        ...(expRes?.trackingTokens || [])
+      ])];
     }
 
     await client.query(
@@ -1614,6 +1762,36 @@ async function cancelDineInOrder(companyId, userId, userRole, sessionId, { reaso
     }
 
     await client.query('COMMIT');
+
+    publishCashierEvent(companyId, {
+      type: 'TABLE_UPDATED',
+      tableId: session.table_id,
+      tableSessionId: sessionId,
+      status: nextStatus
+    });
+    if (isFullCancel) {
+      for (const osId of cancelOrderingSessionIds) {
+        publishCustomerOrderEvent({
+          orderingSessionId: osId,
+          type: 'TABLE_SESSION_CLOSED',
+          tableId: session.table_id,
+          tableSessionId: sessionId,
+          status: 'CANCELLED',
+          sessionClosed: true
+        });
+      }
+      for (const trackingToken of cancelTrackingTokens) {
+        publishCustomerOrderEvent({
+          trackingToken,
+          type: 'TABLE_SESSION_CLOSED',
+          tableId: session.table_id,
+          tableSessionId: sessionId,
+          status: 'CANCELLED',
+          sessionClosed: true
+        });
+      }
+    }
+
     return responsePayload;
   } catch (err) {
     await client.query('ROLLBACK');

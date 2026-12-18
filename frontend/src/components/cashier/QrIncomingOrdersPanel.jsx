@@ -41,10 +41,12 @@ export function QrIncomingOrdersPanel({ onOrderAccepted = null, onSelectTableByI
     try {
       await api.qrOrdering.acceptOrder(order.id);
       setBannerAlert('');
-      await fetchOrders();
-      if (onOrderAccepted) onOrderAccepted(order.table_id);
+      await Promise.all([
+        fetchOrders(),
+        onOrderAccepted ? onOrderAccepted(order.table_id) : Promise.resolve()
+      ]);
     } catch (err) {
-      setError(err?.message || 'Failed to accept QR order.');
+      setError(err?.message || 'Failed to accept order.');
     } finally {
       setBusyOrderId(null);
     }
@@ -102,7 +104,7 @@ export function QrIncomingOrdersPanel({ onOrderAccepted = null, onSelectTableByI
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Bell size={18} color={pendingCount > 0 ? '#D97706' : '#475569'} />
-          <strong style={{ fontSize: '14px' }}>Incoming Table QR Orders</strong>
+          <strong style={{ fontSize: '14px' }}>Incoming Orders</strong>
           <span style={{
             padding: '2px 8px',
             borderRadius: '999px',
@@ -121,9 +123,9 @@ export function QrIncomingOrdersPanel({ onOrderAccepted = null, onSelectTableByI
             onChange={(e) => setStatusFilter(e.target.value)}
             style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }}
           >
-            <option value="ACTIVE">Active (Pending / In Progress)</option>
+            <option value="ACTIVE">Active Orders</option>
             <option value="PENDING">Pending Only</option>
-            <option value="ALL">Recent All</option>
+            <option value="ALL">All Recent</option>
           </select>
 
           <button
@@ -178,8 +180,8 @@ export function QrIncomingOrdersPanel({ onOrderAccepted = null, onSelectTableByI
       )}
 
       {orders.length === 0 ? (
-        <div style={{ marginTop: '10px', fontSize: '12px', color: '#64748B' }}>
-          No QR customer orders in this view.
+        <div style={{ marginTop: '6px', fontSize: '12px', color: '#64748B' }}>
+          No active orders.
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '10px', marginTop: '10px' }}>
@@ -217,7 +219,7 @@ export function QrIncomingOrdersPanel({ onOrderAccepted = null, onSelectTableByI
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', fontWeight: 700, marginBottom: '8px' }}>
-                <span>Est. Total</span>
+                <span>Total</span>
                 <span>{formatMenuPrice(order.estimated_total)}</span>
               </div>
 
@@ -281,7 +283,7 @@ export function QrIncomingOrdersPanel({ onOrderAccepted = null, onSelectTableByI
                       onClick={() => onSelectTableById(order.table_id)}
                       style={{ padding: '5px 8px', backgroundColor: '#0F172A', color: '#FFF', border: 'none', borderRadius: '6px', fontSize: '12px', cursor: 'pointer' }}
                     >
-                      Open Table Bill
+                      Open Bill
                     </button>
                   )}
                   {['ACCEPTED', 'PREPARING', 'SERVED'].includes(order.status) && canCancel && (

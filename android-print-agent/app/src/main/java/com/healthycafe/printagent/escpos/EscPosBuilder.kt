@@ -406,22 +406,17 @@ class EscPosBuilder(
         alignCenter()
         line("Thank you for visiting! Have a wonderful day.")
 
-        // Optional Group Loyalty QR & Bill OTP footer (Counters/Receipts ONLY, never KOTs)
+        // Optional Dynamic Bill Loyalty QR footer (Counters/Receipts ONLY, never KOTs)
         val groupBlock = payload.groupCheckin
         if (groupBlock != null && !groupBlock.checkinUrl.isNullOrBlank()) {
+            val mins = groupBlock.validityMinutes ?: 5
             line("")
             divider('-')
-            bold(true).line("JOIN GROUP LOYALTY ON THIS BILL").bold(false)
-            if (!groupBlock.joinOtp.isNullOrBlank()) {
-                bold(true).doubleSize(true)
-                line("OTP: ${groupBlock.joinOtp}")
-                doubleSize(false).bold(false)
-            }
-            if (groupBlock.additionalGuestSlots != null) {
-                line("Guest Slots: ${groupBlock.additionalGuestSlots} | Valid: ${groupBlock.validityMinutes ?: 15} min")
-            }
+            alignCenter()
+            bold(true).line("SCAN & EARN REWARDS").bold(false)
             writeQrCode(groupBlock.checkinUrl)
-            line("Scan QR to join loyalty for this bill")
+            bold(true).line("Valid for $mins ${if (mins == 1) "minute" else "minutes"}").bold(false)
+            alignLeft()
             divider('-')
         }
 

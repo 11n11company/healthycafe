@@ -52,7 +52,7 @@ function createPublicGroupCheckinRouter(dependencies = {}) {
     next();
   });
 
-  router.get('/:token', async (req, res, next) => {
+  router.get('/:token', publicLimiter, async (req, res, next) => {
     try {
       const data = await getPublicGroupCheckinConfig(req.params.token, dbPool);
       return res.status(200).json({
@@ -65,7 +65,7 @@ function createPublicGroupCheckinRouter(dependencies = {}) {
     }
   });
 
-  router.get('/:token/session-summary', async (req, res, next) => {
+  router.get('/:token/session-summary', publicLimiter, async (req, res, next) => {
     try {
       const cookies = parseCookieHeader(req.headers.cookie || '');
       const data = await getBillQrAuthenticatedSessionSummary(

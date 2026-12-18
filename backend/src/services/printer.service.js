@@ -613,13 +613,12 @@ async function claimNextPrintJobs({ companyId, agentId, agentDeviceType = 'CASHI
     const printerMap = new Map(printerRes.rows.map(p => [p.id, p]));
 
     const jobsWithPrinters = [];
-    const { decryptEphemeralReceiptOtp } = require('./group-checkin.service');
 
     for (const job of claimedRows) {
       const printer = printerMap.get(job.printer_id) || null;
       let cleanPayload = job.payload && typeof job.payload === 'object' ? { ...job.payload } : job.payload;
 
-      // Decrypt ephemeral receipt OTP ONLY for active COUNTER_RECEIPT jobs (never KOT / WAITER_TABLET)
+      // Strip or validate Bill Loyalty QR ONLY for active COUNTER_RECEIPT jobs (never KOT / WAITER_TABLET)
       if (cleanPayload && cleanPayload.groupCheckin) {
         if (isWaiter || job.job_type !== 'RECEIPT' || printer?.printer_role !== 'COUNTER_RECEIPT') {
           const { groupCheckin: _removed, ...rest } = cleanPayload;
@@ -629,7 +628,7 @@ async function claimNextPrintJobs({ companyId, agentId, agentDeviceType = 'CASHI
           let sessionStillActive = true;
           if (gc.sessionId) {
             const sRes = await client.query(
-              `SELECT status, otp_required, otp_exhausted_at, otp_locked_at,
+              `SELECT status,
                       (expires_at <= clock_timestamp()) AS is_expired
                FROM invoice_group_checkin_sessions
                WHERE id = $1 AND company_id = $2
@@ -640,8 +639,6 @@ async function claimNextPrintJobs({ companyId, agentId, agentDeviceType = 'CASHI
             sessionStillActive = Boolean(
               sRow &&
               sRow.status === 'OPEN' &&
-              !sRow.otp_exhausted_at &&
-              !sRow.otp_locked_at &&
               !sRow.is_expired
             );
           }
@@ -649,11 +646,9 @@ async function claimNextPrintJobs({ companyId, agentId, agentDeviceType = 'CASHI
             const { groupCheckin: _expired, ...rest } = cleanPayload;
             cleanPayload = rest;
           } else {
-            const plainOtp = gc.otpEncrypted ? decryptEphemeralReceiptOtp(gc.otpEncrypted) : null;
             delete gc.otpEncrypted;
-            if (plainOtp) {
-              gc.joinOtp = plainOtp;
-            }
+            delete gc.joinOtp;
+            delete gc.otpRequired;
             cleanPayload.groupCheckin = gc;
           }
         }
@@ -1212,7 +1207,7 @@ async function enqueueReceiptPrintJob(dbClientOrPool, { companyId, invoiceId, us
     footer: "Thank you for visiting! Have a wonderful day."
   };
 
-  // Conditionally attach Group Loyalty QR & encrypted OTP ONLY to COUNTER_RECEIPT payloads (never KOT)
+  // Conditionally attach dynamic Bill Loyalty QR ONLY to COUNTER_RECEIPT payloads (never KOT)
   try {
     const gcSettingsRes = await db.query(
       `SELECT group_checkin_enabled, include_otp_on_thermal_receipt
@@ -1229,14 +1224,10 @@ async function enqueueReceiptPrintJob(dbClientOrPool, { companyId, invoiceId, us
       let activeSession = ephemeralGroupSession;
       if (!activeSession) {
         const sessRowRes = await db.query(
-          `SELECT id, public_token, otp_required, otp_max_redemptions, otp_redemptions_count,
-                  max_additional_guests_snapshot, max_participants_snapshot, validity_minutes_snapshot,
-                  expires_at
+          `SELECT id, public_token, validity_minutes_snapshot, expires_at
            FROM invoice_group_checkin_sessions
            WHERE company_id = $1 AND invoice_id = $2
              AND status = 'OPEN'
-             AND otp_exhausted_at IS NULL
-             AND otp_locked_at IS NULL
              AND expires_at > clock_timestamp()
            ORDER BY created_at DESC
            LIMIT 1`,
@@ -1247,17 +1238,11 @@ async function enqueueReceiptPrintJob(dbClientOrPool, { companyId, invoiceId, us
 
       if (activeSession && activeSession.public_token) {
         const { resolvePublicFrontendOrigin } = require('./customer-registration-qr.service');
-        const { encryptEphemeralReceiptOtp } = require('./group-checkin.service');
         const origin = resolvePublicFrontendOrigin();
         const checkinUrl = activeSession.checkin_url || `${origin}/check-in/${encodeURIComponent(activeSession.public_token)}`;
-        const rawOtp = activeSession.join_otp || activeSession.joinOtp || null;
         receiptPayload.groupCheckin = {
           sessionId: activeSession.id,
           checkinUrl,
-          otpRequired: Boolean(activeSession.otp_required),
-          otpEncrypted: rawOtp ? encryptEphemeralReceiptOtp(rawOtp) : null,
-          additionalGuestSlots: activeSession.otp_max_redemptions ?? activeSession.max_additional_guests ?? activeSession.max_additional_guests_snapshot ?? null,
-          totalGroupSize: Number(activeSession.max_participants || activeSession.max_participants_snapshot || 2),
           validityMinutes: Number(activeSession.validity_minutes || activeSession.validity_minutes_snapshot || 5),
           expiresAt: activeSession.expires_at || null
         };

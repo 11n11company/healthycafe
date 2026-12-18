@@ -145,9 +145,9 @@ export function CheckoutModal({
   const [kotError, setKotError] = useState(null);
   const [kotQueuedNotice, setKotQueuedNotice] = useState(null);
 
-  // Bill-specific Group Loyalty OTP options
+  // Bill-specific Rewards QR options
   const [groupSettings, setGroupSettings] = useState(null);
-  const [groupOtpEnabled, setGroupOtpEnabled] = useState(false);
+  const [groupQrEnabled, setGroupQrEnabled] = useState(false);
   const [groupTotalSize, setGroupTotalSize] = useState(3);
   const [groupValidityMinutes, setGroupValidityMinutes] = useState(5);
   const [customerLoyaltySummary, setCustomerLoyaltySummary] = useState(null);
@@ -176,7 +176,7 @@ export function CheckoutModal({
     setError(null);
     setLoading(false);
     setGroupSettings(null);
-    setGroupOtpEnabled(false);
+    setGroupQrEnabled(false);
     setGroupTotalSize(3);
     setGroupValidityMinutes(5);
     setCustomerLoyaltySummary(null);
@@ -187,7 +187,7 @@ export function CheckoutModal({
         const settingsData = res?.data || res || null;
         setGroupSettings(settingsData);
         if (settingsData?.group_checkin_enabled) {
-          setGroupOtpEnabled(Boolean(settingsData.require_bill_otp));
+          setGroupQrEnabled(settingsData.auto_generate_bill_qr !== false);
           const maxCap = Math.max(2, Number(settingsData.max_participants_per_invoice || 6));
           setGroupTotalSize(Math.min(maxCap, 3));
           const defaultMins = Math.min(120, Math.max(1, Number(settingsData.qr_validity_minutes || 5)));
@@ -567,13 +567,12 @@ export function CheckoutModal({
         maxParticipants: groupSettings?.max_participants_per_invoice || 20
       });
       const safeValidityMinutes = Math.max(1, Math.min(120, parseInt(groupValidityMinutes, 10) || 5));
-      const requestedGroupPayload = (groupOtpEnabled && groupSettings?.group_checkin_enabled)
+      const requestedGroupPayload = (groupQrEnabled && groupSettings?.group_checkin_enabled)
         ? {
             enabled: true,
             totalGroupSize: groupHeadcount.totalGroupSize,
             guestsCount: groupHeadcount.additionalGuestSlots,
-            validityMinutes: safeValidityMinutes,
-            requireOtp: true
+            validityMinutes: safeValidityMinutes
           }
         : null;
 
@@ -1693,7 +1692,7 @@ export function CheckoutModal({
           </>
         )}
 
-        {/* Bill-Specific Group Loyalty OTP (Friends Joining on This Bill) */}
+        {/* Dynamic Bill Rewards QR */}
         {groupSettings?.group_checkin_enabled && (
           <div
             style={{
@@ -1717,16 +1716,13 @@ export function CheckoutModal({
             >
               <input
                 type="checkbox"
-                checked={groupOtpEnabled}
-                onChange={(e) => setGroupOtpEnabled(e.target.checked)}
-                data-testid="checkout-group-otp-toggle"
+                checked={groupQrEnabled}
+                onChange={(e) => setGroupQrEnabled(e.target.checked)}
+                data-testid="checkout-group-qr-toggle"
               />
-              <span>Generate Bill Group Loyalty OTP on Print Bill</span>
+              <span>Print Rewards QR on Bill</span>
             </label>
-            <p style={{ margin: '4px 0 0 24px', fontSize: '0.78rem', color: '#475569' }}>
-              Generates a one-bill OTP &amp; QR capped to exact joining friends and expires when full or timed out.
-            </p>
-            {groupOtpEnabled && (() => {
+            {groupQrEnabled && (() => {
               const hc = computeGroupHeadcountBreakdown({
                 totalGroupSize: groupTotalSize,
                 hasPrimaryCustomer: Boolean(custState.selectedCustomer?.id),

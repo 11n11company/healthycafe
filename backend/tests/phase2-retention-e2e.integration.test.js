@@ -421,7 +421,8 @@ describe('HealthyCafe Phase 2 — Customer Retention & Loyalty E2E Integration T
     assert.equal(inv1.payment_status, 'PAID');
     const sess1 = inv1.group_checkin_session;
     assert.ok(sess1?.public_token, 'Dynamic bill QR token should auto-generate');
-    assert.ok(sess1?.join_otp, '6-digit Bill OTP should generate');
+    assert.equal(sess1?.join_otp, undefined, 'Bill OTP must not be generated in QR-only mode');
+    assert.equal(sess1?.otp_required, undefined);
 
     const expiresMs = new Date(sess1.expires_at).getTime();
     const createdMs = new Date(sess1.created_at || Date.now()).getTime();
@@ -457,7 +458,6 @@ describe('HealthyCafe Phase 2 — Customer Retention & Loyalty E2E Integration T
     assert.equal(reqOtp.status, 200);
     const mobileChallenge = getMockDeliveredChallengesForTest().slice(-1)[0];
     assert.ok(mobileChallenge?.code, 'Mock Mobile OTP should be issued');
-    assert.notEqual(mobileChallenge.code, sess1.join_otp, 'Mobile OTP must stay distinct from Bill OTP');
 
     const verOtp = await apiReq(`/api/v1/public/group-checkins/${encodeURIComponent(sess1.public_token)}/mobile-otp/verify`, {
       method: 'POST',
@@ -473,7 +473,6 @@ describe('HealthyCafe Phase 2 — Customer Retention & Loyalty E2E Integration T
         registrationToken: verOtp.json.data.registration_token,
         phone: '9876540101',
         fullName: 'Aarav Guest',
-        otp: sess1.join_otp,
         privacyAcknowledged: true,
         loyaltyConsent: true,
         whatsappConsent: true
@@ -491,7 +490,7 @@ describe('HealthyCafe Phase 2 — Customer Retention & Loyalty E2E Integration T
       method: 'POST',
       cookie: custCookie,
       csrf: compClaim.json.data.csrfToken,
-      body: { otp: sess1.join_otp, privacyAcknowledged: true }
+      body: { privacyAcknowledged: true }
     });
     assert.equal(dupClaim.status, 200);
     assert.equal(dupClaim.json.data.already_claimed, true);
@@ -531,15 +530,15 @@ describe('HealthyCafe Phase 2 — Customer Retention & Loyalty E2E Integration T
     const [r2, r3, r4] = await Promise.all([
       apiReq(`/api/v1/public/group-checkins/${encodeURIComponent(sess1.public_token)}/claims`, {
         method: 'POST',
-        body: { fullName: 'Riya Concurrent', phone: '9876540102', otp: sess1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+        body: { fullName: 'Riya Concurrent', phone: '9876540102', privacyAcknowledged: true, loyaltyConsent: true }
       }),
       apiReq(`/api/v1/public/group-checkins/${encodeURIComponent(sess1.public_token)}/claims`, {
         method: 'POST',
-        body: { fullName: 'Kabir Concurrent', phone: '9876540103', otp: sess1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+        body: { fullName: 'Kabir Concurrent', phone: '9876540103', privacyAcknowledged: true, loyaltyConsent: true }
       }),
       apiReq(`/api/v1/public/group-checkins/${encodeURIComponent(sess1.public_token)}/claims`, {
         method: 'POST',
-        body: { fullName: 'Neha Overflow', phone: '9876540104', otp: sess1.join_otp, privacyAcknowledged: true, loyaltyConsent: true }
+        body: { fullName: 'Neha Overflow', phone: '9876540104', privacyAcknowledged: true, loyaltyConsent: true }
       })
     ]);
     const succeeded = [r2, r3, r4].filter((r) => r.status === 200 || r.status === 201);
@@ -575,7 +574,7 @@ describe('HealthyCafe Phase 2 — Customer Retention & Loyalty E2E Integration T
       method: 'POST',
       cookie: custCookie,
       csrf: sum2.json.data.csrfToken,
-      body: { otp: sess2.join_otp, privacyAcknowledged: true }
+      body: { privacyAcknowledged: true }
     });
     assert.equal(authClaimRes.status, 200, `authenticated-claim failed: ${JSON.stringify(authClaimRes.json)}`);
     assert.equal(authClaimRes.json.data.accepted, true);
@@ -592,7 +591,7 @@ describe('HealthyCafe Phase 2 — Customer Retention & Loyalty E2E Integration T
     assert.equal(expCfg.json.data.available, false);
     const expClaim = await apiReq(`/api/v1/public/group-checkins/${encodeURIComponent(sess2.public_token)}/claims`, {
       method: 'POST',
-      body: { fullName: 'Late Guest', phone: '9876540199', otp: sess2.join_otp, privacyAcknowledged: true }
+      body: { fullName: 'Late Guest', phone: '9876540199', privacyAcknowledged: true }
     });
     assert.equal(expClaim.status, 410);
 
@@ -1139,7 +1138,6 @@ describe('HealthyCafe Phase 2 — Customer Retention & Loyalty E2E Integration T
       method: 'POST',
       body: {
         verificationToken: verRes.json.data.verification_token,
-        billOtp: billSess.join_otp,
         fullName: 'Expired Guest',
         privacyAccepted: true,
         loyaltyConsent: true,
