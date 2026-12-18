@@ -537,7 +537,17 @@ function createCustomerRouter(dependencies = {}) {
     async (req, res, next) => {
       try {
         const companyId = req.tenant.companyId;
-        const data = await listCheckoutEligibleRewards(companyId, req.params.id, dbPool);
+        const { getCustomerPortalLoyaltySnapshot } = require('../services/customer-portal.service');
+        const [rewardsData, snapshot] = await Promise.all([
+          listCheckoutEligibleRewards(companyId, req.params.id, dbPool),
+          getCustomerPortalLoyaltySnapshot(companyId, req.params.id, dbPool).catch(() => null)
+        ]);
+        const data = {
+          ...rewardsData,
+          points_balance: snapshot?.points?.balance ?? 0,
+          lifetime_points_earned: snapshot?.points?.lifetime_earned ?? 0,
+          streak: snapshot?.streak || null
+        };
         return res.status(200).json({
           success: true,
           data,

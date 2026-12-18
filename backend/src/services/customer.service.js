@@ -78,6 +78,13 @@ function mapCustomerRow(row) {
     phone_verification_method: row.phone_verification_method || null,
     registration_qr_id: row.registration_qr_id || null,
     registration_qr_name: row.registration_qr_name || null,
+    points_balance: row.points_balance !== undefined ? Number(row.points_balance) : 0,
+    streak_completed_days: row.streak_completed_days !== undefined ? Number(row.streak_completed_days) : 0,
+    streak_required_days: row.streak_required_days !== undefined && row.streak_required_days !== null
+      ? Number(row.streak_required_days)
+      : null,
+    available_rewards_count: row.available_rewards_count !== undefined ? Number(row.available_rewards_count) : 0,
+    valid_purchases_count: row.valid_purchases_count !== undefined ? Number(row.valid_purchases_count) : 0,
     created_by: row.created_by || null,
     updated_by: row.updated_by || null,
     created_at: row.created_at,
@@ -263,9 +270,10 @@ async function listCustomers(companyId, queryParams = {}, dbPool = pool) {
   );
 
   let attrMap = new Map();
+  let summaryMap = new Map();
   if (listRes.rows.length > 0) {
+    const custIds = listRes.rows.map((r) => r.id);
     try {
-      const custIds = listRes.rows.map((r) => r.id);
       const attrRes = await dbPool.query(
         `SELECT cqa.customer_id, cqa.qr_code_id AS registration_qr_id, crq.name AS registration_qr_name
          FROM customer_qr_attributions cqa
@@ -280,10 +288,65 @@ async function listCustomers(companyId, queryParams = {}, dbPool = pool) {
     } catch {
       // Ignore in mocked unit tests that do not stub QR attribution tables
     }
+
+    try {
+      const sumRes = await dbPool.query(
+        `WITH active_prog AS (
+           SELECT lpv.required_streak_days
+           FROM loyalty_programs lp
+           JOIN loyalty_program_versions lpv ON lpv.id = lp.current_published_version_id
+           WHERE lp.company_id = $1 AND lp.is_enabled = TRUE
+           LIMIT 1
+         )
+         SELECT c.id AS customer_id,
+                COALESCE(lpa.points_balance, 0)::int AS points_balance,
+                COALESCE(cyc.completed_days, 0)::int AS streak_completed_days,
+                COALESCE(cyc.required_streak_days, (SELECT required_streak_days FROM active_prog))::int AS streak_required_days,
+                COALESCE(rw.avail_cnt, 0)::int AS available_rewards_count,
+                COALESCE(inv.paid_cnt, 0)::int AS valid_purchases_count
+         FROM customers c
+         LEFT JOIN loyalty_accounts lpa
+           ON lpa.company_id = c.company_id AND lpa.customer_id = c.id
+         LEFT JOIN LATERAL (
+           SELECT lsc.completed_days, lsc.required_streak_days
+           FROM loyalty_streak_cycles lsc
+           WHERE lsc.company_id = c.company_id
+             AND lsc.customer_id = c.id
+             AND lsc.status IN ('IN_PROGRESS', 'COMPLETED')
+           ORDER BY CASE WHEN lsc.status = 'IN_PROGRESS' THEN 0 ELSE 1 END ASC,
+                    lsc.updated_at DESC,
+                    lsc.created_at DESC
+           LIMIT 1
+         ) cyc ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT COUNT(*)::int AS avail_cnt
+           FROM loyalty_customer_rewards lcr
+           WHERE lcr.company_id = c.company_id
+             AND lcr.customer_id = c.id
+             AND lcr.status = 'AVAILABLE'
+             AND (lcr.expires_at IS NULL OR lcr.expires_at > CURRENT_TIMESTAMP)
+         ) rw ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT COUNT(*)::int AS paid_cnt
+           FROM invoices i
+           WHERE i.company_id = c.company_id
+             AND i.customer_id = c.id
+             AND i.is_deleted = FALSE
+             AND i.payment_status = 'PAID'
+         ) inv ON TRUE
+         WHERE c.company_id = $1 AND c.id = ANY($2::uuid[])`,
+        [companyId, custIds]
+      );
+      for (const s of sumRes?.rows || []) {
+        summaryMap.set(s.customer_id, s);
+      }
+    } catch {
+      // Ignore in mocked unit tests that only stub core customer tables
+    }
   }
 
   return {
-    items: listRes.rows.map((r) => mapCustomerRow({ ...r, ...(attrMap.get(r.id) || {}) })),
+    items: listRes.rows.map((r) => mapCustomerRow({ ...r, ...(attrMap.get(r.id) || {}), ...(summaryMap.get(r.id) || {}) })),
     pagination: {
       page,
       limit,

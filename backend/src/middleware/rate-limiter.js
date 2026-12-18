@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const { config } = require('../config/env');
+const { verifyAccessToken } = require('../utils/jwt');
 
 /**
  * Optional shared store hook for multi-instance deployments (e.g. Redis store).
@@ -45,11 +46,6 @@ function createLoginRateLimiter(options = {}) {
     ...(store ? { store } : {}),
     validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
     keyGenerator: (req) => {
-      const auth = req.headers?.authorization;
-      if (typeof auth === 'string' && auth.length > 10) {
-        const tokenHash = crypto.createHash('sha256').update(auth).digest('hex').slice(0, 16);
-        return `auth:${tokenHash}`;
-      }
       return req.ip || req.socket?.remoteAddress || 'unknown';
     },
     handler: (req, res) => {
@@ -131,10 +127,20 @@ function createApiRateLimiter(options = {}) {
     ...(store ? { store } : {}),
     validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
     keyGenerator: (req) => {
-      const auth = req.headers?.authorization;
-      if (typeof auth === 'string' && auth.length > 10) {
-        const tokenHash = crypto.createHash('sha256').update(auth).digest('hex').slice(0, 16);
-        return `auth:${tokenHash}`;
+      if (req.user?.id) {
+        return `user:${req.user.id}`;
+      }
+      const authHeader = req.headers?.authorization;
+      if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+        try {
+          const decoded = verifyAccessToken(authHeader.slice(7).trim());
+          const verifiedUserId = decoded?.userId || decoded?.sub;
+          if (verifiedUserId) {
+            return `user:${verifiedUserId}`;
+          }
+        } catch {
+          // Invalid or spoofed bearer token falls back strictly to client IP bucket
+        }
       }
       return req.ip || req.socket?.remoteAddress || 'unknown';
     },
@@ -256,7 +262,7 @@ function createPublicRegistrationRateLimiter(options = {}) {
     validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
     keyGenerator: (req) => {
       const ip = req.ip || req.socket?.remoteAddress || 'unknown';
-      const rawToken = String(req.params?.token || '');
+      const rawToken = String(req.params?.publicToken || req.params?.token || '');
       const tokenBucket = /^[A-Za-z0-9_-]{16,80}$/.test(rawToken) ? rawToken.slice(0, 32) : 'invalid';
       const rawPhone = String(req.body?.phone || req.body?.mobile || '').replace(/\D/g, '').slice(-10);
       const phoneFp = rawPhone
@@ -297,7 +303,7 @@ function createPublicDigitalMenuRateLimiter(options = {}) {
     validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false, default: true },
     keyGenerator: (req) => {
       const ip = req.ip || req.socket?.remoteAddress || 'unknown';
-      const rawToken = String(req.params?.token || '');
+      const rawToken = String(req.params?.publicToken || req.params?.token || '');
       const tokenBucket = /^[A-Za-z0-9_-]{16,80}$/.test(rawToken) ? rawToken.slice(0, 32) : 'invalid';
       return `pub-menu:${ip}:${tokenBucket}`;
     },

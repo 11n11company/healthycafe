@@ -21,8 +21,9 @@ export function GroupCheckinAdminSection() {
 
   const [form, setForm] = useState({
     group_checkin_enabled: false,
+    auto_generate_bill_qr: true,
     max_participants_per_invoice: 4,
-    qr_validity_minutes: 15,
+    qr_validity_minutes: 5,
     min_qualifying_bill_amount: '0.00',
     guest_streak_eligible: false,
     allow_new_customer_registration: true,
@@ -80,6 +81,7 @@ export function GroupCheckinAdminSection() {
     try {
       const res = await api.groupCheckin.updateSettings({
         groupCheckinEnabled: Boolean(form.group_checkin_enabled),
+        autoGenerateBillQr: form.auto_generate_bill_qr !== false,
         maxParticipantsPerInvoice: Number(form.max_participants_per_invoice),
         qrValidityMinutes: Number(form.qr_validity_minutes),
         minQualifyingBillAmount: Number(form.min_qualifying_bill_amount || 0),
@@ -171,6 +173,16 @@ export function GroupCheckinAdminSection() {
             onChange={(e) => setForm((f) => ({ ...f, group_checkin_enabled: e.target.checked }))}
           />
           Enable Group Bill Check-In
+        </label>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
+          <input
+            type="checkbox"
+            checked={form.auto_generate_bill_qr !== false}
+            disabled={!canConfigure}
+            onChange={(e) => setForm((f) => ({ ...f, auto_generate_bill_qr: e.target.checked }))}
+          />
+          Auto-Generate Dynamic Bill QR on Paid Bills (Default 5 mins)
         </label>
 
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

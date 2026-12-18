@@ -699,7 +699,7 @@ describe('Feature 3: Order & Item Cancellation + Kitchen Cancellation KOT', () =
 
   it('verifies Android EscPosBuilder.kt and UI screens contain required cancellation & report templates', () => {
     const escpos = fs.readFileSync(
-      path.join(__dirname, '../../android-print-agent/app/src/main/java/com/eightitcafe/printagent/escpos/EscPosBuilder.kt'),
+      path.join(__dirname, '../../android-print-agent/app/src/main/java/com/healthycafe/printagent/escpos/EscPosBuilder.kt'),
       'utf8'
     );
     assert.ok(escpos.includes('CANCELLATION KOT'));

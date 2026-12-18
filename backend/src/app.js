@@ -309,8 +309,7 @@ function createApp(options = {}) {
     const candidates = [
       path.join(dashboardPublicDir, 'index.html'),
       path.join(dashboardDir, 'index.html'),
-      path.join(dashboardDistDir, 'index.html'),
-      path.join(__dirname, '../../frontend/index.html')
+      path.join(dashboardDistDir, 'index.html')
     ];
     for (const candidate of candidates) {
       if (fs.existsSync(candidate)) {
@@ -326,7 +325,6 @@ function createApp(options = {}) {
     app.use('/dashboard', express.static(dashboardDir));
   }
   app.use('/dashboard', express.static(dashboardDistDir));
-  app.use('/dashboard', express.static(path.join(__dirname, '../../frontend')));
 
   // 1.8 PWA Service Worker & Manifest Static Handlers
   const publicDir = path.join(__dirname, '../../frontend/public');

@@ -742,7 +742,8 @@ export function CustomerAdmin() {
               <thead>
                 <tr>
                   <th>Name</th>
-                  <th>Mobile</th>
+                  <th>Mobile &amp; Consents</th>
+                  <th>Loyalty &amp; Visits</th>
                   <th>Source</th>
                   <th>Registered</th>
                   <th>Status</th>
@@ -758,7 +759,33 @@ export function CustomerAdmin() {
                         <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>{c.email}</div>
                       )}
                     </td>
-                    <td className="mono">{c.phone_e164}</td>
+                    <td>
+                      <div className="mono">{c.phone_e164}</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
+                        <Badge variant={c.phone_verification_status === 'VERIFIED' ? 'success' : 'neutral'}>
+                          {c.phone_verification_status === 'VERIFIED' ? 'Verified' : 'Unverified'}
+                        </Badge>
+                        <Badge variant={c.whatsapp_consent ? 'success' : 'neutral'}>
+                          {c.whatsapp_consent ? 'WA Opt-In' : 'WA Off'}
+                        </Badge>
+                      </div>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>
+                        {Number(c.points_balance || 0)} pts
+                        {c.streak_required_days ? ` · ${Number(c.streak_completed_days || 0)}/${c.streak_required_days} visits` : ''}
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+                        {Number(c.available_rewards_count || 0) > 0 ? (
+                          <span style={{ color: '#065F46', fontWeight: 600 }}>
+                            {c.available_rewards_count} reward{Number(c.available_rewards_count) > 1 ? 's' : ''} ready
+                          </span>
+                        ) : (
+                          '0 rewards'
+                        )}
+                        {` · ${Number(c.valid_purchases_count || 0)} orders`}
+                      </div>
+                    </td>
                     <td>
                       <Badge variant="neutral">{c.registration_source}</Badge>
                       {c.registration_qr_name && (
@@ -766,9 +793,6 @@ export function CustomerAdmin() {
                           QR: {c.registration_qr_name}
                         </div>
                       )}
-                      <div style={{ fontSize: '0.72rem', color: c.phone_verification_status === 'VERIFIED' ? '#065F46' : '#64748B', marginTop: '0.15rem' }}>
-                        Mobile: {c.phone_verification_status || 'UNVERIFIED'}
-                      </div>
                     </td>
                     <td>{formatDate(c.created_at)}</td>
                     <td>
@@ -999,6 +1023,18 @@ export function CustomerAdmin() {
                           <div>{selectedCustomer.registration_source}</div>
                         </div>
                         <div>
+                          <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>Mobile Verification</div>
+                          <Badge variant={selectedCustomer.phone_verification_status === 'VERIFIED' ? 'success' : 'neutral'}>
+                            {selectedCustomer.phone_verification_status === 'VERIFIED' ? 'Verified' : 'Unverified'}
+                          </Badge>
+                        </div>
+                        <div>
+                          <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>WhatsApp Updates</div>
+                          <Badge variant={selectedCustomer.whatsapp_consent ? 'success' : 'neutral'}>
+                            {selectedCustomer.whatsapp_consent ? 'Opted In' : 'Not Consented'}
+                          </Badge>
+                        </div>
+                        <div>
                           <div style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>Registered On</div>
                           <div>{formatDate(selectedCustomer.created_at)}</div>
                         </div>
@@ -1129,7 +1165,7 @@ export function CustomerAdmin() {
                     customer={selectedCustomer}
                     mode="ledger"
                     canViewInvoiceDetails={canViewInvoiceDetails}
-                    onOpenInvoice={handleOpenInvoice}
+                    onOpenInvoice={handleViewInvoiceDetail}
                   />
                 )}
 

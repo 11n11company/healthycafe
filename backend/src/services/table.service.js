@@ -6,8 +6,8 @@
 
 const crypto = require('crypto');
 const { pool } = require('../config/database');
-const { createInvoice } = require('./billing.service');
-const { recordAuditEvent } = require('./audit.service');
+const { createInvoiceInTx, finalizePostCommitGroupAndReceipt } = require('./billing.service');
+const { recordAuditEvent, recordAuditEventTx } = require('./audit.service');
 const { dispatchKotToKitchenPrinters, dispatchCancellationKot } = require('./kot.service');
 const { normalizeRole } = require('../middleware/authorize');
 const { DEFAULT_BUSINESS_NAME, DEFAULT_KOT_HEADER } = require('../config/branding');
@@ -973,7 +973,7 @@ async function reopenTableOrder(companyId, sessionId, userId, dbPool = pool) {
  * Atomically creates and settles the invoice, records payments, deducts inventory stock,
  * marks table session as COMPLETED, and safely sets table status back to AVAILABLE!
  */
-async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, idempotencyKey, counterCode = 'COUNTER-01', customerName, customer_name, customerId, customer_id, rewardId, reward_id }) {
+async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, idempotencyKey, counterCode = 'COUNTER-01', customerName, customer_name, customerId, customer_id, rewardId, reward_id, groupCheckin, group_checkin }) {
   const client = await pool.connect();
 
   try {
@@ -1014,23 +1014,24 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
     }
 
     const resolvedRewardId = rewardId !== undefined ? rewardId : reward_id;
+    const resolvedGroupCheckin = groupCheckin !== undefined ? groupCheckin : group_checkin;
     const hasReward = Boolean(resolvedRewardId);
     if ((!tenders || !Array.isArray(tenders) || tenders.length === 0) && !hasReward) {
       throw new TableError('Payment tenders are required to complete table checkout.', 'PAYMENT_TENDERS_REQUIRED', 400);
     }
 
-    // Format items payload for createInvoice
+    // Format items payload for createInvoiceInTx
     const itemsPayload = itemsRes.rows.map((i) => ({
       productId: i.product_id,
       quantity: i.quantity,
       discountAmount: 0
     }));
 
-    // 3. Create and atomically settle customer invoice using billing service
-    // Pass counterCode & notes linking Table #
+    // 3. Create and settle customer invoice inside the SAME database transaction
     const resolvedCustomerId = customerId !== undefined ? customerId : customer_id;
     const invoicePayload = {
       orderType: 'DINE_IN',
+      tableSessionId: sessionId,
       tableNumberSnapshot: session.table_name,
       items: itemsPayload,
       tenders,
@@ -1038,11 +1039,13 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
       customerId: resolvedCustomerId,
       customerName: customerName || customer_name || null,
       rewardId: resolvedRewardId || null,
+      groupCheckin: resolvedGroupCheckin || null,
       notes: `Dine-In Settlement: ${session.table_name}`
     };
 
     const invoiceKey = idempotencyKey ? `tbl-inv-${idempotencyKey}` : null;
-    const settledInvoice = await createInvoice(companyId, cashierId, invoicePayload, invoiceKey);
+    const txRes = await createInvoiceInTx(client, companyId, cashierId, invoicePayload, invoiceKey);
+    const settledInvoice = txRes.invoice;
 
     if (settledInvoice.payment_status !== 'PAID') {
       throw new TableError('Invoice payment could not be settled. Table remains open.', 'PAYMENT_INCOMPLETE', 400);
@@ -1086,7 +1089,7 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
       userId: cashierId
     });
 
-    await recordAuditEvent({
+    await recordAuditEventTx(client, {
       companyId,
       userId: cashierId,
       action: 'TABLE_SESSION_SETTLED',
@@ -1098,9 +1101,30 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
         invoiceNumber: settledInvoice.invoiceNumber || settledInvoice.invoice_number,
         grandTotal: settledInvoice.grandTotal || settledInvoice.grand_total
       }
-    }, client);
+    });
 
     await client.query('COMMIT');
+
+    // Post-commit receipt & Group Bill QR/OTP dispatch (never rolls back committed financial checkout)
+    if (txRes.isSettled) {
+      const { createdSession, groupError, dispatchResult } = await finalizePostCommitGroupAndReceipt({
+        companyId,
+        userId: cashierId,
+        invoiceId: settledInvoice.id,
+        outboxId: txRes.outboxId,
+        groupCheckinPayload: txRes.groupCheckinPayload
+      });
+      if (dispatchResult?.printJobId) {
+        settledInvoice.receipt_print_job_id = dispatchResult.printJobId;
+        settledInvoice.receipt_printer = dispatchResult.printerName;
+      }
+      if (createdSession) {
+        settledInvoice.group_checkin_session = createdSession;
+      }
+      if (groupError) {
+        settledInvoice.group_checkin_error = groupError;
+      }
+    }
 
     return {
       success: true,
@@ -1111,7 +1135,7 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
       invoice: settledInvoice
     };
   } catch (err) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw err;
   } finally {
     client.release();

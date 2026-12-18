@@ -386,7 +386,7 @@ export function LoyaltyAdmin() {
           </div>
 
           <div>
-            <label className="form-label" htmlFor="loyalty-streak-days">Required Consecutive Days (2–365)</label>
+            <label className="form-label" htmlFor="loyalty-streak-days">Required Qualifying Visits (2–365)</label>
             <input
               id="loyalty-streak-days"
               type="number"
@@ -397,6 +397,9 @@ export function LoyaltyAdmin() {
               value={form.requiredStreakDays}
               onChange={(e) => handleField('requiredStreakDays', e.target.value === '' ? '' : Number(e.target.value))}
             />
+            <div style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
+              Example: 4 qualifying visits unlock the reward for the 5th visit.
+            </div>
           </div>
 
           <div>
@@ -439,6 +442,7 @@ export function LoyaltyAdmin() {
               value={form.missedDayPolicy}
               onChange={(e) => handleField('missedDayPolicy', e.target.value)}
             >
+              <option value="NEVER_RESET">Non-Consecutive Visits (Never Reset on Missed Days)</option>
               <option value="RESET_STREAK">Reset Streak on Missed Day</option>
               <option value="GRACE_1_DAY">Allow 1-Day Grace Window</option>
             </select>
@@ -452,6 +456,17 @@ export function LoyaltyAdmin() {
               onChange={(e) => handleField('isRepeatable', e.target.checked)}
             />
             Repeatable (customers can earn again after completing a streak)
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem' }}>
+            <input
+              id="loyalty-allow-qr-extension"
+              type="checkbox"
+              disabled={!canConfigure}
+              checked={Boolean(form.allowQrCheckinExtension)}
+              onChange={(e) => handleField('allowQrCheckinExtension', e.target.checked)}
+            />
+            Allow verified Bill QR check-ins to advance visit streak (allowQrCheckinExtension)
           </label>
         </div>
 

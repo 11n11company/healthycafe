@@ -15,6 +15,7 @@ const { pool } = require('../src/config/database');
 const { dispatchKotToKitchenPrinters } = require('../src/services/kot.service');
 const { claimNextPrintJobs, getActivePrintAlerts, retryPrintJob } = require('../src/services/printer.service');
 const { createApiRateLimiter } = require('../src/middleware/rate-limiter');
+const { signAccessToken } = require('../src/utils/jwt');
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111';
 const KITCHEN_PRINTER_ID = 'aaaa2222-2222-4222-8222-222222222222';
@@ -302,17 +303,25 @@ describe('Simultaneous Waiter & Cashier KOT Print Queue Serialization', () => {
     }
   });
 
-  it('isolates apiRateLimiter buckets per authenticated device on shared cafe Wi-Fi IP', async () => {
+  it('isolates apiRateLimiter buckets per authenticated device on shared cafe Wi-Fi IP while rejecting spoofed headers', async () => {
     const app = express();
     app.use('/api', createApiRateLimiter({ max: 2, windowMs: 60000 }), (req, res) => res.json({ ok: true }));
 
-    // Device 1 exhausts its 2-request limit
-    assert.strictEqual((await request(app).get('/api').set('Authorization', 'Bearer token-waiter-1')).status, 200);
-    assert.strictEqual((await request(app).get('/api').set('Authorization', 'Bearer token-waiter-1')).status, 200);
-    assert.strictEqual((await request(app).get('/api').set('Authorization', 'Bearer token-waiter-1')).status, 429);
+    const waiter1Jwt = signAccessToken({ sub: WAITER_AGENT_ID, userId: WAITER_AGENT_ID, companyId: COMPANY_ID, role: 'WAITER', tokenVersion: 1 });
+    const waiter2Jwt = signAccessToken({ sub: CASHIER_AGENT_ID, userId: CASHIER_AGENT_ID, companyId: COMPANY_ID, role: 'CASHIER', tokenVersion: 1 });
 
-    // Device 2 on the exact same IP is unaffected
-    assert.strictEqual((await request(app).get('/api').set('Authorization', 'Bearer token-waiter-2')).status, 200);
+    // Device 1 exhausts its 2-request limit using a cryptographically signed JWT
+    assert.strictEqual((await request(app).get('/api').set('Authorization', `Bearer ${waiter1Jwt}`)).status, 200);
+    assert.strictEqual((await request(app).get('/api').set('Authorization', `Bearer ${waiter1Jwt}`)).status, 200);
+    assert.strictEqual((await request(app).get('/api').set('Authorization', `Bearer ${waiter1Jwt}`)).status, 429);
+
+    // Device 2 with its own valid signed JWT on the exact same Wi-Fi IP is unaffected
+    assert.strictEqual((await request(app).get('/api').set('Authorization', `Bearer ${waiter2Jwt}`)).status, 200);
+
+    // Spoofed/unsigned Authorization headers share the unauthenticated IP bucket and cannot bypass rate limits
+    assert.strictEqual((await request(app).get('/api').set('Authorization', 'Bearer spoofed-token-a')).status, 200);
+    assert.strictEqual((await request(app).get('/api').set('Authorization', 'Bearer spoofed-token-b')).status, 200);
+    assert.strictEqual((await request(app).get('/api').set('Authorization', 'Bearer spoofed-token-c')).status, 429);
   });
 
   it('filters RECEIPT alerts from waiters and blocks waiters from retrying RECEIPT jobs', async () => {

@@ -41,7 +41,7 @@ export function InvoiceGroupCheckinPanel({
   const [validityMinutesInput, setValidityMinutesInput] = useState(
     initialGroupRetryParams?.validityMinutes ||
     initialGroupSession?.validity_minutes ||
-    2
+    5
   );
   const [activeJoinOtp, setActiveJoinOtp] = useState(initialGroupSession?.join_otp || '');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -140,7 +140,7 @@ export function InvoiceGroupCheckinPanel({
     setError('');
     setFeedback('');
     try {
-      const cleanValidity = Math.max(1, Math.min(120, Number(validityMinutesInput) || 2));
+      const cleanValidity = Math.max(1, Math.min(120, Number(validityMinutesInput) || 5));
       const res = await api.groupCheckin.createSession(invoiceId, {
         forceRegenerate,
         totalGroupSize: headcount.totalGroupSize,

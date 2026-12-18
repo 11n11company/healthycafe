@@ -175,6 +175,14 @@ async function getGroupCheckinSettings(companyId, dbPool = pool) {
   }
 }
 
+async function getGroupCheckinSettingsIfConfigured(companyId, dbPool = pool) {
+  const res = await dbPool.query(
+    `SELECT * FROM group_checkin_settings WHERE company_id = $1 LIMIT 1`,
+    [companyId]
+  );
+  return res.rows[0] || null;
+}
+
 async function updateGroupCheckinSettings(companyId, userId, payload = {}, dbPool = pool, auditContext = {}) {
   const client = await dbPool.connect();
   try {
@@ -226,6 +234,14 @@ async function updateGroupCheckinSettings(companyId, userId, payload = {}, dbPoo
       throw new GroupCheckinError('allowCashierManualAdd must be a boolean.', 'INVALID_SETTINGS', 400);
     }
     const nextAllowManual = allowManualRaw !== undefined ? allowManualRaw : Boolean(cur.allow_cashier_manual_add);
+
+    const autoQrRaw = payload.autoGenerateBillQr ?? payload.auto_generate_bill_qr;
+    if (autoQrRaw !== undefined && typeof autoQrRaw !== 'boolean') {
+      throw new GroupCheckinError('autoGenerateBillQr must be a boolean.', 'INVALID_SETTINGS', 400);
+    }
+    const nextAutoGenerateBillQr = autoQrRaw !== undefined
+      ? autoQrRaw
+      : (cur.auto_generate_bill_qr !== undefined ? Boolean(cur.auto_generate_bill_qr) : true);
 
     const requireOtpRaw = payload.requireBillOtp ?? payload.require_bill_otp;
     if (requireOtpRaw !== undefined && typeof requireOtpRaw !== 'boolean') {
@@ -292,18 +308,19 @@ async function updateGroupCheckinSettings(companyId, userId, payload = {}, dbPoo
            approval_mode = $9,
            require_cashier_approval = $10,
            include_otp_on_thermal_receipt = $11,
-           checkin_instructions = $12,
-           privacy_notice = $13,
-           privacy_notice_version = $14,
-           updated_by = $15,
+           auto_generate_bill_qr = $12,
+           checkin_instructions = $13,
+           privacy_notice = $14,
+           privacy_notice_version = $15,
+           updated_by = $16,
            updated_at = clock_timestamp()
-       WHERE company_id = $16
+       WHERE company_id = $17
        RETURNING *`,
       [
         nextEnabled, nextMax, nextValidity, nextMinAmount,
         nextGuestStreak, nextAllowNew, nextAllowManual, nextRequireBillOtp,
         nextApprovalMode, nextRequireCashierApproval, nextIncludeOtpOnReceipt,
-        nextInstr, nextPrivacy, nextVer, userId, companyId
+        nextAutoGenerateBillQr, nextInstr, nextPrivacy, nextVer, userId, companyId
       ]
     );
 
@@ -318,7 +335,8 @@ async function updateGroupCheckinSettings(companyId, userId, payload = {}, dbPoo
         max_participants_per_invoice: cur.max_participants_per_invoice,
         guest_streak_eligible: cur.guest_streak_eligible,
         approval_mode: cur.approval_mode || 'MANUAL_APPROVAL',
-        include_otp_on_thermal_receipt: cur.include_otp_on_thermal_receipt
+        include_otp_on_thermal_receipt: cur.include_otp_on_thermal_receipt,
+        auto_generate_bill_qr: cur.auto_generate_bill_qr !== false
       },
       newValues: {
         group_checkin_enabled: nextEnabled,
@@ -330,7 +348,8 @@ async function updateGroupCheckinSettings(companyId, userId, payload = {}, dbPoo
         allow_cashier_manual_add: nextAllowManual,
         require_bill_otp: nextRequireBillOtp,
         approval_mode: nextApprovalMode,
-        include_otp_on_thermal_receipt: nextIncludeOtpOnReceipt
+        include_otp_on_thermal_receipt: nextIncludeOtpOnReceipt,
+        auto_generate_bill_qr: nextAutoGenerateBillQr
       },
       ipAddress: auditContext.ipAddress || null,
       userAgent: auditContext.userAgent || null
@@ -535,7 +554,7 @@ function mapSessionRow(row, extra = {}) {
     otp_failed_attempts: Number(row.otp_failed_attempts || 0),
     otp_locked: otpLocked,
     otp_exhausted: otpExhausted,
-    validity_minutes: Number(row.validity_minutes_snapshot || 15),
+    validity_minutes: Number(row.validity_minutes_snapshot || 5),
     expires_at: row.expires_at,
     closed_at: row.closed_at || null,
     revoked_at: row.revoked_at || null,
@@ -601,14 +620,9 @@ async function createOrGetGroupCheckinSession(companyId, userId, invoiceId, payl
       [companyId, validInvoiceId]
     );
 
-    if (existingOpen.rows.length > 0 && !payload.forceRegenerate) {
-      await client.query('COMMIT');
-      return mapSessionRow(existingOpen.rows[0]);
-    }
-
-    // Check historical failed attempt / lockout state across existing sessions on this invoice
+    // Check historical failed attempt / lockout / prior session state across existing sessions on this invoice
     const latestPrevRes = await client.query(
-      `SELECT otp_failed_attempts, otp_locked_at, max_additional_guests_snapshot, max_participants_snapshot
+      `SELECT *, (expires_at <= clock_timestamp()) AS is_db_expired
        FROM invoice_group_checkin_sessions
        WHERE company_id = $1 AND invoice_id = $2
        ORDER BY created_at DESC
@@ -617,6 +631,13 @@ async function createOrGetGroupCheckinSession(companyId, userId, invoiceId, payl
       [companyId, validInvoiceId]
     );
     const prevSess = latestPrevRes.rows[0] || null;
+
+    if (!payload.forceRegenerate && (existingOpen.rows.length > 0 || prevSess)) {
+      const reusable = existingOpen.rows[0] || prevSess;
+      await client.query('COMMIT');
+      return mapSessionRow(reusable);
+    }
+
     if (prevSess && (prevSess.otp_locked_at || Number(prevSess.otp_failed_attempts || 0) >= OTP_MAX_FAILED_ATTEMPTS)) {
       throw new GroupCheckinError(
         'Group check-in OTP for this bill is locked due to excessive failed attempts.',
@@ -683,7 +704,7 @@ async function createOrGetGroupCheckinSession(companyId, userId, invoiceId, payl
     }
 
     const rawValidity = payload.validityMinutes ?? payload.validity_minutes ?? payload.qrValidityMinutes;
-    let validityMinutes = Number(settings.qr_validity_minutes || 15);
+    let validityMinutes = Number(settings.qr_validity_minutes || 5);
     if (rawValidity !== undefined && rawValidity !== null && rawValidity !== '') {
       const parsedVal = Number(rawValidity);
       if (!Number.isInteger(parsedVal) || parsedVal < 1 || parsedVal > 120) {
@@ -1170,7 +1191,7 @@ async function getPublicGroupCheckinConfig(rawToken, dbPool = pool) {
     allow_new_registration: Boolean(row.allow_new_registration_snapshot),
     approval_mode: row.approval_mode_snapshot || 'MANUAL_APPROVAL',
     otp_required: Boolean(row.otp_required),
-    validity_minutes: Number(row.validity_minutes_snapshot || 15),
+    validity_minutes: Number(row.validity_minutes_snapshot || 5),
     expires_at: row.expires_at,
     privacy_notice: row.privacy_notice,
     privacy_notice_version: row.privacy_notice_version,
@@ -1180,9 +1201,265 @@ async function getPublicGroupCheckinConfig(rawToken, dbPool = pool) {
 }
 
 /**
- * Unauthenticated public group check-in claim submission.
- * - Always creates PENDING claim (never grants loyalty credit or creates CRM customers before approval).
- * - Returns neutral confirmation regardless of whether phone already exists or already submitted.
+ * Resolves, locks, validates and checks Bill OTP on a public bill check-in session.
+ * Commits failed Bill OTP attempt counters before throwing INVALID_BILL_OTP / OTP_LOCKED.
+ */
+async function validateAndLockPublicSessionTx(client, token, providedBillOtp = null, { verifyOtp = false } = {}) {
+  const tokLookup = await client.query(
+    `SELECT id, company_id, invoice_id FROM invoice_group_checkin_sessions
+     WHERE public_token = $1 LIMIT 1`,
+    [token]
+  );
+  if (tokLookup.rows.length === 0) {
+    throw new GroupCheckinError('This group check-in QR code is invalid or no longer active.', 'SESSION_INVALID', 404);
+  }
+
+  const { invoice, netPaise, isSettledValid } = await computeInvoiceNetQualifyingAmountTx(
+    client,
+    tokLookup.rows[0].company_id,
+    tokLookup.rows[0].invoice_id
+  );
+
+  const sessRes = await client.query(
+    `SELECT s.*,
+            (s.expires_at <= clock_timestamp()) AS is_db_expired,
+            c.is_active AS company_active,
+            COALESCE(gs.group_checkin_enabled, FALSE) AS group_checkin_enabled,
+            COALESCE(gs.privacy_notice_version, 'v1.0-dev') AS privacy_notice_version
+     FROM invoice_group_checkin_sessions s
+     JOIN companies c ON c.id = s.company_id
+     LEFT JOIN group_checkin_settings gs ON gs.company_id = s.company_id
+     WHERE s.id = $1 AND s.company_id = $2
+     FOR UPDATE OF s`,
+    [tokLookup.rows[0].id, tokLookup.rows[0].company_id]
+  );
+
+  if (sessRes.rows.length === 0 || !sessRes.rows[0].company_active) {
+    throw new GroupCheckinError('This group check-in QR code is invalid or no longer active.', 'SESSION_INVALID', 404);
+  }
+
+  const sess = sessRes.rows[0];
+  if (!sess.group_checkin_enabled) {
+    throw new GroupCheckinError('Group check-in is currently disabled.', 'GROUP_CHECKIN_DISABLED', 403);
+  }
+  if (sess.otp_required && (sess.otp_exhausted_at || (sess.otp_max_redemptions !== null && Number(sess.otp_redemptions_count || 0) >= Number(sess.otp_max_redemptions)))) {
+    throw new GroupCheckinError(
+      'This bill OTP has already been used by the maximum number of guests and is no longer valid.',
+      'OTP_LIMIT_REACHED',
+      409
+    );
+  }
+  if (sess.status === 'CLOSED') {
+    throw new GroupCheckinError('This group check-in session has been closed.', 'SESSION_CLOSED', 403);
+  }
+  if (sess.status === 'REVOKED' || !isSettledValid) {
+    throw new GroupCheckinError('This group check-in session has been revoked.', 'SESSION_REVOKED', 403);
+  }
+  if (sess.otp_required && (sess.otp_locked_at || Number(sess.otp_failed_attempts || 0) >= OTP_MAX_FAILED_ATTEMPTS)) {
+    throw new GroupCheckinError(
+      'This bill OTP has been locked due to too many invalid attempts. Please ask the cashier for a new OTP.',
+      'OTP_LOCKED',
+      429
+    );
+  }
+  if (sess.status === 'EXPIRED' || Boolean(sess.is_db_expired)) {
+    throw new GroupCheckinError('This group check-in OTP / QR code has expired.', 'SESSION_EXPIRED', 410);
+  }
+
+  if (verifyOtp && sess.otp_required) {
+    const suppliedOtp = String(providedBillOtp ?? '').trim();
+    if (!/^\d{6}$/.test(suppliedOtp)) {
+      throw new GroupCheckinError('Please enter the 6-digit bill OTP shown by the cashier.', 'BILL_OTP_REQUIRED', 400);
+    }
+    const candidateHash = hashSessionOtp(sess.company_id, sess.id, sess.invoice_id, suppliedOtp);
+    if (!timingSafeHexEqual(candidateHash, sess.otp_hash)) {
+      const nextFailed = Number(sess.otp_failed_attempts || 0) + 1;
+      const shouldLock = nextFailed >= OTP_MAX_FAILED_ATTEMPTS;
+      await client.query(
+        `UPDATE invoice_group_checkin_sessions
+         SET otp_failed_attempts = $1,
+             otp_locked_at = CASE WHEN $2 THEN clock_timestamp() ELSE otp_locked_at END,
+             updated_at = clock_timestamp()
+         WHERE id = $3 AND company_id = $4`,
+        [nextFailed, shouldLock, sess.id, sess.company_id]
+      );
+      await client.query('COMMIT');
+      if (shouldLock) {
+        throw new GroupCheckinError(
+          'Too many invalid OTP attempts. This bill OTP has been locked.',
+          'OTP_LOCKED',
+          429
+        );
+      }
+      throw new GroupCheckinError('Invalid bill OTP. Please check the 6-digit OTP and try again.', 'INVALID_BILL_OTP', 401);
+    }
+  }
+
+  return { sess, invoice, netPaise };
+}
+
+/**
+ * Shared claim/participant recording inside an already-locked session transaction.
+ */
+async function recordBillQrClaimTx(client, {
+  sess,
+  invoice,
+  netPaise,
+  fullName,
+  phoneE164,
+  existingCustomer = null,
+  loyaltyConsent = false,
+  whatsappConsent = false,
+  auditContext = {}
+}) {
+  const lockKey = crypto.createHash('sha256').update(`grp_claim:${sess.company_id}:${sess.invoice_id}:${phoneE164}`).digest().readInt32BE(0);
+  await client.query('SELECT pg_advisory_xact_lock($1)', [lockKey]);
+
+  let matchedCust = existingCustomer;
+  if (!matchedCust) {
+    const custRes = await client.query(
+      `SELECT id, is_active FROM customers WHERE company_id = $1 AND phone_e164 = $2 LIMIT 1`,
+      [sess.company_id, phoneE164]
+    );
+    matchedCust = custRes.rows[0] || null;
+  }
+
+  if (!matchedCust && !sess.allow_new_registration_snapshot) {
+    throw new GroupCheckinError('New customer registration through group check-in is disabled.', 'NEW_REGISTRATION_DISABLED', 403);
+  }
+
+  let alreadyApproved = false;
+  if (matchedCust) {
+    const partCheck = await client.query(
+      `SELECT 1 FROM invoice_customer_participants
+       WHERE company_id = $1 AND invoice_id = $2 AND customer_id = $3 AND approval_status = 'APPROVED'
+       LIMIT 1`,
+      [sess.company_id, sess.invoice_id, matchedCust.id]
+    );
+    alreadyApproved = partCheck.rows.length > 0;
+  }
+  const existingPendingRes = await client.query(
+    `SELECT id FROM invoice_group_checkin_claims
+     WHERE company_id = $1 AND invoice_id = $2 AND phone_e164 = $3 AND status = 'PENDING'
+     LIMIT 1`,
+    [sess.company_id, sess.invoice_id, phoneE164]
+  );
+  const alreadyPending = existingPendingRes.rows.length > 0;
+
+  let finalResponseStatus = 'PENDING_CASHIER_APPROVAL';
+
+  if (!alreadyApproved && !alreadyPending) {
+    await syncPrimaryParticipantTx(client, {
+      companyId: sess.company_id,
+      invoiceId: sess.invoice_id,
+      customerId: invoice.customer_id,
+      businessDate: invoice.business_date,
+      userId: sess.created_by || null
+    });
+
+    const approvalMode = sess.approval_mode_snapshot || 'MANUAL_APPROVAL';
+    const usage = await countInvoiceGroupUsageTx(client, sess.company_id, sess.invoice_id, Boolean(invoice.customer_id));
+    const maxAdditional = sess.max_additional_guests_snapshot !== null && sess.max_additional_guests_snapshot !== undefined
+      ? Number(sess.max_additional_guests_snapshot)
+      : Math.max(1, Number(sess.max_participants_snapshot) - usage.primaryCount);
+    const committedGuests = (sess.otp_required || approvalMode === 'AUTOMATIC_APPROVAL')
+      ? (usage.approvedGuestCount + usage.pendingClaimsCount)
+      : usage.approvedGuestCount;
+
+    if (committedGuests >= maxAdditional) {
+      if (sess.otp_required) {
+        throw new GroupCheckinError(
+          'This bill OTP has already been used by the maximum number of guests and is no longer valid.',
+          'OTP_LIMIT_REACHED',
+          409
+        );
+      }
+      throw new GroupCheckinError('This bill has reached its maximum group participant limit.', 'SESSION_FULL', 409);
+    }
+
+    if (approvalMode === 'MANUAL_APPROVAL') {
+      const maxPending = Math.min(30, Number(sess.max_participants_snapshot) * 3);
+      if (usage.pendingClaimsCount >= maxPending) {
+        throw new GroupCheckinError('Too many pending check-in claims on this bill. Please ask the cashier.', 'PENDING_CLAIMS_LIMIT', 429);
+      }
+    }
+
+    const insClaimRes = await client.query(
+      `INSERT INTO invoice_group_checkin_claims (
+         company_id, invoice_id, session_id, existing_customer_id,
+         submitted_name, phone_e164, loyalty_consent, whatsapp_consent,
+         privacy_acknowledged, consent_notice_version, status,
+         otp_verified, otp_verified_at
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, 'PENDING',
+         $10, CASE WHEN $10 THEN clock_timestamp() ELSE NULL END
+       )
+       ON CONFLICT (company_id, invoice_id, phone_e164) WHERE status = 'PENDING' DO NOTHING
+       RETURNING *`,
+      [
+        sess.company_id,
+        sess.invoice_id,
+        sess.id,
+        matchedCust ? matchedCust.id : null,
+        fullName,
+        phoneE164,
+        loyaltyConsent,
+        whatsappConsent,
+        sess.privacy_notice_version,
+        Boolean(sess.otp_required)
+      ]
+    );
+
+    if (insClaimRes.rows.length > 0) {
+      const newCommittedGuests = committedGuests + 1;
+      const reachedInvoiceGuestCap = newCommittedGuests >= maxAdditional;
+
+      if (sess.otp_required) {
+        const nextRedemptions = Number(sess.otp_redemptions_count || 0) + 1;
+        const maxRedemptions = Number(sess.otp_max_redemptions || 1);
+        const exhausted = nextRedemptions >= maxRedemptions || reachedInvoiceGuestCap;
+        await client.query(
+          `UPDATE invoice_group_checkin_sessions
+           SET otp_redemptions_count = $1,
+               otp_exhausted_at = CASE WHEN $2 THEN clock_timestamp() ELSE otp_exhausted_at END,
+               status = CASE WHEN $2 THEN 'CLOSED' ELSE status END,
+               closed_at = CASE WHEN $2 THEN clock_timestamp() ELSE closed_at END,
+               updated_at = clock_timestamp()
+           WHERE id = $3 AND company_id = $4`,
+          [nextRedemptions, exhausted, sess.id, sess.company_id]
+        );
+      }
+
+      if (approvalMode === 'AUTOMATIC_APPROVAL') {
+        await approveParticipantClaimTx(client, {
+          companyId: sess.company_id,
+          userId: sess.created_by || null,
+          sess,
+          invoice,
+          netPaise,
+          claim: insClaimRes.rows[0],
+          approvalMode: 'AUTOMATIC_APPROVAL',
+          auditContext
+        });
+        finalResponseStatus = 'AUTOMATICALLY_APPROVED';
+      }
+    }
+  } else if ((sess.approval_mode_snapshot || 'MANUAL_APPROVAL') === 'AUTOMATIC_APPROVAL' && alreadyApproved) {
+    finalResponseStatus = 'AUTOMATICALLY_APPROVED';
+  }
+
+  return {
+    accepted: true,
+    already_claimed: alreadyApproved || alreadyPending,
+    status: finalResponseStatus,
+    message: finalResponseStatus === 'AUTOMATICALLY_APPROVED'
+      ? 'Your group loyalty check-in for this bill has been recorded.'
+      : NEUTRAL_CLAIM_MESSAGE
+  };
+}
+
+/**
+ * Unauthenticated public group check-in claim submission (preserved for API/integration compatibility).
  */
 async function submitPublicGroupCheckinClaim(rawToken, payload = {}, dbPool = pool) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -1236,97 +1513,12 @@ async function submitPublicGroupCheckinClaim(rawToken, payload = {}, dbPool = po
   try {
     await client.query('BEGIN');
 
-    // Light lookup first so we acquire row locks in strict global order: invoices -> session -> claims/participants
-    const tokLookup = await client.query(
-      `SELECT id, company_id, invoice_id FROM invoice_group_checkin_sessions
-       WHERE public_token = $1 LIMIT 1`,
-      [token]
-    );
-    if (tokLookup.rows.length === 0) {
-      throw new GroupCheckinError('This group check-in QR code is invalid or no longer active.', 'SESSION_INVALID', 404);
-    }
-
-    const { invoice, netPaise, isSettledValid } = await computeInvoiceNetQualifyingAmountTx(
+    const { sess, invoice, netPaise } = await validateAndLockPublicSessionTx(
       client,
-      tokLookup.rows[0].company_id,
-      tokLookup.rows[0].invoice_id
+      token,
+      payload.otp ?? payload.joinOtp ?? payload.join_otp,
+      { verifyOtp: true }
     );
-
-    const sessRes = await client.query(
-      `SELECT s.*,
-              (s.expires_at <= clock_timestamp()) AS is_db_expired,
-              c.is_active AS company_active,
-              COALESCE(gs.group_checkin_enabled, FALSE) AS group_checkin_enabled,
-              COALESCE(gs.privacy_notice_version, 'v1.0-dev') AS privacy_notice_version
-       FROM invoice_group_checkin_sessions s
-       JOIN companies c ON c.id = s.company_id
-       LEFT JOIN group_checkin_settings gs ON gs.company_id = s.company_id
-       WHERE s.id = $1 AND s.company_id = $2
-       FOR UPDATE OF s`,
-      [tokLookup.rows[0].id, tokLookup.rows[0].company_id]
-    );
-
-    if (sessRes.rows.length === 0 || !sessRes.rows[0].company_active) {
-      throw new GroupCheckinError('This group check-in QR code is invalid or no longer active.', 'SESSION_INVALID', 404);
-    }
-
-    const sess = sessRes.rows[0];
-    if (!sess.group_checkin_enabled) {
-      throw new GroupCheckinError('Group check-in is currently disabled.', 'GROUP_CHECKIN_DISABLED', 403);
-    }
-    if (sess.otp_required && (sess.otp_exhausted_at || (sess.otp_max_redemptions !== null && Number(sess.otp_redemptions_count || 0) >= Number(sess.otp_max_redemptions)))) {
-      throw new GroupCheckinError(
-        'This bill OTP has already been used by the maximum number of guests and is no longer valid.',
-        'OTP_LIMIT_REACHED',
-        409
-      );
-    }
-    if (sess.status === 'CLOSED') {
-      throw new GroupCheckinError('This group check-in session has been closed.', 'SESSION_CLOSED', 403);
-    }
-    if (sess.status === 'REVOKED' || !isSettledValid) {
-      throw new GroupCheckinError('This group check-in session has been revoked.', 'SESSION_REVOKED', 403);
-    }
-    if (sess.otp_required && (sess.otp_locked_at || Number(sess.otp_failed_attempts || 0) >= OTP_MAX_FAILED_ATTEMPTS)) {
-      throw new GroupCheckinError(
-        'This bill OTP has been locked due to too many invalid attempts. Please ask the cashier for a new OTP.',
-        'OTP_LOCKED',
-        429
-      );
-    }
-    if (sess.status === 'EXPIRED' || Boolean(sess.is_db_expired)) {
-      throw new GroupCheckinError('This group check-in OTP / QR code has expired.', 'SESSION_EXPIRED', 410);
-    }
-
-    if (sess.otp_required) {
-      const suppliedOtp = String(payload.otp ?? payload.joinOtp ?? payload.join_otp ?? '').trim();
-      if (!/^\d{6}$/.test(suppliedOtp)) {
-        throw new GroupCheckinError('Please enter the 6-digit bill OTP shown by the cashier.', 'BILL_OTP_REQUIRED', 400);
-      }
-      const candidateHash = hashSessionOtp(sess.company_id, sess.id, sess.invoice_id, suppliedOtp);
-      if (!timingSafeHexEqual(candidateHash, sess.otp_hash)) {
-        const nextFailed = Number(sess.otp_failed_attempts || 0) + 1;
-        const shouldLock = nextFailed >= OTP_MAX_FAILED_ATTEMPTS;
-        await client.query(
-          `UPDATE invoice_group_checkin_sessions
-           SET otp_failed_attempts = $1,
-               otp_locked_at = CASE WHEN $2 THEN clock_timestamp() ELSE otp_locked_at END,
-               updated_at = clock_timestamp()
-           WHERE id = $3 AND company_id = $4`,
-          [nextFailed, shouldLock, sess.id, sess.company_id]
-        );
-        // Commit failed attempt increment so brute-force counter persists
-        await client.query('COMMIT');
-        if (shouldLock) {
-          throw new GroupCheckinError(
-            'Too many invalid OTP attempts. This bill OTP has been locked.',
-            'OTP_LOCKED',
-            429
-          );
-        }
-        throw new GroupCheckinError('Invalid bill OTP. Please check the 6-digit OTP and try again.', 'INVALID_BILL_OTP', 401);
-      }
-    }
 
     const suppliedVer = payload.consentNoticeVersion ?? payload.consent_notice_version;
     if (suppliedVer !== undefined && suppliedVer !== null && suppliedVer !== '') {
@@ -1335,150 +1527,335 @@ async function submitPublicGroupCheckinClaim(rawToken, payload = {}, dbPool = po
       }
     }
 
-    // Serialize concurrent claims for the same (company, invoice, phone)
-    const lockKey = crypto.createHash('sha256').update(`grp_claim:${sess.company_id}:${sess.invoice_id}:${phoneE164}`).digest().readInt32BE(0);
-    await client.query('SELECT pg_advisory_xact_lock($1)', [lockKey]);
-
-    // Resolve existing customer internally without exposing identity
-    const custRes = await client.query(
-      `SELECT id, is_active FROM customers WHERE company_id = $1 AND phone_e164 = $2 LIMIT 1`,
-      [sess.company_id, phoneE164]
-    );
-    const existingCustomer = custRes.rows[0] || null;
-
-    if (!existingCustomer && !sess.allow_new_registration_snapshot) {
-      throw new GroupCheckinError('New customer registration through group check-in is disabled.', 'NEW_REGISTRATION_DISABLED', 403);
-    }
-
-    // Duplicate check BEFORE consuming remaining guest capacity:
-    // re-submission by an already approved participant or existing PENDING claimant is idempotent.
-    let alreadyApproved = false;
-    if (existingCustomer) {
-      const partCheck = await client.query(
-        `SELECT 1 FROM invoice_customer_participants
-         WHERE company_id = $1 AND invoice_id = $2 AND customer_id = $3 AND approval_status = 'APPROVED'
-         LIMIT 1`,
-        [sess.company_id, sess.invoice_id, existingCustomer.id]
-      );
-      alreadyApproved = partCheck.rows.length > 0;
-    }
-    const existingPendingRes = await client.query(
-      `SELECT id FROM invoice_group_checkin_claims
-       WHERE company_id = $1 AND invoice_id = $2 AND phone_e164 = $3 AND status = 'PENDING'
-       LIMIT 1`,
-      [sess.company_id, sess.invoice_id, phoneE164]
-    );
-    const alreadyPending = existingPendingRes.rows.length > 0;
-
-    let finalResponseStatus = 'PENDING_CASHIER_APPROVAL';
-
-    if (!alreadyApproved && !alreadyPending) {
-      await syncPrimaryParticipantTx(client, {
-        companyId: sess.company_id,
-        invoiceId: sess.invoice_id,
-        customerId: invoice.customer_id,
-        businessDate: invoice.business_date,
-        userId: sess.created_by || null
-      });
-
-      const approvalMode = sess.approval_mode_snapshot || 'MANUAL_APPROVAL';
-      const usage = await countInvoiceGroupUsageTx(client, sess.company_id, sess.invoice_id, Boolean(invoice.customer_id));
-      const maxAdditional = sess.max_additional_guests_snapshot !== null && sess.max_additional_guests_snapshot !== undefined
-        ? Number(sess.max_additional_guests_snapshot)
-        : Math.max(1, Number(sess.max_participants_snapshot) - usage.primaryCount);
-      const committedGuests = (sess.otp_required || approvalMode === 'AUTOMATIC_APPROVAL')
-        ? (usage.approvedGuestCount + usage.pendingClaimsCount)
-        : usage.approvedGuestCount;
-
-      if (committedGuests >= maxAdditional) {
-        if (sess.otp_required) {
-          throw new GroupCheckinError(
-            'This bill OTP has already been used by the maximum number of guests and is no longer valid.',
-            'OTP_LIMIT_REACHED',
-            409
-          );
-        }
-        throw new GroupCheckinError('This bill has reached its maximum group participant limit.', 'SESSION_FULL', 409);
-      }
-
-      if (approvalMode === 'MANUAL_APPROVAL') {
-        const maxPending = Math.min(30, Number(sess.max_participants_snapshot) * 3);
-        if (usage.pendingClaimsCount >= maxPending) {
-          throw new GroupCheckinError('Too many pending check-in claims on this bill. Please ask the cashier.', 'PENDING_CLAIMS_LIMIT', 429);
-        }
-      }
-
-      const insClaimRes = await client.query(
-        `INSERT INTO invoice_group_checkin_claims (
-           company_id, invoice_id, session_id, existing_customer_id,
-           submitted_name, phone_e164, loyalty_consent, whatsapp_consent,
-           privacy_acknowledged, consent_notice_version, status,
-           otp_verified, otp_verified_at
-         ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, 'PENDING',
-           $10, CASE WHEN $10 THEN clock_timestamp() ELSE NULL END
-         )
-         ON CONFLICT (company_id, invoice_id, phone_e164) WHERE status = 'PENDING' DO NOTHING
-         RETURNING *`,
-        [
-          sess.company_id,
-          sess.invoice_id,
-          sess.id,
-          existingCustomer ? existingCustomer.id : null,
-          fullName,
-          phoneE164,
-          loyaltyConsent,
-          whatsappConsent,
-          sess.privacy_notice_version,
-          Boolean(sess.otp_required)
-        ]
-      );
-
-      if (insClaimRes.rows.length > 0) {
-        const newCommittedGuests = committedGuests + 1;
-        const reachedInvoiceGuestCap = newCommittedGuests >= maxAdditional;
-
-        if (sess.otp_required) {
-          const nextRedemptions = Number(sess.otp_redemptions_count || 0) + 1;
-          const maxRedemptions = Number(sess.otp_max_redemptions || 1);
-          const exhausted = nextRedemptions >= maxRedemptions || reachedInvoiceGuestCap;
-          await client.query(
-            `UPDATE invoice_group_checkin_sessions
-             SET otp_redemptions_count = $1,
-                 otp_exhausted_at = CASE WHEN $2 THEN clock_timestamp() ELSE otp_exhausted_at END,
-                 status = CASE WHEN $2 THEN 'CLOSED' ELSE status END,
-                 closed_at = CASE WHEN $2 THEN clock_timestamp() ELSE closed_at END,
-                 updated_at = clock_timestamp()
-             WHERE id = $3 AND company_id = $4`,
-            [nextRedemptions, exhausted, sess.id, sess.company_id]
-          );
-        }
-
-        if (approvalMode === 'AUTOMATIC_APPROVAL') {
-          await approveParticipantClaimTx(client, {
-            companyId: sess.company_id,
-            userId: sess.created_by || null,
-            sess,
-            invoice,
-            netPaise,
-            claim: insClaimRes.rows[0],
-            approvalMode: 'AUTOMATIC_APPROVAL',
-            auditContext: {}
-          });
-          finalResponseStatus = 'AUTOMATICALLY_APPROVED';
-        }
-      }
-    } else if ((sess.approval_mode_snapshot || 'MANUAL_APPROVAL') === 'AUTOMATIC_APPROVAL' && alreadyApproved) {
-      finalResponseStatus = 'AUTOMATICALLY_APPROVED';
-    }
+    const result = await recordBillQrClaimTx(client, {
+      sess,
+      invoice,
+      netPaise,
+      fullName,
+      phoneE164,
+      loyaltyConsent,
+      whatsappConsent
+    });
 
     await client.query('COMMIT');
     return {
-      accepted: true,
-      status: finalResponseStatus,
-      message: finalResponseStatus === 'AUTOMATICALLY_APPROVED'
-        ? 'Your group loyalty check-in for this bill has been recorded.'
-        : NEUTRAL_CLAIM_MESSAGE
+      accepted: result.accepted,
+      status: result.status,
+      message: result.message
+    };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function getInvoiceClaimStateForCustomer(dbPool, companyId, invoiceId, customerId, phoneE164) {
+  const [partRes, pendingRes] = await Promise.all([
+    dbPool.query(
+      `SELECT approval_status FROM invoice_customer_participants
+       WHERE company_id = $1 AND invoice_id = $2 AND customer_id = $3 AND approval_status = 'APPROVED'
+       LIMIT 1`,
+      [companyId, invoiceId, customerId]
+    ),
+    dbPool.query(
+      `SELECT status FROM invoice_group_checkin_claims
+       WHERE company_id = $1 AND invoice_id = $2 AND phone_e164 = $3 AND status = 'PENDING'
+       LIMIT 1`,
+      [companyId, invoiceId, phoneE164]
+    )
+  ]);
+  if (partRes.rows.length > 0) return { has_claimed: true, claim_status: 'APPROVED' };
+  if (pendingRes.rows.length > 0) return { has_claimed: true, claim_status: 'PENDING_CASHIER_APPROVAL' };
+  return { has_claimed: false, claim_status: null };
+}
+
+/**
+ * Checks whether an incoming hc_cust_session cookie matches the bill QR's company
+ * and returns safe returning-customer loyalty summary (name, points, streak, rewards, claim state).
+ */
+async function getBillQrAuthenticatedSessionSummary(rawToken, rawSessionToken, dbPool = pool) {
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!TOKEN_REGEX.test(token) || !rawSessionToken) {
+    return { authenticated: false };
+  }
+
+  const sessLookup = await dbPool.query(
+    `SELECT company_id, invoice_id FROM invoice_group_checkin_sessions WHERE public_token = $1 LIMIT 1`,
+    [token]
+  );
+  if (sessLookup.rows.length === 0) {
+    return { authenticated: false };
+  }
+  const billMeta = sessLookup.rows[0];
+
+  const {
+    authenticateCustomerSession,
+    getCustomerPortalLoyaltySnapshot
+  } = require('./customer-portal.service');
+
+  let authCtx;
+  try {
+    authCtx = await authenticateCustomerSession(rawSessionToken, null, false, dbPool, { allowPortalDisabled: true });
+  } catch {
+    return { authenticated: false };
+  }
+
+  if (authCtx.companyId !== billMeta.company_id) {
+    return { authenticated: false };
+  }
+
+  const [snapshot, claimState] = await Promise.all([
+    getCustomerPortalLoyaltySnapshot(authCtx.companyId, authCtx.customerId, dbPool),
+    getInvoiceClaimStateForCustomer(dbPool, authCtx.companyId, billMeta.invoice_id, authCtx.customerId, authCtx.phoneE164)
+  ]);
+
+  return {
+    authenticated: true,
+    csrfToken: authCtx.csrfToken,
+    customer: {
+      display_name: authCtx.customerName,
+      phone_masked: authCtx.phoneMasked,
+      verification_status: authCtx.phoneVerificationStatus
+    },
+    points: snapshot.points,
+    streak: snapshot.streak,
+    rewards: snapshot.rewards,
+    has_claimed: claimState.has_claimed,
+    claim_status: claimState.claim_status
+  };
+}
+
+/**
+ * One-tap claim for an authenticated returning customer holding hc_cust_session + valid CSRF token.
+ */
+async function submitAuthenticatedBillQrClaim(rawToken, rawSessionToken, csrfToken, payload = {}, dbPool = pool, auditContext = {}) {
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!TOKEN_REGEX.test(token)) {
+    throw new GroupCheckinError('This group check-in QR code is invalid.', 'SESSION_INVALID', 404);
+  }
+
+  const {
+    authenticateCustomerSession,
+    getCustomerPortalLoyaltySnapshot
+  } = require('./customer-portal.service');
+
+  const authCtx = await authenticateCustomerSession(rawSessionToken, csrfToken, true, dbPool, { allowPortalDisabled: true });
+
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const { sess, invoice, netPaise } = await validateAndLockPublicSessionTx(
+      client,
+      token,
+      payload?.otp ?? payload?.joinOtp ?? payload?.join_otp,
+      { verifyOtp: true }
+    );
+
+    if (authCtx.companyId !== sess.company_id) {
+      throw new GroupCheckinError('Your customer session belongs to a different outlet.', 'TENANT_MISMATCH', 403);
+    }
+
+    const custRes = await client.query(
+      `SELECT id, full_name, phone_e164, loyalty_consent, whatsapp_consent, is_active
+       FROM customers
+       WHERE id = $1 AND company_id = $2
+       LIMIT 1`,
+      [authCtx.customerId, authCtx.companyId]
+    );
+    if (custRes.rows.length === 0 || !custRes.rows[0].is_active) {
+      throw new GroupCheckinError('Your customer account is inactive.', 'CUSTOMER_INACTIVE', 403);
+    }
+    const cust = custRes.rows[0];
+
+    const result = await recordBillQrClaimTx(client, {
+      sess,
+      invoice,
+      netPaise,
+      fullName: cust.full_name,
+      phoneE164: cust.phone_e164,
+      existingCustomer: cust,
+      loyaltyConsent: Boolean(cust.loyalty_consent),
+      whatsappConsent: Boolean(cust.whatsapp_consent),
+      auditContext
+    });
+
+    await client.query('COMMIT');
+
+    const snapshot = await getCustomerPortalLoyaltySnapshot(authCtx.companyId, authCtx.customerId, dbPool).catch(() => null);
+    return {
+      ...result,
+      ...(snapshot ? { loyalty: snapshot } : {})
+    };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Requests a separate Mobile Ownership Verification OTP bound to the bill QR session's company.
+ */
+async function requestBillQrMobileOtp(rawToken, payload = {}, dbPool = pool, auditContext = {}) {
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!TOKEN_REGEX.test(token)) {
+    throw new GroupCheckinError('This group check-in QR code is invalid.', 'SESSION_INVALID', 404);
+  }
+
+  const { issueCompanyMobileOtpChallengeTx } = require('./customer-portal.service');
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const { sess } = await validateAndLockPublicSessionTx(client, token, null, { verifyOtp: false });
+    const otpRes = await issueCompanyMobileOtpChallengeTx(client, {
+      companyId: sess.company_id,
+      portalQrId: null,
+      rawPhone: payload.phone ?? payload.mobile ?? '',
+      channel: payload.channel || 'SMS',
+      auditActionPrefix: 'GROUP_CHECKIN_MOBILE',
+      auditContext
+    });
+    await client.query('COMMIT');
+    return otpRes;
+  } catch (err) {
+    if (err && err.statusCode === 503) {
+      throw err;
+    }
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Verifies Mobile Ownership OTP for a bill QR scanner:
+ * - Recognizes returning customers, establishes hc_cust_session, and returns loyalty snapshot
+ * - Returns REGISTRATION_REQUIRED + single-use registration_token for new mobile numbers
+ */
+async function verifyBillQrMobileOtp(rawToken, payload = {}, dbPool = pool, auditContext = {}) {
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!TOKEN_REGEX.test(token)) {
+    throw new GroupCheckinError('This group check-in QR code is invalid.', 'SESSION_INVALID', 404);
+  }
+
+  const {
+    verifyCompanyMobileOtpChallengeTx,
+    getCustomerPortalLoyaltySnapshot
+  } = require('./customer-portal.service');
+
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const { sess } = await validateAndLockPublicSessionTx(client, token, null, { verifyOtp: false });
+
+    const verifyRes = await verifyCompanyMobileOtpChallengeTx(client, {
+      companyId: sess.company_id,
+      payload,
+      allowRegistration: Boolean(sess.allow_new_registration_snapshot),
+      auditActionPrefix: 'GROUP_CHECKIN_MOBILE',
+      auditContext
+    });
+
+    await client.query('COMMIT');
+
+    if (verifyRes.status === 'AUTHENTICATED' && verifyRes.customerId) {
+      const custRow = (await dbPool.query(
+        `SELECT phone_e164 FROM customers WHERE id = $1 AND company_id = $2`,
+        [verifyRes.customerId, sess.company_id]
+      )).rows[0];
+      const [snapshot, claimState] = await Promise.all([
+        getCustomerPortalLoyaltySnapshot(sess.company_id, verifyRes.customerId, dbPool),
+        getInvoiceClaimStateForCustomer(dbPool, sess.company_id, sess.invoice_id, verifyRes.customerId, custRow?.phone_e164 || '')
+      ]);
+      return {
+        ...verifyRes,
+        points: snapshot.points,
+        streak: snapshot.streak,
+        rewards: snapshot.rewards,
+        has_claimed: claimState.has_claimed,
+        claim_status: claimState.claim_status
+      };
+    }
+
+    return verifyRes;
+  } catch (err) {
+    if (err && err.code === 'INVALID_OTP') {
+      throw err;
+    }
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Completes verified new-customer registration (with separate consents), establishes hc_cust_session,
+ * validates Bill OTP (if required), and records/approves the bill visit claim atomically.
+ */
+async function completeBillQrVerifiedRegistrationAndClaim(rawToken, payload = {}, dbPool = pool, auditContext = {}) {
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!TOKEN_REGEX.test(token)) {
+    throw new GroupCheckinError('This group check-in QR code is invalid.', 'SESSION_INVALID', 404);
+  }
+
+  const {
+    completeCompanyVerifiedRegistrationTx,
+    getCustomerPortalLoyaltySnapshot
+  } = require('./customer-portal.service');
+
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const { sess, invoice, netPaise } = await validateAndLockPublicSessionTx(
+      client,
+      token,
+      payload.otp ?? payload.joinOtp ?? payload.join_otp,
+      { verifyOtp: true }
+    );
+
+    if (!sess.allow_new_registration_snapshot) {
+      throw new GroupCheckinError('New customer registration through bill check-in is disabled.', 'NEW_REGISTRATION_DISABLED', 403);
+    }
+
+    const regRes = await completeCompanyVerifiedRegistrationTx(client, {
+      companyId: sess.company_id,
+      payload,
+      registrationSource: 'GROUP_CHECKIN',
+      expectedNoticeVersion: sess.privacy_notice_version,
+      auditAction: 'GROUP_CHECKIN_VERIFIED_REGISTERED',
+      auditContext
+    });
+
+    const claimRes = await recordBillQrClaimTx(client, {
+      sess,
+      invoice,
+      netPaise,
+      fullName: regRes.fullName,
+      phoneE164: regRes.phoneE164,
+      existingCustomer: { id: regRes.customerId, is_active: true },
+      loyaltyConsent: regRes.loyaltyConsent,
+      whatsappConsent: regRes.whatsappConsent,
+      auditContext
+    });
+
+    await client.query('COMMIT');
+
+    const snapshot = await getCustomerPortalLoyaltySnapshot(sess.company_id, regRes.customerId, dbPool).catch(() => null);
+    return {
+      accepted: claimRes.accepted,
+      status: claimRes.status,
+      message: claimRes.message,
+      sessionToken: regRes.sessionToken,
+      csrfToken: regRes.csrfToken,
+      customer: regRes.customer,
+      ...(snapshot ? { loyalty: snapshot } : {})
     };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -2295,6 +2672,7 @@ module.exports = {
   encryptEphemeralReceiptOtp,
   decryptEphemeralReceiptOtp,
   getGroupCheckinSettings,
+  getGroupCheckinSettingsIfConfigured,
   updateGroupCheckinSettings,
   computeInvoiceNetQualifyingAmountTx,
   countInvoiceGroupUsageTx,
@@ -2305,6 +2683,11 @@ module.exports = {
   getInvoiceGroupCheckinDetails,
   getPublicGroupCheckinConfig,
   submitPublicGroupCheckinClaim,
+  getBillQrAuthenticatedSessionSummary,
+  submitAuthenticatedBillQrClaim,
+  requestBillQrMobileOtp,
+  verifyBillQrMobileOtp,
+  completeBillQrVerifiedRegistrationAndClaim,
   approveGroupCheckinClaim,
   rejectGroupCheckinClaim,
   addManualGroupParticipant,

@@ -6,11 +6,12 @@
 export const DEFAULT_LOYALTY_FORM = {
   programName: 'HealthyCafe Loyalty Rewards',
   streakEnabled: true,
-  requiredStreakDays: 5,
+  requiredStreakDays: 4,
   minQualifyingSpend: '0.00',
   spendEvaluationBasis: 'PER_INVOICE',
-  missedDayPolicy: 'RESET_STREAK',
+  missedDayPolicy: 'NEVER_RESET',
   isRepeatable: true,
+  allowQrCheckinExtension: true,
   rewardType: 'FREE_PRODUCT',
   rewardProductId: '',
   rewardQuantity: 1,
@@ -38,11 +39,12 @@ export function mapVersionToForm(version) {
   return {
     programName: version.program_name || DEFAULT_LOYALTY_FORM.programName,
     streakEnabled: Boolean(version.streak_enabled),
-    requiredStreakDays: Number(version.required_streak_days ?? 5),
+    requiredStreakDays: Number(version.required_streak_days ?? 4),
     minQualifyingSpend: String(version.min_qualifying_spend ?? '0.00'),
     spendEvaluationBasis: version.spend_evaluation_basis || 'PER_INVOICE',
-    missedDayPolicy: version.missed_day_policy || 'RESET_STREAK',
+    missedDayPolicy: version.missed_day_policy || 'NEVER_RESET',
     isRepeatable: Boolean(version.is_repeatable),
+    allowQrCheckinExtension: Boolean(version.rule_metadata?.allowQrCheckinExtension),
     rewardType: version.reward_type || 'FREE_PRODUCT',
     rewardProductId: version.reward_product_id || '',
     rewardQuantity: Number(version.reward_quantity ?? 1),
@@ -150,6 +152,9 @@ export function buildLoyaltySavePayload(form, expectedUpdatedAt = null) {
     pointsEarnedPerUnit: Number(form.pointsEarnedPerUnit || 10),
     pointsRoundingMode: form.pointsRoundingMode || 'FLOOR',
     effectiveFrom: form.effectiveFrom ? new Date(form.effectiveFrom).toISOString() : null,
+    ruleMetadata: {
+      allowQrCheckinExtension: Boolean(form.allowQrCheckinExtension)
+    },
     rewardProductId: null,
     rewardDiscountPercent: null,
     rewardDiscountAmount: null,
@@ -206,8 +211,11 @@ export function buildLoyaltyOfferPreview(form, products = []) {
     const rewardText = describeReward(form, products);
     const validity = Number(form.rewardValidityDays || 30);
     const repeatText = form.isRepeatable ? 'Repeatable.' : 'One-time reward.';
+    const dayLabel = form.missedDayPolicy === 'NEVER_RESET'
+      ? 'qualifying visit days (non-consecutive)'
+      : 'consecutive qualifying purchase days';
     parts.push(
-      `Complete ${days} consecutive qualifying purchase days (${thresholdText}) and earn ${rewardText} (valid for ${validity} days). ${repeatText}`
+      `Complete ${days} ${dayLabel} (${thresholdText}) and earn ${rewardText} (valid for ${validity} days). ${repeatText}`
     );
   }
 
@@ -237,6 +245,7 @@ const DIFF_FIELDS = [
   ['spendEvaluationBasis', 'Spend Evaluation Basis'],
   ['missedDayPolicy', 'Missed-Day Policy'],
   ['isRepeatable', 'Repeatable'],
+  ['allowQrCheckinExtension', 'QR Check-In Extension'],
   ['rewardType', 'Reward Type'],
   ['rewardProductId', 'Reward Product'],
   ['rewardQuantity', 'Reward Quantity'],

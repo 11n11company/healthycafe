@@ -272,7 +272,30 @@ function createTableRouter(dependencies = {}) {
         const sessionId = req.params.sessionId;
         const cashierId = req.user.id;
 
-        const { tenders, counterCode, customerName, customer_name, customerId, customer_id } = req.body || {};
+        const {
+          tenders,
+          counterCode,
+          customerName,
+          customer_name,
+          customerId,
+          customer_id,
+          rewardId,
+          reward_id,
+          groupCheckin,
+          group_checkin
+        } = req.body || {};
+
+        const resolvedRewardId = rewardId !== undefined ? rewardId : reward_id;
+        if (resolvedRewardId) {
+          const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+          if (req.user?.role !== 'ADMIN' && !perms.includes('loyalty:redeem_rewards')) {
+            return res.status(403).json({
+              success: false,
+              error: { code: 'FORBIDDEN', message: 'Missing permission: loyalty:redeem_rewards' },
+              meta: { timestamp, requestId }
+            });
+          }
+        }
 
         const checkoutResult = await checkoutTableSession(
           companyId,
@@ -283,7 +306,9 @@ function createTableRouter(dependencies = {}) {
             idempotencyKey,
             counterCode,
             customerId: customerId !== undefined ? customerId : customer_id,
-            customerName: customerName || customer_name
+            customerName: customerName || customer_name,
+            rewardId: resolvedRewardId,
+            groupCheckin: groupCheckin !== undefined ? groupCheckin : group_checkin
           },
           dbPool
         );

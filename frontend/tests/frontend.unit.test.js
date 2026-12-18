@@ -2054,6 +2054,7 @@ describe('Frontend POS & Administration Interface Tests', () => {
       const validForm = {
         ...DEFAULT_LOYALTY_FORM,
         requiredStreakDays: 5,
+        missedDayPolicy: 'RESET_STREAK',
         minQualifyingSpend: '150.00',
         rewardProductId: 'prod-tea',
         pointsEnabled: true,
@@ -2066,6 +2067,14 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(preview.includes('5 consecutive qualifying purchase days'));
       assert.ok(preview.includes('1 × free Masala Tea'));
       assert.ok(preview.includes('10 loyalty points for every ₹100.00 spent'));
+
+      const nonConsecPreview = buildLoyaltyOfferPreview({
+        ...DEFAULT_LOYALTY_FORM,
+        requiredStreakDays: 4,
+        missedDayPolicy: 'NEVER_RESET',
+        rewardProductId: 'prod-tea'
+      }, sampleProducts);
+      assert.ok(nonConsecPreview.includes('4 qualifying visit days (non-consecutive)'));
 
       assert.strictEqual(validateLoyaltyForm({ ...validForm, requiredStreakDays: 1 }).valid, false);
       assert.strictEqual(validateLoyaltyForm({ ...validForm, minQualifyingSpend: '-10' }).valid, false);

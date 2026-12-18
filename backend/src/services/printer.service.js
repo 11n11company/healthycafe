@@ -1258,7 +1258,7 @@ async function enqueueReceiptPrintJob(dbClientOrPool, { companyId, invoiceId, us
           otpEncrypted: rawOtp ? encryptEphemeralReceiptOtp(rawOtp) : null,
           additionalGuestSlots: activeSession.otp_max_redemptions ?? activeSession.max_additional_guests ?? activeSession.max_additional_guests_snapshot ?? null,
           totalGroupSize: Number(activeSession.max_participants || activeSession.max_participants_snapshot || 2),
-          validityMinutes: Number(activeSession.validity_minutes || activeSession.validity_minutes_snapshot || 15),
+          validityMinutes: Number(activeSession.validity_minutes || activeSession.validity_minutes_snapshot || 5),
           expiresAt: activeSession.expires_at || null
         };
       }

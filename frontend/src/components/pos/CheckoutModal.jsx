@@ -149,7 +149,8 @@ export function CheckoutModal({
   const [groupSettings, setGroupSettings] = useState(null);
   const [groupOtpEnabled, setGroupOtpEnabled] = useState(false);
   const [groupTotalSize, setGroupTotalSize] = useState(3);
-  const [groupValidityMinutes, setGroupValidityMinutes] = useState(2);
+  const [groupValidityMinutes, setGroupValidityMinutes] = useState(5);
+  const [customerLoyaltySummary, setCustomerLoyaltySummary] = useState(null);
 
   // Idempotency key generated uniquely when modal opens
   const [idempotencyKey, setIdempotencyKey] = useState('');
@@ -177,7 +178,8 @@ export function CheckoutModal({
     setGroupSettings(null);
     setGroupOtpEnabled(false);
     setGroupTotalSize(3);
-    setGroupValidityMinutes(2);
+    setGroupValidityMinutes(5);
+    setCustomerLoyaltySummary(null);
 
     api.groupCheckin?.getSettings?.()
       .then((res) => {
@@ -188,7 +190,7 @@ export function CheckoutModal({
           setGroupOtpEnabled(Boolean(settingsData.require_bill_otp));
           const maxCap = Math.max(2, Number(settingsData.max_participants_per_invoice || 6));
           setGroupTotalSize(Math.min(maxCap, 3));
-          const defaultMins = Math.min(120, Math.max(1, Number(settingsData.qr_validity_minutes || 2)));
+          const defaultMins = Math.min(120, Math.max(1, Number(settingsData.qr_validity_minutes || 5)));
           setGroupValidityMinutes(defaultMins);
         }
       })
@@ -365,6 +367,7 @@ export function CheckoutModal({
     const seq = ++rewardSeqRef.current;
     if (!isOpen || !selectedId) {
       dispatchReward({ type: 'RESET' });
+      setCustomerLoyaltySummary(null);
       return;
     }
     dispatchReward({ type: 'LOAD_START' });
@@ -373,6 +376,10 @@ export function CheckoutModal({
         if (seq !== rewardSeqRef.current) return;
         const payload = res?.data || res;
         dispatchReward({ type: 'LOAD_SUCCESS', rewards: payload?.items || [] });
+        setCustomerLoyaltySummary({
+          points_balance: Number(payload?.points_balance ?? 0),
+          streak: payload?.streak || null
+        });
       })
       .catch((err) => {
         if (seq !== rewardSeqRef.current) return;
@@ -559,7 +566,7 @@ export function CheckoutModal({
         hasPrimaryCustomer,
         maxParticipants: groupSettings?.max_participants_per_invoice || 20
       });
-      const safeValidityMinutes = Math.max(1, Math.min(120, parseInt(groupValidityMinutes, 10) || 2));
+      const safeValidityMinutes = Math.max(1, Math.min(120, parseInt(groupValidityMinutes, 10) || 5));
       const requestedGroupPayload = (groupOtpEnabled && groupSettings?.group_checkin_enabled)
         ? {
             enabled: true,
@@ -578,6 +585,7 @@ export function CheckoutModal({
             tenders,
             ...(selectedCustomerId ? { customerId: selectedCustomerId } : {}),
             ...(selectedRewardId ? { rewardId: selectedRewardId } : {}),
+            ...(requestedGroupPayload ? { groupCheckin: requestedGroupPayload } : {}),
             customerName: resolvedCustomerName
           },
           idempotencyKey
@@ -1229,6 +1237,30 @@ export function CheckoutModal({
                 </button>
               )}
             </div>
+            {customerLoyaltySummary && (
+              <div style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '10px',
+                fontSize: '0.76rem',
+                color: '#065F46',
+                marginBottom: '8px',
+                padding: '6px 8px',
+                borderRadius: '6px',
+                backgroundColor: '#ECFDF5',
+                border: '1px solid #A7F3D0'
+              }}>
+                <span>Points: <strong>{customerLoyaltySummary.points_balance}</strong></span>
+                {customerLoyaltySummary.streak && customerLoyaltySummary.streak.required_days > 0 && (
+                  <span>
+                    Visits: <strong>{customerLoyaltySummary.streak.current_streak} / {customerLoyaltySummary.streak.required_days}</strong>
+                  </span>
+                )}
+                <span>
+                  Rewards Ready: <strong>{rewardState.rewards.filter((r) => r.is_redeemable).length}</strong>
+                </span>
+              </div>
+            )}
             {rewardState.loading ? (
               <div style={{ fontSize: '0.78rem', color: '#047857' }}>Checking eligible rewards...</div>
             ) : rewardState.error ? (

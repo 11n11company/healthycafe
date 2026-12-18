@@ -1318,9 +1318,30 @@ async function consumeStockForInvoiceTx(client, { companyId, invoiceId, userId }
 
   const defaultLoc = await getDefaultStockLocation(client, companyId);
 
-  // Collect all stock requirements before deducting
-  // Key: inventoryItemId, Value: { item, requiredQty }
-  const deductions = [];
+  // Collect all stock requirements before deducting, aggregated by inventoryItemId
+  // so duplicate products (e.g. paid + reward item sharing the same inventory item)
+  // never collide on uq_stock_movement_source_item.
+  const deductionMap = new Map();
+  function addDeduction(entry) {
+    const existing = deductionMap.get(entry.inventoryItemId);
+    if (!existing) {
+      deductionMap.set(entry.inventoryItemId, {
+        ...entry,
+        reasons: [entry.reason]
+      });
+      return;
+    }
+    existing.quantity += entry.quantity;
+    existing.allowNegative = existing.allowNegative && entry.allowNegative;
+    if (entry.reason && !existing.reasons.includes(entry.reason)) {
+      existing.reasons.push(entry.reason);
+    }
+    existing.reason = existing.reasons.join('; ');
+    if (existing.recipeId !== entry.recipeId) {
+      existing.recipeId = existing.recipeId || entry.recipeId || null;
+      existing.recipeVersion = existing.recipeVersion || entry.recipeVersion || null;
+    }
+  }
 
   for (const item of itemsRes.rows) {
     const soldQty = Number(item.quantity);
@@ -1337,7 +1358,7 @@ async function consumeStockForInvoiceTx(client, { companyId, invoiceId, userId }
     if (mapRes.rows.length > 0) {
       const map = mapRes.rows[0];
       const requiredQty = soldQty * Number(map.quantity_multiplier);
-      deductions.push({
+      addDeduction({
         inventoryItemId: map.inventory_item_id,
         sku: map.sku,
         name: map.name,
@@ -1371,7 +1392,7 @@ async function consumeStockForInvoiceTx(client, { companyId, invoiceId, userId }
         const compQty = Number(row.component_quantity);
         const requiredQty = (soldQty * compQty) / yieldQty;
 
-        deductions.push({
+        addDeduction({
           inventoryItemId: row.inventory_item_id,
           sku: row.sku,
           name: row.name,
@@ -1387,6 +1408,8 @@ async function consumeStockForInvoiceTx(client, { companyId, invoiceId, userId }
       }
     }
   }
+
+  const deductions = Array.from(deductionMap.values());
 
   // Preflight check: verify all deductions have sufficient stock
   for (const d of deductions) {

@@ -82,6 +82,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   tenant_monthly_cap: 10000,
   max_retry_attempts: 3,
   retry_base_delay_seconds: 60,
+  unused_reward_reminder_days: 7,
   quick_message_near_streak_template: DEFAULT_QUICK_NEAR_STREAK_TEMPLATE,
   quick_message_general_template: DEFAULT_QUICK_GENERAL_TEMPLATE
 });
@@ -164,6 +165,7 @@ function mapSettingsRow(row, companyId) {
     tenant_monthly_cap: row.tenant_monthly_cap === null ? null : Number(row.tenant_monthly_cap),
     max_retry_attempts: Number(row.max_retry_attempts),
     retry_base_delay_seconds: Number(row.retry_base_delay_seconds),
+    unused_reward_reminder_days: Number(row.unused_reward_reminder_days || DEFAULT_SETTINGS.unused_reward_reminder_days),
     quick_message_near_streak_template: row.quick_message_near_streak_template || DEFAULT_QUICK_NEAR_STREAK_TEMPLATE,
     quick_message_general_template: row.quick_message_general_template || DEFAULT_QUICK_GENERAL_TEMPLATE,
     updated_by: row.updated_by || null,
@@ -258,6 +260,13 @@ async function updateSettings(companyId, userId, payload = {}, dbPool = pool, au
     const tenantMonthlyCap = payload.tenant_monthly_cap === null ? null : parseIntBounded(payload.tenant_monthly_cap, 'tenant_monthly_cap', 1, 3000000, current.tenant_monthly_cap);
     const maxRetry = parseIntBounded(payload.max_retry_attempts, 'max_retry_attempts', 0, 10, current.max_retry_attempts);
     const baseDelay = parseIntBounded(payload.retry_base_delay_seconds, 'retry_base_delay_seconds', 10, 3600, current.retry_base_delay_seconds);
+    const unusedRewardReminderDays = parseIntBounded(
+      payload.unused_reward_reminder_days,
+      'unused_reward_reminder_days',
+      1,
+      90,
+      current.unused_reward_reminder_days
+    );
 
     const bpnId = payload.business_phone_number_id !== undefined
       ? (payload.business_phone_number_id ? String(payload.business_phone_number_id).trim().slice(0, 64) : null)
@@ -281,9 +290,10 @@ async function updateSettings(companyId, userId, payload = {}, dbPool = pool, au
          default_language, timezone, quiet_hours_start, quiet_hours_end,
          max_messages_per_customer_per_day, max_messages_per_customer_per_week,
          tenant_daily_cap, tenant_monthly_cap, max_retry_attempts, retry_base_delay_seconds,
+         unused_reward_reminder_days,
          quick_message_near_streak_template, quick_message_general_template,
          updated_by, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, CURRENT_TIMESTAMP)
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, CURRENT_TIMESTAMP)
        ON CONFLICT (company_id) DO UPDATE SET
          enabled = EXCLUDED.enabled,
          business_phone_number_id = EXCLUDED.business_phone_number_id,
@@ -298,6 +308,7 @@ async function updateSettings(companyId, userId, payload = {}, dbPool = pool, au
          tenant_monthly_cap = EXCLUDED.tenant_monthly_cap,
          max_retry_attempts = EXCLUDED.max_retry_attempts,
          retry_base_delay_seconds = EXCLUDED.retry_base_delay_seconds,
+         unused_reward_reminder_days = EXCLUDED.unused_reward_reminder_days,
          quick_message_near_streak_template = EXCLUDED.quick_message_near_streak_template,
          quick_message_general_template = EXCLUDED.quick_message_general_template,
          updated_by = EXCLUDED.updated_by,
@@ -306,7 +317,7 @@ async function updateSettings(companyId, userId, payload = {}, dbPool = pool, au
       [
         companyId, enabled, bpnId, displayNum, defaultLang, timezone,
         qStart, qEnd, maxDay, maxWeek, tenantDailyCap, tenantMonthlyCap,
-        maxRetry, baseDelay, nearStreakTpl, generalTpl, userId
+        maxRetry, baseDelay, unusedRewardReminderDays, nearStreakTpl, generalTpl, userId
       ]
     );
 
@@ -545,6 +556,7 @@ function validateTriggerConfig(eventType, rawCfg = {}) {
   const clean = {};
   if (rawCfg.remainingDays !== undefined) clean.remainingDays = parseIntBounded(rawCfg.remainingDays, 'remainingDays', 1, 30, 1);
   if (rawCfg.offsetDays !== undefined) clean.offsetDays = parseIntBounded(rawCfg.offsetDays, 'offsetDays', 1, 60, 1);
+  if (rawCfg.unusedDays !== undefined) clean.unusedDays = parseIntBounded(rawCfg.unusedDays, 'unusedDays', 1, 90, 7);
   if (rawCfg.inactivityDays !== undefined) clean.inactivityDays = parseIntBounded(rawCfg.inactivityDays, 'inactivityDays', 3, 365, 14);
   if (rawCfg.cooldownDays !== undefined) clean.cooldownDays = parseIntBounded(rawCfg.cooldownDays, 'cooldownDays', 3, 365, 14);
   if (rawCfg.reminderHourLocal !== undefined) clean.reminderHourLocal = parseIntBounded(rawCfg.reminderHourLocal, 'reminderHourLocal', 0, 23, 10);
@@ -1972,7 +1984,7 @@ async function runWhatsappSchedulerTick(dbPool = pool, { batchSize = 100 } = {})
 
     let scheduledCount = 0;
     const enabledRes = await lockClient.query(
-      `SELECT company_id, timezone FROM whatsapp_automation_settings WHERE enabled = TRUE`
+      `SELECT company_id, timezone, unused_reward_reminder_days FROM whatsapp_automation_settings WHERE enabled = TRUE`
     );
 
     for (const comp of enabledRes.rows) {
@@ -2022,6 +2034,7 @@ async function runWhatsappSchedulerTick(dbPool = pool, { batchSize = 100 } = {})
           }
         } else if (rule.event_type === 'REWARD_EXPIRY_REMINDER') {
           const offsetDays = cfg.offsetDays || 2;
+          const unusedDays = Number(cfg.unusedDays || comp.unused_reward_reminder_days || 7);
           const expRes = await lockClient.query(
             `SELECT id, customer_id, reward_type, reward_product_name_snapshot, reward_quantity,
                     reward_discount_percent, reward_discount_amount, reward_bonus_points, expires_at
@@ -2047,6 +2060,41 @@ async function runWhatsappSchedulerTick(dbPool = pool, { batchSize = 100 } = {})
                 variables: {
                   reward_name: formatRewardDisplayName(row),
                   reward_expiry: new Date(row.expires_at).toISOString().slice(0, 10)
+                }
+              });
+              await lockClient.query('COMMIT');
+              if (out) scheduledCount += 1;
+            } catch {
+              await lockClient.query('ROLLBACK').catch(() => {});
+            }
+          }
+
+          // Also remind customers holding an unused AVAILABLE reward after N days (default 7 days)
+          const unusedRes = await lockClient.query(
+            `SELECT id, customer_id, reward_type, reward_product_name_snapshot, reward_quantity,
+                    reward_discount_percent, reward_discount_amount, reward_bonus_points,
+                    COALESCE(issued_at, created_at) AS issued_at_ts, expires_at
+             FROM loyalty_customer_rewards
+             WHERE company_id = $1
+               AND status = 'AVAILABLE'
+               AND COALESCE(issued_at, created_at) <= CURRENT_TIMESTAMP - ($2 * INTERVAL '1 day')
+               AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP + ($3 * INTERVAL '1 day'))
+             LIMIT $4`,
+            [comp.company_id, unusedDays, offsetDays, batchSize]
+          );
+          for (const row of unusedRes.rows) {
+            try {
+              await lockClient.query('BEGIN');
+              const out = await enqueueWhatsappAutomationEventTx(lockClient, {
+                companyId: comp.company_id,
+                customerId: row.customer_id,
+                eventType: 'REWARD_EXPIRY_REMINDER',
+                sourceEventRef: `unused_${unusedDays}d`,
+                sourceEntityId: row.id,
+                idempotencyKey: `UNUSED_REWARD:${row.id}:${unusedDays}`,
+                variables: {
+                  reward_name: formatRewardDisplayName(row),
+                  reward_expiry: row.expires_at ? new Date(row.expires_at).toISOString().slice(0, 10) : 'No Expiry'
                 }
               });
               await lockClient.query('COMMIT');

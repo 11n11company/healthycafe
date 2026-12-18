@@ -42,7 +42,8 @@ export function WhatsAppAutomationAdmin() {
     tenant_daily_cap: 500,
     tenant_monthly_cap: 10000,
     max_retry_attempts: 3,
-    retry_base_delay_seconds: 60
+    retry_base_delay_seconds: 60,
+    unused_reward_reminder_days: 7
   });
   const [savedSettingsJson, setSavedSettingsJson] = useState('');
   const [providerReadiness, setProviderReadiness] = useState({ ready: false, mode: 'UNCONFIGURED', graphApiVersion: 'v22.0' });
@@ -385,6 +386,10 @@ export function WhatsAppAutomationAdmin() {
             <span className="ui-label">Tenant Monthly Cap</span>
             <input type="number" min="1" max="1000000" className="ui-input" value={settings.tenant_monthly_cap || ''} disabled={!canConfigure} onChange={(e) => setSettings((s) => ({ ...s, tenant_monthly_cap: e.target.value ? Number(e.target.value) : null }))} />
           </label>
+          <label className="ui-field">
+            <span className="ui-label">Unused Reward Reminder After (Days)</span>
+            <input type="number" min="1" max="90" className="ui-input" value={settings.unused_reward_reminder_days ?? 7} disabled={!canConfigure} onChange={(e) => setSettings((s) => ({ ...s, unused_reward_reminder_days: e.target.value ? Number(e.target.value) : 7 }))} />
+          </label>
 
           <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
             <span className="text-xs text-muted">Meta Cloud API access tokens and webhook secrets are managed strictly via server environment secrets.</span>
@@ -435,10 +440,16 @@ export function WhatsAppAutomationAdmin() {
                     </label>
                   )}
                   {rule.event_type === 'REWARD_EXPIRY_REMINDER' && (
-                    <label className="ui-field" style={{ width: '120px' }}>
-                      <span className="ui-label">Days Before</span>
-                      <input type="number" min="1" max="60" className="ui-input" disabled={!canManageRules} value={rule.trigger_config?.offsetDays ?? 2} onChange={(e) => updateLocalRule(rule.event_type, { trigger_config: { ...(rule.trigger_config || {}), offsetDays: Number(e.target.value) } })} />
-                    </label>
+                    <>
+                      <label className="ui-field" style={{ width: '110px' }}>
+                        <span className="ui-label">Unused (Days)</span>
+                        <input type="number" min="1" max="90" className="ui-input" disabled={!canManageRules} value={rule.trigger_config?.unusedDays ?? settings.unused_reward_reminder_days ?? 7} onChange={(e) => updateLocalRule(rule.event_type, { trigger_config: { ...(rule.trigger_config || {}), unusedDays: Number(e.target.value) } })} />
+                      </label>
+                      <label className="ui-field" style={{ width: '110px' }}>
+                        <span className="ui-label">Expiry (Days)</span>
+                        <input type="number" min="1" max="60" className="ui-input" disabled={!canManageRules} value={rule.trigger_config?.offsetDays ?? 2} onChange={(e) => updateLocalRule(rule.event_type, { trigger_config: { ...(rule.trigger_config || {}), offsetDays: Number(e.target.value) } })} />
+                      </label>
+                    </>
                   )}
                   {rule.event_type === 'CUSTOMER_REENGAGEMENT' && (
                     <label className="ui-field" style={{ width: '120px' }}>

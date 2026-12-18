@@ -138,6 +138,7 @@ async function evaluateBusinessDateSpendTx(client, {
          AND NOT COALESCE(i.is_deleted, FALSE)
          AND COALESCE(i.is_active, TRUE)
          AND i.payment_status = 'PAID'
+         AND i.loyalty_reward_id IS NULL
          AND (COALESCE(i.settled_at, i.created_at) AT TIME ZONE $3)::date = $4::date
        ORDER BY COALESCE(i.settled_at, i.created_at) ASC, i.id ASC
      )
@@ -471,10 +472,11 @@ async function recordStreakForSettledInvoiceTx(client, {
     }
 
     const graceUsed = Number(activeCycle.grace_days_used || 0);
+    const neverResets = cycleVersion.missed_day_policy === 'NEVER_RESET';
     const isGraceEligible = cycleVersion.missed_day_policy === 'GRACE_1_DAY' && graceUsed === 0;
     const maxAllowedGap = isGraceEligible ? 2 : 1;
 
-    if (dayDiff !== null && dayDiff > maxAllowedGap) {
+    if (!neverResets && dayDiff !== null && dayDiff > maxAllowedGap) {
       // Missed too many days (or second missed day when 1 grace day was already used) -> RESET cycle
       const resetReason = (cycleVersion.missed_day_policy === 'GRACE_1_DAY' && dayDiff === 2 && graceUsed >= 1)
         ? 'SECOND_MISSED_DAY_EXCEEDED_GRACE'
@@ -1072,7 +1074,7 @@ async function recomputeCycleByIdTx(client, {
     } else {
       const gap = calendarDayDiff(lastDate, r.business_date);
       const canUseGrace = cycle.missed_day_policy === 'GRACE_1_DAY' && graceDaysUsed === 0;
-      if (gap === 1) {
+      if (cycle.missed_day_policy === 'NEVER_RESET' || gap === 1) {
         uninterruptedCount += 1;
         lastDate = r.business_date;
       } else if (gap === 2 && canUseGrace) {
@@ -1654,9 +1656,10 @@ async function getCustomerStreakStatus(companyId, customerId, dbPool = pool) {
     const lastDateStr = active.last_qualifying_date_str || active.last_qualifying_date;
     const gapToToday = lastDateStr ? calendarDayDiff(lastDateStr, todayBusinessDate) : 0;
     const graceUsed = Number(active.grace_days_used || 0);
+    const neverResets = active.missed_day_policy === 'NEVER_RESET';
     const maxNextGap = (active.missed_day_policy === 'GRACE_1_DAY' && graceUsed === 0) ? 2 : 1;
-    const isExpired = gapToToday !== null && gapToToday > maxNextGap;
-    const inGraceWindow = active.missed_day_policy === 'GRACE_1_DAY' && graceUsed === 0 && gapToToday === 2;
+    const isExpired = !neverResets && gapToToday !== null && gapToToday > maxNextGap;
+    const inGraceWindow = !neverResets && active.missed_day_policy === 'GRACE_1_DAY' && graceUsed === 0 && gapToToday === 2;
     const effectiveCompletedDays = isExpired ? 0 : Number(active.completed_days);
     const requiredDays = Number(active.required_streak_days);
 

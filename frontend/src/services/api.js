@@ -1188,9 +1188,51 @@ export const api = {
       request(`/group-checkins/claims/${encodeURIComponent(claimId)}/reject`, { method: 'POST', body: { reason } })
   },
   publicGroupCheckin: {
-    getConfig: (token) => request(`/public/group-checkins/${encodeURIComponent(token)}`),
+    _fetch: async (path, { method = 'GET', body = undefined, csrfToken = '' } = {}) => {
+      const headers = {};
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      if (csrfToken) headers['X-Customer-CSRF'] = csrfToken;
+      const res = await fetch(`${API_BASE}/public/group-checkins${path}`, {
+        method,
+        credentials: 'include',
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw Object.assign(new Error(json?.error?.message || 'Bill check-in request failed.'), {
+          status: res.status,
+          code: json?.error?.code,
+          details: json?.error?.details
+        });
+      }
+      return json;
+    },
+    getConfig: (token) => api.publicGroupCheckin._fetch(`/${encodeURIComponent(token)}`),
+    getSessionSummary: (token) => api.publicGroupCheckin._fetch(`/${encodeURIComponent(token)}/session-summary`),
+    submitAuthenticatedClaim: (token, payload, csrfToken) =>
+      api.publicGroupCheckin._fetch(`/${encodeURIComponent(token)}/authenticated-claim`, {
+        method: 'POST',
+        body: payload,
+        csrfToken
+      }),
+    requestMobileOtp: (token, payload) =>
+      api.publicGroupCheckin._fetch(`/${encodeURIComponent(token)}/mobile-otp/request`, {
+        method: 'POST',
+        body: payload
+      }),
+    verifyMobileOtp: (token, payload) =>
+      api.publicGroupCheckin._fetch(`/${encodeURIComponent(token)}/mobile-otp/verify`, {
+        method: 'POST',
+        body: payload
+      }),
+    completeVerifiedRegistrationAndClaim: (token, payload) =>
+      api.publicGroupCheckin._fetch(`/${encodeURIComponent(token)}/mobile-otp/complete-and-claim`, {
+        method: 'POST',
+        body: payload
+      }),
     submitClaim: (token, payload) =>
-      request(`/public/group-checkins/${encodeURIComponent(token)}/claims`, { method: 'POST', body: payload })
+      api.publicGroupCheckin._fetch(`/${encodeURIComponent(token)}/claims`, { method: 'POST', body: payload })
   },
   digitalMenu: {
     getSettings: () => request('/digital-menu/settings'),

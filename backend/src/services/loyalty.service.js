@@ -14,7 +14,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const CODE_REGEX = /^[A-Z0-9_]{2,50}$/;
 
 const ALLOWED_SPEND_BASIS = new Set(['PER_INVOICE', 'DAILY_CUMULATIVE']);
-const ALLOWED_MISSED_DAY_POLICIES = new Set(['RESET_STREAK', 'GRACE_1_DAY']);
+const ALLOWED_MISSED_DAY_POLICIES = new Set(['RESET_STREAK', 'GRACE_1_DAY', 'NEVER_RESET']);
 const ALLOWED_REWARD_TYPES = new Set(['FREE_PRODUCT', 'PERCENT_DISCOUNT', 'FIXED_DISCOUNT', 'BONUS_POINTS']);
 const ALLOWED_ROUNDING_MODES = new Set(['FLOOR', 'ROUND_HALF_UP', 'CEIL']);
 const ALLOWED_METADATA_KEYS = new Set(['allowQrCheckinExtension', 'eligibleChannels', 'transitionNote']);
@@ -183,10 +183,10 @@ async function validateAndNormalizeProgramConfig(companyId, rawPayload = {}, exi
   const base = existingDraft || {
     program_name: 'HealthyCafe Loyalty Rewards',
     streak_enabled: true,
-    required_streak_days: 5,
+    required_streak_days: 4,
     min_qualifying_spend: '0.00',
     spend_evaluation_basis: 'PER_INVOICE',
-    missed_day_policy: 'RESET_STREAK',
+    missed_day_policy: 'NEVER_RESET',
     is_repeatable: true,
     reward_type: 'FREE_PRODUCT',
     reward_product_id: null,
@@ -200,7 +200,7 @@ async function validateAndNormalizeProgramConfig(companyId, rawPayload = {}, exi
     points_earned_per_unit: 10,
     points_rounding_mode: 'FLOOR',
     effective_from: null,
-    rule_metadata: {}
+    rule_metadata: { allowQrCheckinExtension: true }
   };
 
   const rawName = pickField(rawPayload, 'programName', 'program_name', rawPayload.name ?? base.program_name);
@@ -241,7 +241,7 @@ async function validateAndNormalizeProgramConfig(companyId, rawPayload = {}, exi
   ).trim().toUpperCase();
   if (!ALLOWED_MISSED_DAY_POLICIES.has(missedDayPolicy)) {
     throw new LoyaltyError(
-      'missedDayPolicy must be RESET_STREAK or GRACE_1_DAY.',
+      'missedDayPolicy must be RESET_STREAK, GRACE_1_DAY, or NEVER_RESET.',
       'INVALID_LOYALTY_CONFIG',
       400
     );

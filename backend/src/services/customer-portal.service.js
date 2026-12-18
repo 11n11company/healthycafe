@@ -665,188 +665,200 @@ async function getPublicPortalEntryByToken(rawToken, dbPool = pool) {
   }
 }
 
-async function requestPortalOtpChallenge(rawToken, payload = {}, dbPool = pool, auditContext = {}) {
-  const rawPhone = payload.phone ?? payload.mobile ?? '';
+async function issueCompanyMobileOtpChallengeTx(client, {
+  companyId,
+  portalQrId = null,
+  rawPhone,
+  channel = 'SMS',
+  auditActionPrefix = 'CUSTOMER_PORTAL',
+  auditContext = {}
+}) {
   const norm = normalizePhoneNumber(rawPhone);
   if (!norm.valid || !norm.normalized) {
     throw new CustomerPortalError('Please enter a valid mobile number.', 'INVALID_PHONE', 400);
   }
-
-  const channel = payload.channel ? String(payload.channel).trim().toUpperCase() : 'SMS';
-  if (!['SMS', 'WHATSAPP'].includes(channel)) {
+  const cleanChannel = channel ? String(channel).trim().toUpperCase() : 'SMS';
+  if (!['SMS', 'WHATSAPP'].includes(cleanChannel)) {
     throw new CustomerPortalError('Unsupported verification channel.', 'INVALID_CHANNEL', 400);
   }
 
+  const phoneHash = hashPhone(companyId, norm.normalized);
+  const lockHash = crypto.createHash('sha256').update(`${companyId}:otp_req:${phoneHash}`).digest().readInt32BE(0);
+  await client.query('SELECT pg_advisory_xact_lock($1)', [lockHash]);
+
+  const cooldownRes = await client.query(
+    `SELECT id, created_at
+     FROM customer_auth_challenges
+     WHERE company_id = $1
+       AND phone_hash = $2
+       AND delivery_status = 'SENT'
+       AND created_at > CURRENT_TIMESTAMP - ($3 * INTERVAL '1 second')
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [companyId, phoneHash, OTP_RESEND_COOLDOWN_SECONDS]
+  );
+  if (cooldownRes.rows.length > 0) {
+    throw new CustomerPortalError(
+      `Please wait ${OTP_RESEND_COOLDOWN_SECONDS} seconds before requesting another verification code.`,
+      'OTP_RESEND_COOLDOWN',
+      429
+    );
+  }
+
+  const [phoneHourlyRes, companyHourlyRes] = await Promise.all([
+    client.query(
+      `SELECT COUNT(*)::int AS cnt
+       FROM customer_auth_challenges
+       WHERE company_id = $1 AND phone_hash = $2
+         AND created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour'`,
+      [companyId, phoneHash]
+    ),
+    client.query(
+      `SELECT COUNT(*)::int AS cnt
+       FROM customer_auth_challenges
+       WHERE company_id = $1
+         AND created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour'`,
+      [companyId]
+    )
+  ]);
+  if (phoneHourlyRes.rows[0].cnt >= OTP_MAX_PHONE_PER_HOUR) {
+    throw new CustomerPortalError(
+      'Hourly verification limit reached for this mobile number. Please try again later.',
+      'OTP_PHONE_HOURLY_LIMIT',
+      429
+    );
+  }
+  if (companyHourlyRes.rows[0].cnt >= OTP_MAX_COMPANY_PER_HOUR) {
+    throw new CustomerPortalError(
+      'Verification service is temporarily busy. Please try again shortly.',
+      'OTP_COMPANY_HOURLY_LIMIT',
+      429
+    );
+  }
+
+  await client.query(
+    `UPDATE customer_auth_challenges
+     SET invalidated_at = CURRENT_TIMESTAMP
+     WHERE company_id = $1
+       AND phone_hash = $2
+       AND consumed_at IS NULL
+       AND invalidated_at IS NULL`,
+    [companyId, phoneHash]
+  );
+
+  const custRes = await client.query(
+    `SELECT id FROM customers WHERE company_id = $1 AND phone_e164 = $2 LIMIT 1`,
+    [companyId, norm.normalized]
+  );
+  const customerId = custRes.rows[0]?.id || null;
+
+  const challengeId = crypto.randomUUID();
+  const otpCode = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  const otpHash = hashOtp(companyId, challengeId, phoneHash, 'PORTAL_LOGIN', otpCode);
+  const maskedPhone = maskPhoneNumber(norm.normalized);
+
+  await client.query(
+    `INSERT INTO customer_auth_challenges (
+       id, company_id, portal_qr_id, customer_id, phone_hash, phone_masked,
+       otp_hash, provider_name, channel, challenge_purpose, delivery_status,
+       attempt_count, max_attempts, expires_at
+     ) VALUES (
+       $1, $2, $3, $4, $5, $6,
+       $7, 'PENDING', $8, 'PORTAL_LOGIN', 'PENDING',
+       0, $9, CURRENT_TIMESTAMP + ($10 * INTERVAL '1 second')
+     )`,
+    [
+      challengeId,
+      companyId,
+      portalQrId,
+      customerId,
+      phoneHash,
+      maskedPhone,
+      otpHash,
+      cleanChannel,
+      OTP_MAX_ATTEMPTS,
+      OTP_TTL_SECONDS
+    ]
+  );
+
+  let deliveryResult;
+  try {
+    deliveryResult = await sendAuthenticationCode({
+      companyId,
+      destination: norm.normalized,
+      code: otpCode,
+      expiresIn: OTP_TTL_SECONDS,
+      challengeId,
+      channel: cleanChannel
+    });
+  } catch (provErr) {
+    await client.query(
+      `UPDATE customer_auth_challenges
+       SET delivery_status = 'FAILED',
+           failure_reason = $1
+       WHERE id = $2`,
+      [String(provErr.code || 'DELIVERY_FAILED').slice(0, 160), challengeId]
+    );
+    await recordAuditEventTx(client, {
+      companyId,
+      action: `${auditActionPrefix}_OTP_DELIVERY_FAILED`,
+      entityType: 'CUSTOMER_AUTH_CHALLENGE',
+      entityId: challengeId,
+      newValues: { reason: provErr.code || 'DELIVERY_FAILED' },
+      ipAddress: auditContext.ipAddress || null,
+      userAgent: auditContext.userAgent || null
+    });
+    await client.query('COMMIT');
+    throw new CustomerPortalError(
+      provErr.message || 'Unable to deliver verification code right now.',
+      provErr.code || 'OTP_PROVIDER_UNAVAILABLE',
+      provErr.statusCode || 503
+    );
+  }
+
+  await client.query(
+    `UPDATE customer_auth_challenges
+     SET delivery_status = 'SENT',
+         provider_name = $1,
+         channel = $2
+     WHERE id = $3`,
+    [deliveryResult.providerName || 'MOCK', deliveryResult.channel || cleanChannel, challengeId]
+  );
+
+  await recordAuditEventTx(client, {
+    companyId,
+    action: `${auditActionPrefix}_OTP_REQUESTED`,
+    entityType: 'CUSTOMER_AUTH_CHALLENGE',
+    entityId: challengeId,
+    newValues: { channel: deliveryResult.channel || cleanChannel },
+    ipAddress: auditContext.ipAddress || null,
+    userAgent: auditContext.userAgent || null
+  });
+
+  return {
+    challenge_id: challengeId,
+    masked_phone: maskedPhone,
+    expires_in_seconds: OTP_TTL_SECONDS,
+    resend_cooldown_seconds: OTP_RESEND_COOLDOWN_SECONDS,
+    message: 'If this mobile number is eligible, a verification code has been sent.'
+  };
+}
+
+async function requestPortalOtpChallenge(rawToken, payload = {}, dbPool = pool, auditContext = {}) {
   const client = await dbPool.connect();
   try {
     await client.query('BEGIN');
     const ctx = await resolvePublicPortalQrTx(client, rawToken);
-    const phoneHash = hashPhone(ctx.companyId, norm.normalized);
-
-    // Lock per (company, phoneHash) to serialize concurrent OTP requests & cooldown
-    const lockHash = crypto.createHash('sha256').update(`${ctx.companyId}:otp_req:${phoneHash}`).digest().readInt32BE(0);
-    await client.query('SELECT pg_advisory_xact_lock($1)', [lockHash]);
-
-    const cooldownRes = await client.query(
-      `SELECT id, created_at
-       FROM customer_auth_challenges
-       WHERE company_id = $1
-         AND phone_hash = $2
-         AND delivery_status = 'SENT'
-         AND created_at > CURRENT_TIMESTAMP - ($3 * INTERVAL '1 second')
-       ORDER BY created_at DESC
-       LIMIT 1`,
-      [ctx.companyId, phoneHash, OTP_RESEND_COOLDOWN_SECONDS]
-    );
-    if (cooldownRes.rows.length > 0) {
-      throw new CustomerPortalError(
-        `Please wait ${OTP_RESEND_COOLDOWN_SECONDS} seconds before requesting another verification code.`,
-        'OTP_RESEND_COOLDOWN',
-        429
-      );
-    }
-
-    // Durable rolling-window abuse limits (per normalized phone/hour and per company/hour)
-    const [phoneHourlyRes, companyHourlyRes] = await Promise.all([
-      client.query(
-        `SELECT COUNT(*)::int AS cnt
-         FROM customer_auth_challenges
-         WHERE company_id = $1 AND phone_hash = $2
-           AND created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour'`,
-        [ctx.companyId, phoneHash]
-      ),
-      client.query(
-        `SELECT COUNT(*)::int AS cnt
-         FROM customer_auth_challenges
-         WHERE company_id = $1
-           AND created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour'`,
-        [ctx.companyId]
-      )
-    ]);
-    if (phoneHourlyRes.rows[0].cnt >= OTP_MAX_PHONE_PER_HOUR) {
-      throw new CustomerPortalError(
-        'Hourly verification limit reached for this mobile number. Please try again later.',
-        'OTP_PHONE_HOURLY_LIMIT',
-        429
-      );
-    }
-    if (companyHourlyRes.rows[0].cnt >= OTP_MAX_COMPANY_PER_HOUR) {
-      throw new CustomerPortalError(
-        'Verification service is temporarily busy. Please try again shortly.',
-        'OTP_COMPANY_HOURLY_LIMIT',
-        429
-      );
-    }
-
-    // Invalidate prior active unconsumed challenges for this phone
-    await client.query(
-      `UPDATE customer_auth_challenges
-       SET invalidated_at = CURRENT_TIMESTAMP
-       WHERE company_id = $1
-         AND phone_hash = $2
-         AND consumed_at IS NULL
-         AND invalidated_at IS NULL`,
-      [ctx.companyId, phoneHash]
-    );
-
-    // Look up customer silently (never reveal existence in response!)
-    const custRes = await client.query(
-      `SELECT id FROM customers WHERE company_id = $1 AND phone_e164 = $2 LIMIT 1`,
-      [ctx.companyId, norm.normalized]
-    );
-    const customerId = custRes.rows[0]?.id || null;
-
-    const challengeId = crypto.randomUUID();
-    const otpCode = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-    const otpHash = hashOtp(ctx.companyId, challengeId, phoneHash, 'PORTAL_LOGIN', otpCode);
-    const maskedPhone = maskPhoneNumber(norm.normalized);
-
-    await client.query(
-      `INSERT INTO customer_auth_challenges (
-         id, company_id, portal_qr_id, customer_id, phone_hash, phone_masked,
-         otp_hash, provider_name, channel, challenge_purpose, delivery_status,
-         attempt_count, max_attempts, expires_at
-       ) VALUES (
-         $1, $2, $3, $4, $5, $6,
-         $7, 'PENDING', $8, 'PORTAL_LOGIN', 'PENDING',
-         0, $9, CURRENT_TIMESTAMP + ($10 * INTERVAL '1 second')
-       )`,
-      [
-        challengeId,
-        ctx.companyId,
-        ctx.qrId,
-        customerId,
-        phoneHash,
-        maskedPhone,
-        otpHash,
-        channel,
-        OTP_MAX_ATTEMPTS,
-        OTP_TTL_SECONDS
-      ]
-    );
-
-    let deliveryResult;
-    try {
-      deliveryResult = await sendAuthenticationCode({
-        companyId: ctx.companyId,
-        destination: norm.normalized,
-        code: otpCode,
-        expiresIn: OTP_TTL_SECONDS,
-        challengeId,
-        channel
-      });
-    } catch (provErr) {
-      await client.query(
-        `UPDATE customer_auth_challenges
-         SET delivery_status = 'FAILED',
-             failure_reason = $1
-         WHERE id = $2`,
-        [String(provErr.code || 'DELIVERY_FAILED').slice(0, 160), challengeId]
-      );
-      await recordAuditEventTx(client, {
-        companyId: ctx.companyId,
-        action: 'CUSTOMER_PORTAL_OTP_DELIVERY_FAILED',
-        entityType: 'CUSTOMER_AUTH_CHALLENGE',
-        entityId: challengeId,
-        newValues: { reason: provErr.code || 'DELIVERY_FAILED' },
-        ipAddress: auditContext.ipAddress || null,
-        userAgent: auditContext.userAgent || null
-      });
-      await client.query('COMMIT');
-      throw new CustomerPortalError(
-        provErr.message || 'Unable to deliver verification code right now.',
-        provErr.code || 'OTP_PROVIDER_UNAVAILABLE',
-        provErr.statusCode || 503
-      );
-    }
-
-    await client.query(
-      `UPDATE customer_auth_challenges
-       SET delivery_status = 'SENT',
-           provider_name = $1,
-           channel = $2
-       WHERE id = $3`,
-      [deliveryResult.providerName || 'MOCK', deliveryResult.channel || channel, challengeId]
-    );
-
-    await recordAuditEventTx(client, {
+    const result = await issueCompanyMobileOtpChallengeTx(client, {
       companyId: ctx.companyId,
-      action: 'CUSTOMER_PORTAL_OTP_REQUESTED',
-      entityType: 'CUSTOMER_AUTH_CHALLENGE',
-      entityId: challengeId,
-      newValues: { channel: deliveryResult.channel || channel },
-      ipAddress: auditContext.ipAddress || null,
-      userAgent: auditContext.userAgent || null
+      portalQrId: ctx.qrId,
+      rawPhone: payload.phone ?? payload.mobile ?? '',
+      channel: payload.channel || 'SMS',
+      auditActionPrefix: 'CUSTOMER_PORTAL',
+      auditContext
     });
-
     await client.query('COMMIT');
-    return {
-      challenge_id: challengeId,
-      masked_phone: maskedPhone,
-      expires_in_seconds: OTP_TTL_SECONDS,
-      resend_cooldown_seconds: OTP_RESEND_COOLDOWN_SECONDS,
-      message: 'If this mobile number is eligible, a verification code has been sent.'
-    };
+    return result;
   } catch (err) {
     if (err instanceof CustomerPortalError && err.statusCode === 503) {
       throw err;
@@ -891,7 +903,13 @@ async function createPortalSessionTx(client, { companyId, customerId, challengeI
   return { sessionId, sessionToken, csrfToken };
 }
 
-async function verifyPortalOtpChallenge(rawToken, payload = {}, dbPool = pool, auditContext = {}) {
+async function verifyCompanyMobileOtpChallengeTx(client, {
+  companyId,
+  payload = {},
+  allowRegistration = true,
+  auditActionPrefix = 'CUSTOMER_PORTAL',
+  auditContext = {}
+}) {
   const challengeId = validateUuid(payload.challengeId ?? payload.challenge_id, 'challengeId');
   const rawCode = String(payload.code ?? payload.otp ?? '').trim();
   if (!/^\d{6}$/.test(rawCode)) {
@@ -907,169 +925,172 @@ async function verifyPortalOtpChallenge(rawToken, payload = {}, dbPool = pool, a
     phoneHashFilter = norm.normalized;
   }
 
+  const chRes = await client.query(
+    `SELECT * FROM customer_auth_challenges
+     WHERE id = $1 AND company_id = $2
+     FOR UPDATE`,
+    [challengeId, companyId]
+  );
+  if (chRes.rows.length === 0) {
+    throw new CustomerPortalError('Verification challenge not found.', 'CHALLENGE_NOT_FOUND', 404);
+  }
+  const ch = chRes.rows[0];
+
+  if (phoneHashFilter && hashPhone(companyId, phoneHashFilter) !== ch.phone_hash) {
+    throw new CustomerPortalError('Verification challenge does not match this mobile number.', 'CHALLENGE_MISMATCH', 400);
+  }
+  if (ch.delivery_status !== 'SENT') {
+    throw new CustomerPortalError('This verification challenge was not delivered.', 'CHALLENGE_NOT_SENT', 400);
+  }
+  if (ch.consumed_at) {
+    throw new CustomerPortalError('This verification code has already been used.', 'CHALLENGE_CONSUMED', 409);
+  }
+  if (ch.invalidated_at) {
+    throw new CustomerPortalError('This verification code was superseded by a newer request.', 'CHALLENGE_SUPERSEDED', 409);
+  }
+  if (new Date(ch.expires_at).getTime() <= Date.now()) {
+    throw new CustomerPortalError('This verification code has expired. Please request a new one.', 'CHALLENGE_EXPIRED', 410);
+  }
+  if (ch.attempt_count >= ch.max_attempts) {
+    throw new CustomerPortalError('Maximum verification attempts exceeded. Please request a new code.', 'MAX_ATTEMPTS_EXCEEDED', 429);
+  }
+  if (ch.challenge_purpose !== 'PORTAL_LOGIN') {
+    throw new CustomerPortalError('Challenge purpose mismatch.', 'CHALLENGE_PURPOSE_MISMATCH', 400);
+  }
+
+  const expectedHash = hashOtp(companyId, challengeId, ch.phone_hash, 'PORTAL_LOGIN', rawCode);
+  if (!timingSafeHexEqual(expectedHash, ch.otp_hash)) {
+    const nextAttempts = ch.attempt_count + 1;
+    await client.query(
+      `UPDATE customer_auth_challenges
+       SET attempt_count = $1,
+           invalidated_at = CASE WHEN $1 >= max_attempts THEN CURRENT_TIMESTAMP ELSE invalidated_at END
+       WHERE id = $2`,
+      [nextAttempts, challengeId]
+    );
+    await recordAuditEventTx(client, {
+      companyId,
+      action: `${auditActionPrefix}_OTP_FAILED`,
+      entityType: 'CUSTOMER_AUTH_CHALLENGE',
+      entityId: challengeId,
+      newValues: { attempt_count: nextAttempts },
+      ipAddress: auditContext.ipAddress || null,
+      userAgent: auditContext.userAgent || null
+    });
+    await client.query('COMMIT');
+    throw new CustomerPortalError('Incorrect verification code.', 'INVALID_OTP', 401, {
+      attempts_remaining: Math.max(0, ch.max_attempts - nextAttempts)
+    });
+  }
+
+  await client.query(
+    `UPDATE customer_auth_challenges
+     SET consumed_at = CURRENT_TIMESTAMP
+     WHERE id = $1`,
+    [challengeId]
+  );
+
+  const custSearch = await client.query(
+    `SELECT id, full_name, phone_e164, is_active
+     FROM customers
+     WHERE company_id = $1`,
+    [companyId]
+  );
+  const matchedCustomer = custSearch.rows.find((r) => hashPhone(companyId, r.phone_e164) === ch.phone_hash) || null;
+
+  if (matchedCustomer && !matchedCustomer.is_active) {
+    await recordAuditEventTx(client, {
+      companyId,
+      action: `${auditActionPrefix}_LOGIN_DENIED_INACTIVE`,
+      entityType: 'CUSTOMER',
+      entityId: matchedCustomer.id,
+      ipAddress: auditContext.ipAddress || null,
+      userAgent: auditContext.userAgent || null
+    });
+    return {
+      status: 'INACTIVE_CUSTOMER',
+      message: 'Your loyalty account is currently inactive. Please contact café staff for assistance.'
+    };
+  }
+
+  if (matchedCustomer) {
+    await client.query(
+      `UPDATE customers
+       SET phone_verification_status = 'VERIFIED',
+           phone_verified_at = CURRENT_TIMESTAMP,
+           phone_verification_method = 'OTP',
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND company_id = $2`,
+      [matchedCustomer.id, companyId]
+    );
+
+    const session = await createPortalSessionTx(client, {
+      companyId,
+      customerId: matchedCustomer.id,
+      challengeId,
+      phoneE164: matchedCustomer.phone_e164
+    });
+
+    await recordAuditEventTx(client, {
+      companyId,
+      action: `${auditActionPrefix}_LOGIN_SUCCESS`,
+      entityType: 'CUSTOMER',
+      entityId: matchedCustomer.id,
+      newValues: { sessionId: session.sessionId },
+      ipAddress: auditContext.ipAddress || null,
+      userAgent: auditContext.userAgent || null
+    });
+
+    return {
+      status: 'AUTHENTICATED',
+      customerId: matchedCustomer.id,
+      sessionToken: session.sessionToken,
+      csrfToken: session.csrfToken,
+      customer: {
+        display_name: matchedCustomer.full_name,
+        phone_masked: ch.phone_masked
+      }
+    };
+  }
+
+  if (!allowRegistration) {
+    return {
+      status: 'REGISTRATION_DISABLED',
+      message: 'Self-registration is currently disabled. Please ask our staff to register your account.'
+    };
+  }
+
+  const regToken = crypto.randomBytes(24).toString('base64url');
+  await client.query(
+    `UPDATE customer_auth_challenges
+     SET challenge_purpose = 'REGISTER_COMPLETE',
+         registration_token_hash = $1,
+         registration_expires_at = CURRENT_TIMESTAMP + ($2 * INTERVAL '1 second')
+     WHERE id = $3`,
+    [hashToken(regToken), REG_TOKEN_TTL_SECONDS, challengeId]
+  );
+  return {
+    status: 'REGISTRATION_REQUIRED',
+    challenge_id: challengeId,
+    registration_token: regToken,
+    phone_masked: ch.phone_masked
+  };
+}
+
+async function verifyPortalOtpChallenge(rawToken, payload = {}, dbPool = pool, auditContext = {}) {
   const client = await dbPool.connect();
   try {
     await client.query('BEGIN');
     const ctx = await resolvePublicPortalQrTx(client, rawToken);
-
-    const chRes = await client.query(
-      `SELECT * FROM customer_auth_challenges
-       WHERE id = $1 AND company_id = $2
-       FOR UPDATE`,
-      [challengeId, ctx.companyId]
-    );
-    if (chRes.rows.length === 0) {
-      throw new CustomerPortalError('Verification challenge not found.', 'CHALLENGE_NOT_FOUND', 404);
-    }
-    const ch = chRes.rows[0];
-
-    if (phoneHashFilter && hashPhone(ctx.companyId, phoneHashFilter) !== ch.phone_hash) {
-      throw new CustomerPortalError('Verification challenge does not match this mobile number.', 'CHALLENGE_MISMATCH', 400);
-    }
-    if (ch.delivery_status !== 'SENT') {
-      throw new CustomerPortalError('This verification challenge was not delivered.', 'CHALLENGE_NOT_SENT', 400);
-    }
-    if (ch.consumed_at) {
-      throw new CustomerPortalError('This verification code has already been used.', 'CHALLENGE_CONSUMED', 409);
-    }
-    if (ch.invalidated_at) {
-      throw new CustomerPortalError('This verification code was superseded by a newer request.', 'CHALLENGE_SUPERSEDED', 409);
-    }
-    if (new Date(ch.expires_at).getTime() <= Date.now()) {
-      throw new CustomerPortalError('This verification code has expired. Please request a new one.', 'CHALLENGE_EXPIRED', 410);
-    }
-    if (ch.attempt_count >= ch.max_attempts) {
-      throw new CustomerPortalError('Maximum verification attempts exceeded. Please request a new code.', 'MAX_ATTEMPTS_EXCEEDED', 429);
-    }
-
-    if (ch.challenge_purpose !== 'PORTAL_LOGIN') {
-      throw new CustomerPortalError('Challenge purpose mismatch.', 'CHALLENGE_PURPOSE_MISMATCH', 400);
-    }
-
-    const expectedHash = hashOtp(ctx.companyId, challengeId, ch.phone_hash, 'PORTAL_LOGIN', rawCode);
-    if (!timingSafeHexEqual(expectedHash, ch.otp_hash)) {
-      const nextAttempts = ch.attempt_count + 1;
-      await client.query(
-        `UPDATE customer_auth_challenges
-         SET attempt_count = $1,
-             invalidated_at = CASE WHEN $1 >= max_attempts THEN CURRENT_TIMESTAMP ELSE invalidated_at END
-         WHERE id = $2`,
-        [nextAttempts, challengeId]
-      );
-      await recordAuditEventTx(client, {
-        companyId: ctx.companyId,
-        action: 'CUSTOMER_PORTAL_OTP_FAILED',
-        entityType: 'CUSTOMER_AUTH_CHALLENGE',
-        entityId: challengeId,
-        newValues: { attempt_count: nextAttempts },
-        ipAddress: auditContext.ipAddress || null,
-        userAgent: auditContext.userAgent || null
-      });
-      // Commit attempt counter increment so failed attempts cannot be rolled back!
-      await client.query('COMMIT');
-      throw new CustomerPortalError('Incorrect verification code.', 'INVALID_OTP', 401, {
-        attempts_remaining: Math.max(0, ch.max_attempts - nextAttempts)
-      });
-    }
-
-    // Atomically consume challenge
-    await client.query(
-      `UPDATE customer_auth_challenges
-       SET consumed_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
-      [challengeId]
-    );
-
-    // Resolve customer by phone_hash via company customers
-    const custSearch = await client.query(
-      `SELECT id, full_name, phone_e164, is_active
-       FROM customers
-       WHERE company_id = $1`,
-      [ctx.companyId]
-    );
-    const matchedCustomer = custSearch.rows.find((r) => hashPhone(ctx.companyId, r.phone_e164) === ch.phone_hash) || null;
-
-    if (matchedCustomer && !matchedCustomer.is_active) {
-      await recordAuditEventTx(client, {
-        companyId: ctx.companyId,
-        action: 'CUSTOMER_PORTAL_LOGIN_DENIED_INACTIVE',
-        entityType: 'CUSTOMER',
-        entityId: matchedCustomer.id,
-        ipAddress: auditContext.ipAddress || null,
-        userAgent: auditContext.userAgent || null
-      });
-      await client.query('COMMIT');
-      return {
-        status: 'INACTIVE_CUSTOMER',
-        message: 'Your loyalty account is currently inactive. Please contact café staff for assistance.'
-      };
-    }
-
-    if (matchedCustomer) {
-      await client.query(
-        `UPDATE customers
-         SET phone_verification_status = 'VERIFIED',
-             phone_verified_at = CURRENT_TIMESTAMP,
-             phone_verification_method = 'OTP',
-             updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1 AND company_id = $2`,
-        [matchedCustomer.id, ctx.companyId]
-      );
-
-      const session = await createPortalSessionTx(client, {
-        companyId: ctx.companyId,
-        customerId: matchedCustomer.id,
-        challengeId,
-        phoneE164: matchedCustomer.phone_e164
-      });
-
-      await recordAuditEventTx(client, {
-        companyId: ctx.companyId,
-        action: 'CUSTOMER_PORTAL_LOGIN_SUCCESS',
-        entityType: 'CUSTOMER',
-        entityId: matchedCustomer.id,
-        newValues: { sessionId: session.sessionId },
-        ipAddress: auditContext.ipAddress || null,
-        userAgent: auditContext.userAgent || null
-      });
-
-      await client.query('COMMIT');
-      return {
-        status: 'AUTHENTICATED',
-        sessionToken: session.sessionToken,
-        csrfToken: session.csrfToken,
-        customer: {
-          display_name: matchedCustomer.full_name,
-          phone_masked: ch.phone_masked
-        }
-      };
-    }
-
-    // Unregistered mobile number after ownership verification
-    if (!ctx.settings.self_registration_enabled) {
-      await client.query('COMMIT');
-      return {
-        status: 'REGISTRATION_DISABLED',
-        message: 'Self-registration is currently disabled. Please ask our staff to register your account.'
-      };
-    }
-
-    const regToken = crypto.randomBytes(24).toString('base64url');
-    await client.query(
-      `UPDATE customer_auth_challenges
-       SET challenge_purpose = 'REGISTER_COMPLETE',
-           registration_token_hash = $1,
-           registration_expires_at = CURRENT_TIMESTAMP + ($2 * INTERVAL '1 second')
-       WHERE id = $3`,
-      [hashToken(regToken), REG_TOKEN_TTL_SECONDS, challengeId]
-    );
+    const result = await verifyCompanyMobileOtpChallengeTx(client, {
+      companyId: ctx.companyId,
+      payload,
+      allowRegistration: Boolean(ctx.settings.self_registration_enabled),
+      auditActionPrefix: 'CUSTOMER_PORTAL',
+      auditContext
+    });
     await client.query('COMMIT');
-    return {
-      status: 'REGISTRATION_REQUIRED',
-      challenge_id: challengeId,
-      registration_token: regToken,
-      phone_masked: ch.phone_masked
-    };
+    return result;
   } catch (err) {
     if (err instanceof CustomerPortalError && err.code === 'INVALID_OTP') {
       throw err;
@@ -1081,7 +1102,14 @@ async function verifyPortalOtpChallenge(rawToken, payload = {}, dbPool = pool, a
   }
 }
 
-async function completeVerifiedPortalRegistration(rawToken, payload = {}, dbPool = pool, auditContext = {}) {
+async function completeCompanyVerifiedRegistrationTx(client, {
+  companyId,
+  payload = {},
+  registrationSource = 'LOYALTY_PORTAL',
+  expectedNoticeVersion = CURRENT_CONSENT_NOTICE_VERSION,
+  auditAction = 'CUSTOMER_PORTAL_REGISTERED',
+  auditContext = {}
+}) {
   const challengeId = validateUuid(payload.challengeId ?? payload.challenge_id, 'challengeId');
   const regToken = String(payload.registrationToken ?? payload.registration_token ?? '').trim();
   const rawPhone = payload.phone ?? payload.mobile ?? '';
@@ -1089,9 +1117,9 @@ async function completeVerifiedPortalRegistration(rawToken, payload = {}, dbPool
   if (!norm.valid || !norm.normalized) {
     throw new CustomerPortalError('Valid mobile number is required.', 'INVALID_PHONE', 400);
   }
-  const name = String(payload.name ?? '').trim();
-  if (!name || name.length > 120) {
-    throw new CustomerPortalError('Name is required (max 120 characters).', 'INVALID_NAME', 400);
+  const name = String(payload.name ?? payload.fullName ?? payload.full_name ?? '').trim();
+  if (name.length < 2 || name.length > 150) {
+    throw new CustomerPortalError('Full name is required (2–150 characters).', 'INVALID_NAME', 400);
   }
   if (payload.privacyAcknowledged !== true && payload.privacy_acknowledged !== true) {
     throw new CustomerPortalError('Please acknowledge the privacy notice to register.', 'PRIVACY_ACK_REQUIRED', 400);
@@ -1102,11 +1130,146 @@ async function completeVerifiedPortalRegistration(rawToken, payload = {}, dbPool
   const rawWhatsapp = payload.whatsappConsent !== undefined ? payload.whatsappConsent : payload.whatsapp_consent;
   const loyaltyConsent = parseStrictBoolean(rawLoyalty, 'loyaltyConsent', false);
   const whatsappConsent = parseStrictBoolean(rawWhatsapp, 'whatsappConsent', false);
-  const noticeVersion = String(payload.noticeVersion ?? payload.notice_version ?? CURRENT_CONSENT_NOTICE_VERSION).trim();
-  if (noticeVersion !== CURRENT_CONSENT_NOTICE_VERSION) {
+  const noticeVersion = String(
+    payload.noticeVersion ?? payload.notice_version ?? payload.consentNoticeVersion ?? payload.consent_notice_version ?? expectedNoticeVersion
+  ).trim();
+  if (expectedNoticeVersion && noticeVersion !== expectedNoticeVersion) {
     throw new CustomerPortalError('Privacy notice version is outdated. Please refresh and try again.', 'STALE_CONSENT_VERSION', 400);
   }
 
+  const chRes = await client.query(
+    `SELECT * FROM customer_auth_challenges WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+    [challengeId, companyId]
+  );
+  if (chRes.rows.length === 0) {
+    throw new CustomerPortalError('Registration challenge not found.', 'CHALLENGE_NOT_FOUND', 404);
+  }
+  const ch = chRes.rows[0];
+  if (
+    !ch.consumed_at ||
+    !ch.registration_token_hash ||
+    !timingSafeHexEqual(hashToken(regToken), ch.registration_token_hash) ||
+    new Date(ch.registration_expires_at).getTime() <= Date.now()
+  ) {
+    throw new CustomerPortalError('Registration token is invalid or expired.', 'INVALID_REGISTRATION_TOKEN', 401);
+  }
+  if (hashPhone(companyId, norm.normalized) !== ch.phone_hash) {
+    throw new CustomerPortalError('Mobile number does not match verified challenge.', 'PHONE_MISMATCH', 400);
+  }
+
+  const lockHash = crypto.createHash('sha256').update(`${companyId}:cust_reg:${norm.normalized}`).digest().readInt32BE(0);
+  await client.query('SELECT pg_advisory_xact_lock($1)', [lockHash]);
+
+  const existingRes = await client.query(
+    `SELECT id, full_name, loyalty_consent, whatsapp_consent, is_active FROM customers WHERE company_id = $1 AND phone_e164 = $2 FOR UPDATE`,
+    [companyId, norm.normalized]
+  );
+
+  let customerId;
+  let finalLoyaltyConsent = loyaltyConsent;
+  let finalWhatsappConsent = whatsappConsent;
+  if (existingRes.rows.length > 0) {
+    if (!existingRes.rows[0].is_active) {
+      throw new CustomerPortalError('This customer account is inactive.', 'CUSTOMER_INACTIVE', 403);
+    }
+    customerId = existingRes.rows[0].id;
+    finalLoyaltyConsent = Boolean(existingRes.rows[0].loyalty_consent || loyaltyConsent);
+    finalWhatsappConsent = Boolean(existingRes.rows[0].whatsapp_consent || whatsappConsent);
+    await client.query(
+      `UPDATE customers
+       SET phone_verification_status = 'VERIFIED',
+           phone_verified_at = CURRENT_TIMESTAMP,
+           phone_verification_method = 'OTP',
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND company_id = $2`,
+      [customerId, companyId]
+    );
+  } else {
+    customerId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO customers (
+         id, company_id, full_name, phone_e164, email, registration_source,
+         is_active, loyalty_consent, whatsapp_consent,
+         phone_verification_status, phone_verified_at, phone_verification_method
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6,
+         TRUE, $7, $8,
+         'VERIFIED', CURRENT_TIMESTAMP, 'OTP'
+       )`,
+      [customerId, companyId, name, norm.normalized, email, registrationSource, loyaltyConsent, whatsappConsent]
+    );
+
+    await client.query(
+      `INSERT INTO customer_consents (
+         id, company_id, customer_id, consent_type, is_granted, collection_source,
+         granted_at, withdrawn_at, consent_notice_version, registration_source
+       ) VALUES
+         ($1, $2, $3, 'LOYALTY', $4, $5,
+          CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE NULL END,
+          CASE WHEN $4 THEN NULL ELSE CURRENT_TIMESTAMP END,
+          $6, $5),
+         ($7, $2, $3, 'WHATSAPP_PROMOTIONAL', $8, $5,
+          CASE WHEN $8 THEN CURRENT_TIMESTAMP ELSE NULL END,
+          CASE WHEN $8 THEN NULL ELSE CURRENT_TIMESTAMP END,
+          $6, $5)`,
+      [
+        crypto.randomUUID(), companyId, customerId, loyaltyConsent, registrationSource, noticeVersion,
+        crypto.randomUUID(), whatsappConsent
+      ]
+    );
+  }
+
+  await client.query(
+    `UPDATE customer_auth_challenges
+     SET customer_id = $1,
+         registration_token_hash = NULL
+     WHERE id = $2`,
+    [customerId, challengeId]
+  );
+
+  const session = await createPortalSessionTx(client, {
+    companyId,
+    customerId,
+    challengeId,
+    phoneE164: norm.normalized
+  });
+
+  await recordAuditEventTx(client, {
+    companyId,
+    action: auditAction,
+    entityType: 'CUSTOMER',
+    entityId: customerId,
+    newValues: { loyaltyConsent: finalLoyaltyConsent, whatsappConsent: finalWhatsappConsent, noticeVersion },
+    ipAddress: auditContext.ipAddress || null,
+    userAgent: auditContext.userAgent || null
+  });
+
+  await enqueueWhatsappAutomationEventTx(client, {
+    companyId,
+    customerId,
+    eventType: 'CUSTOMER_WELCOME',
+    sourceEventRef: registrationSource,
+    sourceEntityId: customerId,
+    idempotencyKey: `WELCOME:${customerId}`
+  });
+
+  return {
+    status: 'AUTHENTICATED',
+    customerId,
+    phoneE164: norm.normalized,
+    fullName: existingRes.rows[0]?.full_name || name,
+    loyaltyConsent: finalLoyaltyConsent,
+    whatsappConsent: finalWhatsappConsent,
+    sessionToken: session.sessionToken,
+    csrfToken: session.csrfToken,
+    customer: {
+      display_name: existingRes.rows[0]?.full_name || name,
+      phone_masked: ch.phone_masked
+    }
+  };
+}
+
+async function completeVerifiedPortalRegistration(rawToken, payload = {}, dbPool = pool, auditContext = {}) {
   const client = await dbPool.connect();
   try {
     await client.query('BEGIN');
@@ -1115,128 +1278,21 @@ async function completeVerifiedPortalRegistration(rawToken, payload = {}, dbPool
       throw new CustomerPortalError('Self-registration is currently disabled.', 'REGISTRATION_DISABLED', 403);
     }
 
-    const chRes = await client.query(
-      `SELECT * FROM customer_auth_challenges WHERE id = $1 AND company_id = $2 FOR UPDATE`,
-      [challengeId, ctx.companyId]
-    );
-    if (chRes.rows.length === 0) {
-      throw new CustomerPortalError('Registration challenge not found.', 'CHALLENGE_NOT_FOUND', 404);
-    }
-    const ch = chRes.rows[0];
-    if (
-      !ch.consumed_at ||
-      !ch.registration_token_hash ||
-      !timingSafeHexEqual(hashToken(regToken), ch.registration_token_hash) ||
-      new Date(ch.registration_expires_at).getTime() <= Date.now()
-    ) {
-      throw new CustomerPortalError('Registration token is invalid or expired.', 'INVALID_REGISTRATION_TOKEN', 401);
-    }
-    if (hashPhone(ctx.companyId, norm.normalized) !== ch.phone_hash) {
-      throw new CustomerPortalError('Mobile number does not match verified challenge.', 'PHONE_MISMATCH', 400);
-    }
-
-    // Serialize concurrent customer creation by (companyId, phone)
-    const lockHash = crypto.createHash('sha256').update(`${ctx.companyId}:cust_reg:${norm.normalized}`).digest().readInt32BE(0);
-    await client.query('SELECT pg_advisory_xact_lock($1)', [lockHash]);
-
-    const existingRes = await client.query(
-      `SELECT id, full_name, is_active FROM customers WHERE company_id = $1 AND phone_e164 = $2 FOR UPDATE`,
-      [ctx.companyId, norm.normalized]
-    );
-
-    let customerId;
-    if (existingRes.rows.length > 0) {
-      if (!existingRes.rows[0].is_active) {
-        throw new CustomerPortalError('This customer account is inactive.', 'CUSTOMER_INACTIVE', 403);
-      }
-      customerId = existingRes.rows[0].id;
-      await client.query(
-        `UPDATE customers
-         SET phone_verification_status = 'VERIFIED',
-             phone_verified_at = CURRENT_TIMESTAMP,
-             phone_verification_method = 'OTP',
-             updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1 AND company_id = $2`,
-        [customerId, ctx.companyId]
-      );
-    } else {
-      customerId = crypto.randomUUID();
-      await client.query(
-        `INSERT INTO customers (
-           id, company_id, full_name, phone_e164, email, registration_source,
-           is_active, loyalty_consent, whatsapp_consent,
-           phone_verification_status, phone_verified_at, phone_verification_method
-         ) VALUES (
-           $1, $2, $3, $4, $5, 'LOYALTY_PORTAL',
-           TRUE, $6, $7,
-           'VERIFIED', CURRENT_TIMESTAMP, 'OTP'
-         )`,
-        [customerId, ctx.companyId, name, norm.normalized, email, loyaltyConsent, whatsappConsent]
-      );
-
-      await client.query(
-        `INSERT INTO customer_consents (
-           id, company_id, customer_id, consent_type, is_granted, collection_source,
-           granted_at, withdrawn_at, consent_notice_version, registration_source
-         ) VALUES
-           ($1, $2, $3, 'LOYALTY', $4, 'LOYALTY_PORTAL',
-            CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE NULL END,
-            CASE WHEN $4 THEN NULL ELSE CURRENT_TIMESTAMP END,
-            $5, 'LOYALTY_PORTAL'),
-           ($6, $2, $3, 'WHATSAPP_PROMOTIONAL', $7, 'LOYALTY_PORTAL',
-            CASE WHEN $7 THEN CURRENT_TIMESTAMP ELSE NULL END,
-            CASE WHEN $7 THEN NULL ELSE CURRENT_TIMESTAMP END,
-            $5, 'LOYALTY_PORTAL')`,
-        [
-          crypto.randomUUID(), ctx.companyId, customerId, loyaltyConsent, noticeVersion,
-          crypto.randomUUID(), whatsappConsent
-        ]
-      );
-    }
-
-    await client.query(
-      `UPDATE customer_auth_challenges
-       SET customer_id = $1,
-           registration_token_hash = NULL
-       WHERE id = $2`,
-      [customerId, challengeId]
-    );
-
-    const session = await createPortalSessionTx(client, {
+    const res = await completeCompanyVerifiedRegistrationTx(client, {
       companyId: ctx.companyId,
-      customerId,
-      challengeId,
-      phoneE164: norm.normalized
-    });
-
-    await recordAuditEventTx(client, {
-      companyId: ctx.companyId,
-      action: 'CUSTOMER_PORTAL_REGISTERED',
-      entityType: 'CUSTOMER',
-      entityId: customerId,
-      newValues: { loyaltyConsent, whatsappConsent, noticeVersion },
-      ipAddress: auditContext.ipAddress || null,
-      userAgent: auditContext.userAgent || null
-    });
-
-    await enqueueWhatsappAutomationEventTx(client, {
-      companyId: ctx.companyId,
-      customerId,
-      eventType: 'CUSTOMER_WELCOME',
-      sourceEventRef: 'LOYALTY_PORTAL',
-      sourceEntityId: customerId,
-      idempotencyKey: `WELCOME:${customerId}`
+      payload,
+      registrationSource: 'LOYALTY_PORTAL',
+      expectedNoticeVersion: CURRENT_CONSENT_NOTICE_VERSION,
+      auditAction: 'CUSTOMER_PORTAL_REGISTERED',
+      auditContext
     });
 
     await client.query('COMMIT');
     return {
-      status: 'AUTHENTICATED',
-      sessionToken: session.sessionToken,
-      csrfToken: session.csrfToken,
-      customer: {
-        display_name: existingRes.rows[0]?.full_name || name,
-        phone_masked: ch.phone_masked
-      }
+      status: res.status,
+      sessionToken: res.sessionToken,
+      csrfToken: res.csrfToken,
+      customer: res.customer
     };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1250,7 +1306,7 @@ async function completeVerifiedPortalRegistration(rawToken, payload = {}, dbPool
 // 3. CUSTOMER SESSION AUTHENTICATION & PORTAL DASHBOARD
 // ============================================================================
 
-async function authenticateCustomerSession(rawSessionToken, csrfToken = null, requireCsrf = false, dbPool = pool) {
+async function authenticateCustomerSession(rawSessionToken, csrfToken = null, requireCsrf = false, dbPool = pool, options = {}) {
   const token = typeof rawSessionToken === 'string' ? rawSessionToken.trim() : '';
   if (!TOKEN_REGEX.test(token)) {
     throw new CustomerPortalError('Customer authentication required.', 'CUSTOMER_UNAUTHORIZED', 401);
@@ -1289,7 +1345,7 @@ async function authenticateCustomerSession(rawSessionToken, csrfToken = null, re
       );
       throw new CustomerPortalError('Your session has expired. Please verify your mobile number again.', 'SESSION_EXPIRED', 401);
     }
-    if (!row.company_active || !row.portal_enabled) {
+    if (!row.company_active || (!options?.allowPortalDisabled && !row.portal_enabled)) {
       throw new CustomerPortalError('Customer loyalty portal is currently disabled.', 'PORTAL_DISABLED', 403);
     }
     if (!row.customer_active) {
@@ -1419,11 +1475,79 @@ function sanitizePointTransactionDescription(t) {
   }
 }
 
+async function buildCustomerStreakSummary(companyId, customerId, dbPool = pool) {
+  const streakStatus = await getCustomerStreakStatus(companyId, customerId, dbPool);
+  if (!streakStatus) return null;
+  let requiredDays = Number(streakStatus.active_cycle?.required_streak_days || 0);
+  if (!requiredDays) {
+    const progRes = await dbPool.query(
+      `SELECT v.required_streak_days
+       FROM loyalty_settings s
+       JOIN loyalty_program_versions v
+         ON v.program_id = s.active_program_id
+        AND v.company_id = s.company_id
+       WHERE s.company_id = $1
+         AND s.is_loyalty_enabled = TRUE
+         AND v.status = 'PUBLISHED'
+         AND v.streak_enabled = TRUE
+         AND (v.effective_from IS NULL OR v.effective_from <= clock_timestamp())
+       ORDER BY v.version_number DESC
+       LIMIT 1`,
+      [companyId]
+    );
+    if (progRes.rows.length > 0) {
+      requiredDays = Number(progRes.rows[0].required_streak_days || 0);
+    }
+  }
+  const currentStreak = Number(
+    streakStatus.active_cycle?.effective_completed_days
+    ?? streakStatus.active_cycle?.completed_days
+    ?? 0
+  );
+  return {
+    ...streakStatus,
+    current_streak: currentStreak,
+    required_days: requiredDays,
+    remaining_days: streakStatus.active_cycle
+      ? Number(streakStatus.active_cycle.remaining_days ?? Math.max(0, requiredDays - currentStreak))
+      : Math.max(0, requiredDays - currentStreak)
+  };
+}
+
+async function getCustomerPortalLoyaltySnapshot(companyId, customerId, dbPool = pool) {
+  const [pointsOverview, streakPayload, rewardsResult] = await Promise.all([
+    getCustomerLoyaltyOverview(companyId, customerId, dbPool),
+    buildCustomerStreakSummary(companyId, customerId, dbPool),
+    listCustomerRewards(companyId, customerId, { limit: 20 }, dbPool)
+  ]);
+  const availableRewards = (rewardsResult?.rewards || []).filter((r) => r.effective_status === 'AVAILABLE');
+  return {
+    points: pointsOverview
+      ? {
+          balance: Number(pointsOverview.points_balance || 0),
+          lifetime_earned: Number(pointsOverview.lifetime_points_earned || 0)
+        }
+      : { balance: 0, lifetime_earned: 0 },
+    streak: streakPayload
+      ? {
+          current_streak: streakPayload.current_streak,
+          required_days: streakPayload.required_days,
+          remaining_days: streakPayload.remaining_days,
+          today_is_qualified: Boolean(streakPayload.today_is_qualified)
+        }
+      : { current_streak: 0, required_days: 0, remaining_days: 0, today_is_qualified: false },
+    rewards: {
+      available_count: availableRewards.length,
+      items: availableRewards.map(mapRewardForCustomer)
+    }
+  };
+}
+
 async function getCustomerPortalDashboard(authCtx, dbPool = pool) {
   const { companyId, customerId, settings } = authCtx;
-  const [pointsOverview, streakStatus, rewardsResult, activitySummary, consentRes, menuToken] = await Promise.all([
+  const [pointsOverview, streakPayload, rewardsResult, activitySummary, consentRes, menuToken] = await Promise.all([
     settings.show_points ? getCustomerLoyaltyOverview(companyId, customerId, dbPool) : Promise.resolve(null),
-    settings.show_streak ? getCustomerStreakStatus(companyId, customerId, dbPool) : Promise.resolve(null),
+    settings.show_streak ? buildCustomerStreakSummary(companyId, customerId, dbPool) : Promise.resolve(null),
     settings.show_rewards ? listCustomerRewards(companyId, customerId, { limit: 20 }, dbPool) : Promise.resolve(null),
     (settings.show_purchase_history || settings.show_group_history)
       ? getCustomerSummary(companyId, customerId, {}, dbPool)
@@ -1474,7 +1598,7 @@ async function getCustomerPortalDashboard(authCtx, dbPool = pool) {
           lifetime_earned: Number(pointsOverview.lifetime_points_earned || 0)
         }
       : null,
-    streak: streakStatus,
+    streak: streakPayload,
     rewards: rewardsResult
       ? {
           available_count: (rewardsResult.rewards || []).filter((r) => r.effective_status === 'AVAILABLE').length,
@@ -1483,9 +1607,9 @@ async function getCustomerPortalDashboard(authCtx, dbPool = pool) {
       : null,
     activity_summary: activitySummary
       ? {
-          total_purchases: activitySummary.total_purchases || 0,
-          distinct_purchase_days: activitySummary.distinct_purchase_days || 0,
-          group_participations: activitySummary.group_participations || 0
+          total_purchases: Number(activitySummary.total_valid_purchases || 0),
+          distinct_purchase_days: Number(activitySummary.distinct_purchase_days || 0),
+          group_participations: Number(activitySummary.approved_group_participations || 0)
         }
       : null
   };
@@ -1731,5 +1855,9 @@ module.exports = {
   getCustomerPortalActivityHistory,
   updateCustomerPortalProfile,
   issueCustomerIdentificationToken,
-  pruneExpiredPortalAuthRecords
+  pruneExpiredPortalAuthRecords,
+  issueCompanyMobileOtpChallengeTx,
+  verifyCompanyMobileOtpChallengeTx,
+  completeCompanyVerifiedRegistrationTx,
+  getCustomerPortalLoyaltySnapshot
 };

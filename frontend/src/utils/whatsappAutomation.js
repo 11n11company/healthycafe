@@ -1,11 +1,11 @@
 export const WHATSAPP_EVENT_TYPES = [
-  { value: 'CUSTOMER_WELCOME', label: 'Customer Welcome', desc: 'Sent after verified customer registration or WhatsApp opt-in.' },
+  { value: 'CUSTOMER_WELCOME', label: 'Customer Welcome', desc: 'Sent after verified customer registration with promotional WhatsApp consent.' },
   { value: 'POINTS_EARNED', label: 'Points Earned', desc: 'Sent after paid invoice settlement awards loyalty points.' },
-  { value: 'STREAK_PROGRESS', label: 'Streak Progress', desc: 'Sent when a customer completes a qualifying streak day.' },
-  { value: 'STREAK_NEAR_REWARD', label: 'Near Reward Alert', desc: 'Sent when remaining streak days reach your configured threshold.' },
+  { value: 'STREAK_PROGRESS', label: 'Streak Progress', desc: 'Sent when a customer completes a qualifying visit toward their reward.' },
+  { value: 'STREAK_NEAR_REWARD', label: 'Near-Reward Milestone (e.g. 3rd Visit)', desc: 'Sent when remaining visits reach your configured threshold (default 1 visit remaining).' },
   { value: 'STREAK_REMINDER', label: 'Streak Reminder', desc: 'Scheduled reminder for active streak participants who have not qualified today.' },
-  { value: 'REWARD_UNLOCKED', label: 'Reward Unlocked', desc: 'Sent when a completed streak issues a durable reward.' },
-  { value: 'REWARD_EXPIRY_REMINDER', label: 'Reward Expiry Reminder', desc: 'Scheduled alert before an available reward expires.' },
+  { value: 'REWARD_UNLOCKED', label: 'Reward Unlocked (Free Coffee)', desc: 'Sent when completing the visit cycle unlocks a durable reward (e.g. 4th visit free item).' },
+  { value: 'REWARD_EXPIRY_REMINDER', label: 'Unused & Expiring Reward Reminder', desc: 'Reminds customers with unused rewards after N days (default 7 days) or before reward expiry.' },
   { value: 'REWARD_REDEEMED', label: 'Reward Redeemed', desc: 'Confirmation sent when a reward is redeemed on invoice settlement.' },
   { value: 'CUSTOMER_REENGAGEMENT', label: 'Customer Re-engagement', desc: 'Scheduled outreach for consented inactive customers.' }
 ];
@@ -44,6 +44,12 @@ export function validateWhatsAppSettingsInput(settings = {}) {
   const retries = Number(settings.max_retry_attempts);
   if (!Number.isInteger(retries) || retries < 0 || retries > 10) {
     return 'Max retry attempts must be between 0 and 10.';
+  }
+  if (settings.unused_reward_reminder_days !== undefined && settings.unused_reward_reminder_days !== null) {
+    const unusedDays = Number(settings.unused_reward_reminder_days);
+    if (!Number.isInteger(unusedDays) || unusedDays < 1 || unusedDays > 90) {
+      return 'Unused reward reminder days must be between 1 and 90.';
+    }
   }
   return null;
 }

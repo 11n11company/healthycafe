@@ -20,7 +20,7 @@ function getCustomerCookieOptions() {
     httpOnly: true,
     secure: isProd,
     sameSite: crossOrigin ? 'none' : 'lax',
-    path: '/api/v1/customer-portal'
+    path: '/api/v1'
   };
 }
 
@@ -144,5 +144,7 @@ function createPublicCustomerPortalRouter(dependencies = {}) {
 }
 
 module.exports = {
-  createPublicCustomerPortalRouter
+  createPublicCustomerPortalRouter,
+  getCustomerCookieOptions,
+  setCustomerSessionCookie
 };

@@ -24,6 +24,7 @@ const {
   validateRewardForCheckoutTx,
   applyRewardToCalculation,
   reserveRewardTx,
+  releaseRewardReservationTx,
   consumeRewardOnInvoiceSettlementTx,
   reconcileRewardForInvoiceLifecycleTx,
   buildRewardDisplayName
@@ -347,13 +348,10 @@ async function calculateCartPreview(companyId, payload, dbClient = null) {
 }
 
 /**
- * Creates draft or immediate-checkout invoice with historical snapshots.
+ * Transactional core for creating draft or immediate-checkout invoice inside an active DB transaction.
+ * Does NOT commit, rollback, release client, or run post-commit printing/QR dispatch.
  */
-async function createInvoice(companyId, userId, payload, idempotencyKey = null) {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-
+async function createInvoiceInTx(client, companyId, userId, payload, idempotencyKey = null) {
     // 1. Fetch user and company snapshots
     const userRes = await client.query(
       `SELECT u.id, u.full_name, c.legal_name, c.trade_name, c.gstin,
@@ -531,23 +529,27 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
     const tenders = payload.tenders || (payload.payment ? [payload.payment] : null);
     const isZeroPayableRewardCheckout = stringToPaise(invoice.grand_total) === 0n && Boolean(invoice.loyalty_reward_id) && Boolean(payload.settleZeroPayable !== false);
     if ((tenders && Array.isArray(tenders) && tenders.length > 0) || isZeroPayableRewardCheckout) {
-      // Revalidate KOT dispatch state immediately before parcel payment completion
+      // Revalidate KOT dispatch state for paid parcel items immediately before payment completion
+      // Complimentary loyalty reward items are dispatched via dispatchLoyaltyRewardKotTx upon settlement.
       if (orderType === 'PARCEL' && parcelOrderNumber) {
-        const dispatchCheck = await kotService.verifyParcelKotDispatched(
-          companyId,
-          {
-            parcelOrderNumber,
-            items: calculation.items
-          },
-          client
-        );
-        if (!dispatchCheck.allDispatched) {
-          throw new BillingError(
-            'Kitchen ticket has not been sent. Please send the KOT before completing payment.',
-            'KOT_DISPATCH_REQUIRED',
-            400,
-            { unsentItems: dispatchCheck.unsentItems }
+        const paidKotItems = calculation.items.filter((it) => !it.isLoyaltyReward);
+        if (paidKotItems.length > 0) {
+          const dispatchCheck = await kotService.verifyParcelKotDispatched(
+            companyId,
+            {
+              parcelOrderNumber,
+              items: paidKotItems
+            },
+            client
           );
+          if (!dispatchCheck.allDispatched) {
+            throw new BillingError(
+              'Kitchen ticket has not been sent. Please send the KOT before completing payment.',
+              'KOT_DISPATCH_REQUIRED',
+              400,
+              { unsentItems: dispatchCheck.unsentItems }
+            );
+          }
         }
       }
 
@@ -601,25 +603,17 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
         }
       }
 
-      await client.query('COMMIT');
-
-      const { createdSession, groupError, dispatchResult } = await finalizePostCommitGroupAndReceipt({
-        companyId,
-        userId,
-        invoiceId: invoice.id,
-        outboxId: checkoutResult?.outboxId,
-        groupCheckinPayload: payload?.groupCheckin || null
-      });
-
       return {
-        ...invoice,
-        payment_status: 'PAID',
-        settled_at: new Date().toISOString(),
-        items: calculation.items,
-        payments: checkoutResult.body.payments,
-        ...(dispatchResult?.printJobId ? { receipt_print_job_id: dispatchResult.printJobId, receipt_printer: dispatchResult.printerName } : {}),
-        ...(createdSession ? { group_checkin_session: createdSession } : {}),
-        ...(groupError ? { group_checkin_error: groupError } : {})
+        invoice: {
+          ...invoice,
+          payment_status: 'PAID',
+          settled_at: new Date().toISOString(),
+          items: calculation.items,
+          payments: checkoutResult.body.payments
+        },
+        outboxId: checkoutResult?.outboxId || null,
+        groupCheckinPayload: payload?.groupCheckin || null,
+        isSettled: true
       };
     }
 
@@ -645,13 +639,50 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
       }
     }
 
-    await client.query('COMMIT');
     return {
-      ...invoice,
-      items: calculation.items
+      invoice: {
+        ...invoice,
+        items: calculation.items
+      },
+      outboxId: null,
+      groupCheckinPayload: null,
+      isSettled: false
     };
+}
+
+/**
+ * Creates draft or immediate-checkout invoice with historical snapshots.
+ */
+async function createInvoice(companyId, userId, payload, idempotencyKey = null) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const txRes = await createInvoiceInTx(client, companyId, userId, payload, idempotencyKey);
+    await client.query('COMMIT');
+
+    if (txRes.isSettled) {
+      const { createdSession, groupError, dispatchResult } = await finalizePostCommitGroupAndReceipt({
+        companyId,
+        userId,
+        invoiceId: txRes.invoice.id,
+        outboxId: txRes.outboxId,
+        groupCheckinPayload: txRes.groupCheckinPayload
+      });
+      if (dispatchResult?.printJobId) {
+        txRes.invoice.receipt_print_job_id = dispatchResult.printJobId;
+        txRes.invoice.receipt_printer = dispatchResult.printerName;
+      }
+      if (createdSession) {
+        txRes.invoice.group_checkin_session = createdSession;
+      }
+      if (groupError) {
+        txRes.invoice.group_checkin_error = groupError;
+      }
+    }
+
+    return txRes.invoice;
   } catch (err) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw err;
   } finally {
     client.release();
@@ -666,9 +697,12 @@ async function updateDraftInvoiceItems(companyId, userId, invoiceId, payload) {
   try {
     await client.query('BEGIN');
 
-    // 1. Lock invoice
+    // 1. Lock invoice (including customer & loyalty reservation state)
     const invRes = await client.query(
       `SELECT id, company_id, invoice_number, payment_status, is_active,
+              customer_id, customer_name, loyalty_reward_id, loyalty_redemption_id,
+              loyalty_reward_discount_amount, loyalty_reward_snapshot,
+              table_session_id, parcel_order_number,
               company_state_code_snapshot, place_of_supply_state
        FROM invoices
        WHERE id = $1 AND company_id = $2
@@ -688,10 +722,99 @@ async function updateDraftInvoiceItems(companyId, userId, invoiceId, payload) {
       throw new BillingError(`Cannot modify items of finalized invoice ${invoiceId} (status: ${invoice.payment_status})`, 'INVOICE_FINALIZED', 400);
     }
 
-    // 2. Recalculate items
-    const calculation = await calculateCartPreview(companyId, payload, client);
+    // 2. Preserve or update customer + reward context & recalculate
+    const hasCustomerInPayload = payload.customerId !== undefined || payload.customer_id !== undefined;
+    let effectiveCustomerId = invoice.customer_id || null;
+    let effectiveCustomerName = invoice.customer_name || null;
+    if (hasCustomerInPayload) {
+      const nextCustId = payload.customerId !== undefined ? payload.customerId : payload.customer_id;
+      if (nextCustId) {
+        const resolvedCust = await resolveAndValidateCheckoutCustomer(client, companyId, nextCustId);
+        effectiveCustomerId = resolvedCust.id;
+        effectiveCustomerName = resolvedCust.full_name;
+      } else {
+        effectiveCustomerId = null;
+      }
+    }
 
-    // 3. Clear old items and insert updated items
+    const hasRewardInPayload = payload.rewardId !== undefined || payload.reward_id !== undefined;
+    const effectiveRewardId = hasRewardInPayload
+      ? (payload.rewardId !== undefined ? payload.rewardId : payload.reward_id) || null
+      : (effectiveCustomerId ? (invoice.loyalty_reward_id || null) : null);
+
+    const calculation = await calculateCartPreview(
+      companyId,
+      {
+        ...payload,
+        customerId: effectiveCustomerId,
+        rewardId: effectiveRewardId
+      },
+      client
+    );
+
+    const appliedReward = calculation.appliedReward || null;
+    let loyaltyRedemptionId = null;
+    if (appliedReward && effectiveCustomerId) {
+      if (
+        invoice.loyalty_redemption_id &&
+        invoice.loyalty_reward_id === appliedReward.rewardId &&
+        invoice.customer_id === effectiveCustomerId
+      ) {
+        loyaltyRedemptionId = invoice.loyalty_redemption_id;
+        await client.query(
+          `UPDATE loyalty_reward_redemptions
+           SET applied_benefit_amount = $1,
+               updated_at = clock_timestamp()
+           WHERE id = $2 AND company_id = $3 AND status = 'RESERVED'`,
+          [appliedReward.appliedBenefitAmount, loyaltyRedemptionId, companyId]
+        );
+      } else {
+        if (invoice.loyalty_redemption_id) {
+          await releaseRewardReservationTx(client, {
+            companyId,
+            redemptionId: invoice.loyalty_redemption_id,
+            userId,
+            reason: 'Draft invoice reward changed'
+          });
+        }
+        const reservation = await reserveRewardTx(client, {
+          companyId,
+          customerId: effectiveCustomerId,
+          rewardId: appliedReward.rewardId,
+          userId,
+          invoiceId,
+          tableSessionId: invoice.table_session_id || null,
+          parcelOrderNumber: invoice.parcel_order_number || null,
+          appliedBenefitAmount: appliedReward.appliedBenefitAmount
+        });
+        loyaltyRedemptionId = reservation.id;
+      }
+    } else if (invoice.loyalty_redemption_id) {
+      await releaseRewardReservationTx(client, {
+        companyId,
+        redemptionId: invoice.loyalty_redemption_id,
+        userId,
+        reason: 'Draft invoice reward removed'
+      });
+    }
+
+    const loyaltyRewardId = appliedReward ? appliedReward.rewardId : null;
+    const loyaltyRewardDiscountAmount = appliedReward ? appliedReward.rewardDiscountAmount : '0.00';
+    const loyaltyRewardSnapshot = appliedReward
+      ? {
+          reward_type: appliedReward.rewardType,
+          display_name: appliedReward.displayName,
+          program_name: appliedReward.programName,
+          reward_product_name: appliedReward.rewardProductName,
+          reward_quantity: appliedReward.rewardQuantity,
+          configured_discount_percent: appliedReward.configuredDiscountPercent,
+          configured_discount_amount: appliedReward.configuredDiscountAmount,
+          applied_benefit_amount: appliedReward.appliedBenefitAmount,
+          reward_discount_amount: appliedReward.rewardDiscountAmount
+        }
+      : null;
+
+    // 3. Clear old items and insert updated items preserving loyalty columns
     await client.query('DELETE FROM invoice_items WHERE invoice_id = $1', [invoiceId]);
 
     for (const item of calculation.items) {
@@ -703,7 +826,8 @@ async function updateDraftInvoiceItems(companyId, userId, invoiceId, payload) {
            gross_amount, discount_amount, taxable_value, tax_rate_percentage,
            cgst_rate, cgst_amount, sgst_rate, sgst_amount,
            igst_rate, igst_amount, cess_rate, cess_amount,
-           rounding_residual, line_total, notes
+           rounding_residual, line_total, notes,
+           is_loyalty_reward, loyalty_reward_id, loyalty_redemption_id, loyalty_discount_amount, catalog_unit_price_snapshot
          ) VALUES (
            $1, $2, $3, $4,
            $5, $6, $7, $8,
@@ -711,7 +835,8 @@ async function updateDraftInvoiceItems(companyId, userId, invoiceId, payload) {
            $13, $14, $15, $16,
            $17, $18, $19, $20,
            $21, $22, $23, $24,
-           $25, $26, $27
+           $25, $26, $27,
+           $28, $29, $30, $31, $32
          )`,
         [
           companyId, invoiceId, item.productId, item.brandId,
@@ -720,12 +845,16 @@ async function updateDraftInvoiceItems(companyId, userId, invoiceId, payload) {
           item.grossAmount, item.discountAmount, item.taxableValue, item.taxRatePercentage,
           item.cgstRate, item.cgstAmount, item.sgstRate, item.sgstAmount,
           item.igstRate, item.igstAmount, item.cessRate, item.cessAmount,
-          item.roundingResidual, item.lineTotal, item.notes
+          item.roundingResidual, item.lineTotal, item.notes,
+          Boolean(item.isLoyaltyReward), item.loyaltyRewardId || null,
+          item.isLoyaltyReward || stringToPaise(item.loyaltyDiscountAmount || '0.00') > 0n ? loyaltyRedemptionId : null,
+          item.loyaltyDiscountAmount || '0.00',
+          item.catalogUnitPriceSnapshot || item.unitPrice
         ]
       );
     }
 
-    // 4. Update invoice header aggregates
+    // 4. Update invoice header aggregates and loyalty reservation snapshot
     await client.query(
       `UPDATE invoices
        SET subtotal_gross = $1,
@@ -737,12 +866,22 @@ async function updateDraftInvoiceItems(companyId, userId, invoiceId, payload) {
            total_cess_amount = $7,
            rounding_adjustment = $8,
            grand_total = $9,
+           customer_id = $10,
+           customer_name = $11,
+           loyalty_reward_id = $12,
+           loyalty_redemption_id = $13,
+           loyalty_reward_discount_amount = $14,
+           loyalty_reward_snapshot = $15::jsonb,
            updated_at = clock_timestamp()
-       WHERE id = $10`,
+       WHERE id = $16`,
       [
         calculation.subtotalGross, calculation.totalDiscountAmount, calculation.totalTaxableAmount,
         calculation.totalCgstAmount, calculation.totalSgstAmount, calculation.totalIgstAmount, calculation.totalCessAmount,
-        calculation.roundingAdjustment, calculation.grandTotal, invoiceId
+        calculation.roundingAdjustment, calculation.grandTotal,
+        effectiveCustomerId, effectiveCustomerName,
+        loyaltyRewardId, loyaltyRedemptionId, loyaltyRewardDiscountAmount,
+        loyaltyRewardSnapshot ? JSON.stringify(loyaltyRewardSnapshot) : null,
+        invoiceId
       ]
     );
 
@@ -838,30 +977,33 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
     throw new BillingError(`INVOICE_NOT_PENDING (Current: ${invoice.payment_status})`, 'INVOICE_NOT_PENDING', 400);
   }
 
-  // Mandatory KOT dispatch safeguard for parcel checkout (Finding: Prevent Parcel Payment Without KOT Dispatch)
+  // Mandatory KOT dispatch safeguard for paid parcel items (complimentary reward items dispatch on settlement)
   if (invoice.order_type === 'PARCEL' && invoice.parcel_order_number) {
     const invItemsRes = await client.query(
       `SELECT item_name_snapshot, quantity, is_kitchen_item_snapshot
        FROM invoice_items
-       WHERE invoice_id = $1 AND company_id = $2`,
+       WHERE invoice_id = $1 AND company_id = $2
+         AND COALESCE(is_loyalty_reward, FALSE) = FALSE`,
       [invoiceId, companyId]
     );
-    const dispatchCheck = await kotService.verifyParcelKotDispatched(
-      companyId,
-      {
-        parcelOrderNumber: invoice.parcel_order_number,
-        invoiceId,
-        items: invItemsRes.rows
-      },
-      client
-    );
-    if (!dispatchCheck.allDispatched) {
-      throw new BillingError(
-        'Kitchen ticket has not been sent. Please send the KOT before completing payment.',
-        'KOT_DISPATCH_REQUIRED',
-        400,
-        { unsentItems: dispatchCheck.unsentItems }
+    if (invItemsRes.rows.length > 0) {
+      const dispatchCheck = await kotService.verifyParcelKotDispatched(
+        companyId,
+        {
+          parcelOrderNumber: invoice.parcel_order_number,
+          invoiceId,
+          items: invItemsRes.rows
+        },
+        client
       );
+      if (!dispatchCheck.allDispatched) {
+        throw new BillingError(
+          'Kitchen ticket has not been sent. Please send the KOT before completing payment.',
+          'KOT_DISPATCH_REQUIRED',
+          400,
+          { unsentItems: dispatchCheck.unsentItems }
+        );
+      }
     }
   }
 
@@ -1121,21 +1263,46 @@ async function checkoutInvoiceTx(client, { companyId, userId, invoiceId, idempot
 async function finalizePostCommitGroupAndReceipt({ companyId, userId, invoiceId, outboxId, groupCheckinPayload }) {
   let createdSession = null;
   let groupError = null;
-  if (groupCheckinPayload && (groupCheckinPayload.enabled || groupCheckinPayload.requireOtp)) {
+  const explicitlyDisabled = groupCheckinPayload && groupCheckinPayload.enabled === false;
+  const explicitlyRequested = Boolean(groupCheckinPayload && (groupCheckinPayload.enabled || groupCheckinPayload.requireOtp));
+
+  if (!explicitlyDisabled) {
     try {
-      const { createOrGetGroupCheckinSession } = require('./group-checkin.service');
-      createdSession = await createOrGetGroupCheckinSession(companyId, userId, invoiceId, {
-        totalGroupSize: groupCheckinPayload.totalGroupSize,
-        guestsCount: groupCheckinPayload.guestsCount,
-        validityMinutes: groupCheckinPayload.validityMinutes,
-        requireOtp: true
-      }, pool);
+      const {
+        createOrGetGroupCheckinSession,
+        getGroupCheckinSettingsIfConfigured
+      } = require('./group-checkin.service');
+      if (explicitlyRequested) {
+        createdSession = await createOrGetGroupCheckinSession(companyId, userId, invoiceId, {
+          totalGroupSize: groupCheckinPayload.totalGroupSize,
+          guestsCount: groupCheckinPayload.guestsCount,
+          validityMinutes: groupCheckinPayload.validityMinutes,
+          requireOtp: true
+        }, pool);
+      } else {
+        const settings = await getGroupCheckinSettingsIfConfigured(companyId, pool);
+        if (settings?.group_checkin_enabled && settings?.auto_generate_bill_qr !== false) {
+          createdSession = await createOrGetGroupCheckinSession(companyId, userId, invoiceId, {
+            validityMinutes: Number(settings.qr_validity_minutes || 5),
+            requireOtp: Boolean(settings.require_bill_otp),
+            autoGenerated: true
+          }, pool);
+        }
+      }
     } catch (err) {
-      groupError = err.message || 'Group Loyalty OTP generation failed.';
-      logger.warn('Post-commit Group Loyalty OTP generation failed without affecting settled invoice', {
-        invoiceId,
-        error: groupError
-      });
+      const nonFatalAutoCodes = new Set([
+        'GROUP_CHECKIN_DISABLED',
+        'BELOW_MIN_QUALIFYING_BILL',
+        'INVOICE_NOT_ELIGIBLE',
+        'CAPACITY_EXCEEDED'
+      ]);
+      if (explicitlyRequested || !nonFatalAutoCodes.has(err?.code)) {
+        groupError = err.message || 'Group Loyalty OTP generation failed.';
+        logger.warn('Post-commit Bill QR generation failed without affecting settled invoice', {
+          invoiceId,
+          error: groupError
+        });
+      }
     }
   }
 
@@ -2456,6 +2623,12 @@ async function recordPartialPayment({ companyId, userId, invoiceId, payment, ide
         actorType: 'CASHIER'
       });
 
+      await kotService.dispatchLoyaltyRewardKotTx(client, {
+        companyId,
+        invoiceId,
+        userId
+      });
+
       await recordPointsForSettledInvoiceTx(client, {
         companyId,
         invoiceId,
@@ -3018,6 +3191,8 @@ module.exports = {
   BillingError,
   calculateCartPreview,
   createInvoice,
+  createInvoiceInTx,
+  finalizePostCommitGroupAndReceipt,
   updateDraftInvoiceItems,
   checkoutInvoice,
   checkoutInvoiceTx,

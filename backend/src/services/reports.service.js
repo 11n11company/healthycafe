@@ -64,7 +64,7 @@ function resolveDateRange(preset = 'today', startDate = null, endDate = null) {
       const nextDay = new Date(Date.parse(`${ist.dateStr}T00:00:00+05:30`) + 86400000);
       const nextIst = getISTDateParts(nextDay);
       const end = makeISTBoundary(nextIst.year, nextIst.month, nextIst.day, 0, 0, 0, 0);
-      return { start, end, preset: 'today', label: `Today (${ist.dateStr})` };
+      return { start, end, startDate: ist.dateStr, endDate: ist.dateStr, preset: 'today', label: `Today (${ist.dateStr})` };
     }
 
     case 'yesterday': {
@@ -72,7 +72,7 @@ function resolveDateRange(preset = 'today', startDate = null, endDate = null) {
       const yIst = getISTDateParts(yesterdayDate);
       const start = makeISTBoundary(yIst.year, yIst.month, yIst.day, 0, 0, 0, 0);
       const end = makeISTBoundary(ist.year, ist.month, ist.day, 0, 0, 0, 0);
-      return { start, end, preset: 'yesterday', label: `Yesterday (${yIst.dateStr})` };
+      return { start, end, startDate: yIst.dateStr, endDate: yIst.dateStr, preset: 'yesterday', label: `Yesterday (${yIst.dateStr})` };
     }
 
     case 'this_week': {
@@ -83,11 +83,12 @@ function resolveDateRange(preset = 'today', startDate = null, endDate = null) {
       const mIst = getISTDateParts(mondayDate);
       const start = makeISTBoundary(mIst.year, mIst.month, mIst.day, 0, 0, 0, 0);
 
-      // Next Monday
+      // Next Monday (exclusive) & Sunday (inclusive date string)
       const nextMondayDate = new Date(Date.parse(start) + (7 * 86400000));
       const nmIst = getISTDateParts(nextMondayDate);
       const end = makeISTBoundary(nmIst.year, nmIst.month, nmIst.day, 0, 0, 0, 0);
-      return { start, end, preset: 'this_week', label: `This Week (${mIst.dateStr} to ${ist.dateStr})` };
+      const sunIst = getISTDateParts(new Date(Date.parse(start) + (6 * 86400000)));
+      return { start, end, startDate: mIst.dateStr, endDate: sunIst.dateStr, preset: 'this_week', label: `This Week (${mIst.dateStr} to ${ist.dateStr})` };
     }
 
     case 'last_week': {
@@ -100,7 +101,8 @@ function resolveDateRange(preset = 'today', startDate = null, endDate = null) {
       const thisMondayDate = new Date(Date.parse(start) + (7 * 86400000));
       const tmIst = getISTDateParts(thisMondayDate);
       const end = makeISTBoundary(tmIst.year, tmIst.month, tmIst.day, 0, 0, 0, 0);
-      return { start, end, preset: 'last_week', label: `Last Week (${lmIst.dateStr})` };
+      const sunIst = getISTDateParts(new Date(Date.parse(start) + (6 * 86400000)));
+      return { start, end, startDate: lmIst.dateStr, endDate: sunIst.dateStr, preset: 'last_week', label: `Last Week (${lmIst.dateStr})` };
     }
 
     case 'this_month': {
@@ -108,7 +110,15 @@ function resolveDateRange(preset = 'today', startDate = null, endDate = null) {
       const nextMonthYear = ist.month === 12 ? ist.year + 1 : ist.year;
       const nextMonth = ist.month === 12 ? 1 : ist.month + 1;
       const end = makeISTBoundary(nextMonthYear, nextMonth, 1, 0, 0, 0, 0);
-      return { start, end, preset: 'this_month', label: `This Month (${ist.year}-${pad(ist.month)})` };
+      const lastDayIst = getISTDateParts(new Date(Date.parse(end) - 86400000));
+      return {
+        start,
+        end,
+        startDate: `${ist.year}-${pad(ist.month)}-01`,
+        endDate: lastDayIst.dateStr,
+        preset: 'this_month',
+        label: `This Month (${ist.year}-${pad(ist.month)})`
+      };
     }
 
     case 'last_month': {
@@ -116,7 +126,42 @@ function resolveDateRange(preset = 'today', startDate = null, endDate = null) {
       const lastMonth = ist.month === 1 ? 12 : ist.month - 1;
       const start = makeISTBoundary(lastMonthYear, lastMonth, 1, 0, 0, 0, 0);
       const end = makeISTBoundary(ist.year, ist.month, 1, 0, 0, 0, 0);
-      return { start, end, preset: 'last_month', label: `Last Month (${lastMonthYear}-${pad(lastMonth)})` };
+      const lastDayIst = getISTDateParts(new Date(Date.parse(end) - 86400000));
+      return {
+        start,
+        end,
+        startDate: `${lastMonthYear}-${pad(lastMonth)}-01`,
+        endDate: lastDayIst.dateStr,
+        preset: 'last_month',
+        label: `Last Month (${lastMonthYear}-${pad(lastMonth)})`
+      };
+    }
+
+    case 'this_year': {
+      const start = makeISTBoundary(ist.year, 1, 1, 0, 0, 0, 0);
+      const end = makeISTBoundary(ist.year + 1, 1, 1, 0, 0, 0, 0);
+      return {
+        start,
+        end,
+        startDate: `${ist.year}-01-01`,
+        endDate: `${ist.year}-12-31`,
+        preset: 'this_year',
+        label: `Year ${ist.year}`
+      };
+    }
+
+    case 'last_year': {
+      const prevYear = ist.year - 1;
+      const start = makeISTBoundary(prevYear, 1, 1, 0, 0, 0, 0);
+      const end = makeISTBoundary(ist.year, 1, 1, 0, 0, 0, 0);
+      return {
+        start,
+        end,
+        startDate: `${prevYear}-01-01`,
+        endDate: `${prevYear}-12-31`,
+        preset: 'last_year',
+        label: `Year ${prevYear}`
+      };
     }
 
     case 'this_financial_year': {
@@ -126,32 +171,57 @@ function resolveDateRange(preset = 'today', startDate = null, endDate = null) {
       const start = makeISTBoundary(fyStartYear, 4, 1, 0, 0, 0, 0);
       const end = makeISTBoundary(fyEndYear, 4, 1, 0, 0, 0, 0);
       const fyCode = `FY ${fyStartYear}-${String(fyEndYear).slice(-2)}`;
-      return { start, end, preset: 'this_financial_year', label: fyCode };
+      return {
+        start,
+        end,
+        startDate: `${fyStartYear}-04-01`,
+        endDate: `${fyEndYear}-03-31`,
+        preset: 'this_financial_year',
+        label: fyCode
+      };
+    }
+
+    case 'last_financial_year': {
+      const curFyStartYear = ist.month >= 4 ? ist.year : ist.year - 1;
+      const prevFyStart = curFyStartYear - 1;
+      const prevFyEnd = curFyStartYear;
+      const start = makeISTBoundary(prevFyStart, 4, 1, 0, 0, 0, 0);
+      const end = makeISTBoundary(prevFyEnd, 4, 1, 0, 0, 0, 0);
+      const fyCode = `FY ${prevFyStart}-${String(prevFyEnd).slice(-2)}`;
+      return {
+        start,
+        end,
+        startDate: `${prevFyStart}-04-01`,
+        endDate: `${prevFyEnd}-03-31`,
+        preset: 'last_financial_year',
+        label: fyCode
+      };
     }
 
     case 'custom': {
       if (!startDate || !endDate) {
         throw new ReportsError('Both startDate and endDate are required for custom date range.', 'INVALID_DATE_RANGE', 400);
       }
-      const sMatch = /^\d{4}-\d{2}-\d{2}$/.test(startDate.trim());
-      const eMatch = /^\d{4}-\d{2}-\d{2}$/.test(endDate.trim());
+      const sTrim = startDate.trim();
+      const eTrim = endDate.trim();
+      const sMatch = /^\d{4}-\d{2}-\d{2}$/.test(sTrim);
+      const eMatch = /^\d{4}-\d{2}-\d{2}$/.test(eTrim);
       if (!sMatch || !eMatch) {
         throw new ReportsError('Dates must be formatted as YYYY-MM-DD.', 'INVALID_DATE_FORMAT', 400);
       }
-      if (startDate.trim() > endDate.trim()) {
+      if (sTrim > eTrim) {
         throw new ReportsError('startDate cannot be after endDate.', 'INVALID_DATE_SEQUENCE', 400);
       }
 
-      const [sY, sM, sD] = startDate.trim().split('-').map(Number);
-      const [eY, eM, eD] = endDate.trim().split('-').map(Number);
+      const [sY, sM, sD] = sTrim.split('-').map(Number);
 
       const start = makeISTBoundary(sY, sM, sD, 0, 0, 0, 0);
       // End boundary is exclusive start of day after endDate
-      const endDateParsed = new Date(Date.parse(`${endDate.trim()}T00:00:00+05:30`) + 86400000);
+      const endDateParsed = new Date(Date.parse(`${eTrim}T00:00:00+05:30`) + 86400000);
       const endIst = getISTDateParts(endDateParsed);
       const end = makeISTBoundary(endIst.year, endIst.month, endIst.day, 0, 0, 0, 0);
 
-      return { start, end, preset: 'custom', label: `Custom (${startDate} to ${endDate})` };
+      return { start, end, startDate: sTrim, endDate: eTrim, preset: 'custom', label: `Custom (${sTrim} to ${eTrim})` };
     }
 
     default:

@@ -276,7 +276,7 @@ async function createKotForInvoice(companyId, cashierId, invoiceId, idempotencyK
        FROM invoice_items ii
        LEFT JOIN products p ON ii.product_id = p.id
        WHERE ii.invoice_id = $1 AND ii.company_id = $2
-       ORDER BY ii.created_at ASC`,
+       ORDER BY ii.id ASC`,
       [invoiceId, companyId]
     );
 

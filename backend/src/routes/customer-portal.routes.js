@@ -24,7 +24,7 @@ function getCustomerCookieClearOptions() {
     httpOnly: true,
     secure: isProd,
     sameSite: crossOrigin ? 'none' : 'lax',
-    path: '/api/v1/customer-portal'
+    path: '/api/v1'
   };
 }
 
@@ -84,7 +84,9 @@ function createCustomerPortalRouter(dependencies = {}) {
       const rawSessionToken = cookies.hc_cust_session || '';
       const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
       const csrfToken = req.get('x-customer-csrf') || '';
-      const authCtx = await authenticateCustomerSession(rawSessionToken, csrfToken, isMutation, dbPool);
+      const authCtx = await authenticateCustomerSession(rawSessionToken, csrfToken, isMutation, dbPool, {
+        allowPortalDisabled: req.path === '/me/logout'
+      });
       authCtx.rawToken = rawSessionToken;
       req.customerAuth = authCtx;
       return next();
@@ -180,6 +182,7 @@ function createCustomerPortalRouter(dependencies = {}) {
         getAuditContext(req)
       );
       res.clearCookie('hc_cust_session', getCustomerCookieClearOptions());
+      res.clearCookie('hc_cust_session', { ...getCustomerCookieClearOptions(), path: '/api/v1/customer-portal' });
       return res.status(200).json({ success: true, data });
     } catch (err) {
       return handlePortalError(err, res, next);
@@ -190,5 +193,6 @@ function createCustomerPortalRouter(dependencies = {}) {
 }
 
 module.exports = {
-  createCustomerPortalRouter
+  createCustomerPortalRouter,
+  parseCookieHeader
 };

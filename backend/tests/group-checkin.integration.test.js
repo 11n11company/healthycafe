@@ -606,6 +606,12 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
     const migClient = await pool.connect();
     try {
       await migClient.query('BEGIN');
+      await migClient.query("DELETE FROM whatsapp_outbox_recovery_queue WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = 'GROUP_CHECKIN') OR company_id = $1", [companyId]);
+      await migClient.query("DELETE FROM whatsapp_recipient_authorizations WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = 'GROUP_CHECKIN') OR company_id = $1", [companyId]);
+      await migClient.query("DELETE FROM whatsapp_authorization_tokens WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = 'GROUP_CHECKIN') OR company_id = $1", [companyId]);
+      await migClient.query("DELETE FROM whatsapp_delivery_events WHERE outbox_message_id IN (SELECT id FROM whatsapp_message_outbox WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = 'GROUP_CHECKIN') OR company_id = $1)", [companyId]);
+      await migClient.query("DELETE FROM whatsapp_message_attempts WHERE outbox_message_id IN (SELECT id FROM whatsapp_message_outbox WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = 'GROUP_CHECKIN') OR company_id = $1)", [companyId]);
+      await migClient.query("DELETE FROM whatsapp_message_outbox WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = 'GROUP_CHECKIN') OR company_id = $1", [companyId]);
       await migClient.query("DELETE FROM loyalty_point_transactions WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = 'GROUP_CHECKIN') OR company_id = $1", [companyId]);
       await migClient.query("DELETE FROM loyalty_accounts WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = 'GROUP_CHECKIN') OR company_id = $1", [companyId]);
       await migClient.query("DELETE FROM loyalty_reward_events WHERE company_id = $1", [companyId]);
@@ -617,6 +623,9 @@ describe('Feature 10 — Multiple Customers per Bill & Group Check-In Integratio
       await migClient.query('DELETE FROM invoice_customer_participants');
       await migClient.query('DELETE FROM invoice_group_checkin_claims');
       await migClient.query('DELETE FROM invoice_group_checkin_sessions');
+      await migClient.query('DELETE FROM customer_identification_tokens WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = \'GROUP_CHECKIN\') OR company_id = $1', [companyId]);
+      await migClient.query('DELETE FROM customer_portal_sessions WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = \'GROUP_CHECKIN\') OR company_id = $1', [companyId]);
+      await migClient.query('DELETE FROM customer_auth_challenges WHERE customer_id IN (SELECT id FROM customers WHERE registration_source = \'GROUP_CHECKIN\') OR company_id = $1', [companyId]);
       await migClient.query('DELETE FROM customer_consents');
       await migClient.query("DELETE FROM customers WHERE registration_source = 'GROUP_CHECKIN'");
       await migClient.query(readMig('049_create_invoice_group_checkins.down.sql'));
