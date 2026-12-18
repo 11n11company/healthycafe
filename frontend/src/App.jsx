@@ -2,25 +2,46 @@ import React, { useState, useEffect, Suspense } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { Header } from './components/layout/Header';
-import { POSScreen } from './components/pos/POSScreen';
-import { WaiterView } from './components/waiter/WaiterView';
-import { CashierTableView } from './components/cashier/CashierTableView';
-import { CashierSwitchModal } from './components/pos/CashierSwitchModal';
-import { InvoiceHistoryModal } from './components/pos/InvoiceHistoryModal';
-import { ReceiptModal } from './components/pos/ReceiptModal';
 import PwaNotificationBanner from './components/common/PwaNotificationBanner';
 import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
 import { PrintFailureBanner } from './components/common/PrintFailureBanner';
 import { CashierQrAlertBanner } from './components/cashier/CashierQrAlertBanner';
 import { useCashierQrOrders } from './hooks/useCashierQrOrders';
-import { PublicCustomerRegistrationPage } from './components/public/PublicCustomerRegistrationPage';
 import { parsePublicRegistrationToken } from './utils/publicRegistration';
-import { PublicGroupCheckinPage } from './components/public/PublicGroupCheckinPage';
 import { extractGroupCheckinTokenFromPath } from './utils/groupCheckin';
-import { PublicDigitalMenuPage } from './components/public/PublicDigitalMenuPage';
 import { extractDigitalMenuTokenFromPath } from './utils/digitalMenu';
-import { CustomerPortalPage } from './components/public/CustomerPortalPage';
 import { extractCustomerPortalTokenFromPath } from './utils/customerPortal';
+
+const POSScreen = React.lazy(() =>
+  import('./components/pos/POSScreen').then((m) => ({ default: m.POSScreen }))
+);
+const WaiterView = React.lazy(() =>
+  import('./components/waiter/WaiterView').then((m) => ({ default: m.WaiterView }))
+);
+const CashierTableView = React.lazy(() =>
+  import('./components/cashier/CashierTableView').then((m) => ({ default: m.CashierTableView }))
+);
+const CashierSwitchModal = React.lazy(() =>
+  import('./components/pos/CashierSwitchModal').then((m) => ({ default: m.CashierSwitchModal }))
+);
+const InvoiceHistoryModal = React.lazy(() =>
+  import('./components/pos/InvoiceHistoryModal').then((m) => ({ default: m.InvoiceHistoryModal }))
+);
+const ReceiptModal = React.lazy(() =>
+  import('./components/pos/ReceiptModal').then((m) => ({ default: m.ReceiptModal }))
+);
+const PublicCustomerRegistrationPage = React.lazy(() =>
+  import('./components/public/PublicCustomerRegistrationPage').then((m) => ({ default: m.PublicCustomerRegistrationPage }))
+);
+const PublicGroupCheckinPage = React.lazy(() =>
+  import('./components/public/PublicGroupCheckinPage').then((m) => ({ default: m.PublicGroupCheckinPage }))
+);
+const PublicDigitalMenuPage = React.lazy(() =>
+  import('./components/public/PublicDigitalMenuPage').then((m) => ({ default: m.PublicDigitalMenuPage }))
+);
+const CustomerPortalPage = React.lazy(() =>
+  import('./components/public/CustomerPortalPage').then((m) => ({ default: m.CustomerPortalPage }))
+);
 
 const AdminDashboard = React.lazy(() =>
   import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
@@ -162,7 +183,9 @@ function MainApp() {
           window.history.pushState({}, '', '/cashier/tables');
         }}
       />
-        <WaiterView />
+        <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading Waiter Portal...</div>}>
+          <WaiterView />
+        </Suspense>
       </div>
     );
   }
@@ -178,10 +201,12 @@ function MainApp() {
         </Suspense>
 
         {switchCashierOpen && (
-          <CashierSwitchModal
-            isOpen={switchCashierOpen}
-            onClose={() => setSwitchCashierOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <CashierSwitchModal
+              isOpen={switchCashierOpen}
+              onClose={() => setSwitchCashierOpen(false)}
+            />
+          </Suspense>
         )}
       </div>
     );
@@ -240,48 +265,58 @@ function MainApp() {
             />
           </Suspense>
         ) : cashierView === 'tables' ? (
-          <CashierTableView
-            company={company}
-            sharedQrState={cashierQrState}
-            onOpenPos={() => {
-              setCashierView('pos');
-              window.history.pushState({}, '', '/pos');
-            }}
-          />
+          <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading Tables...</div>}>
+            <CashierTableView
+              company={company}
+              sharedQrState={cashierQrState}
+              onOpenPos={() => {
+                setCashierView('pos');
+                window.history.pushState({}, '', '/pos');
+              }}
+            />
+          </Suspense>
         ) : (
-          <POSScreen
-            activeDraft={activeDraft}
-            onClearActiveDraft={() => setActiveDraft(null)}
-          />
+          <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading POS...</div>}>
+            <POSScreen
+              activeDraft={activeDraft}
+              onClearActiveDraft={() => setActiveDraft(null)}
+            />
+          </Suspense>
         )}
       </div>
 
       {/* Global Cashier Switch Keypad Modal */}
       {switchCashierOpen && (
-        <CashierSwitchModal
-          isOpen={switchCashierOpen}
-          onClose={() => setSwitchCashierOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <CashierSwitchModal
+            isOpen={switchCashierOpen}
+            onClose={() => setSwitchCashierOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Global Invoice History Modal */}
       {invoicesHistoryOpen && (
-        <InvoiceHistoryModal
-          isOpen={invoicesHistoryOpen}
-          onClose={() => setInvoicesHistoryOpen(false)}
-          onSelectInvoiceForReceipt={(inv) => setSelectedInvoiceForReceipt(inv)}
-          onResumeDraft={(draft) => setActiveDraft(draft)}
-        />
+        <Suspense fallback={null}>
+          <InvoiceHistoryModal
+            isOpen={invoicesHistoryOpen}
+            onClose={() => setInvoicesHistoryOpen(false)}
+            onSelectInvoiceForReceipt={(inv) => setSelectedInvoiceForReceipt(inv)}
+            onResumeDraft={(draft) => setActiveDraft(draft)}
+          />
+        </Suspense>
       )}
 
       {/* Global Receipt Print Modal */}
       {selectedInvoiceForReceipt && (
-        <ReceiptModal
-          isOpen={!!selectedInvoiceForReceipt}
-          onClose={() => setSelectedInvoiceForReceipt(null)}
-          invoice={selectedInvoiceForReceipt}
-          company={company}
-        />
+        <Suspense fallback={null}>
+          <ReceiptModal
+            isOpen={!!selectedInvoiceForReceipt}
+            onClose={() => setSelectedInvoiceForReceipt(null)}
+            invoice={selectedInvoiceForReceipt}
+            company={company}
+          />
+        </Suspense>
       )}
     </div>
   );
@@ -293,7 +328,11 @@ export function App() {
     : null;
 
   if (publicRegToken) {
-    return <PublicCustomerRegistrationPage publicToken={publicRegToken} />;
+    return (
+      <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading Registration...</div>}>
+        <PublicCustomerRegistrationPage publicToken={publicRegToken} />
+      </Suspense>
+    );
   }
 
   const groupCheckinToken = typeof window !== 'undefined'
@@ -301,7 +340,11 @@ export function App() {
     : null;
 
   if (groupCheckinToken) {
-    return <PublicGroupCheckinPage publicToken={groupCheckinToken} />;
+    return (
+      <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading Check-In...</div>}>
+        <PublicGroupCheckinPage publicToken={groupCheckinToken} />
+      </Suspense>
+    );
   }
 
   const digitalMenuToken = typeof window !== 'undefined'
@@ -309,7 +352,11 @@ export function App() {
     : null;
 
   if (digitalMenuToken) {
-    return <PublicDigitalMenuPage publicToken={digitalMenuToken} />;
+    return (
+      <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading Menu...</div>}>
+        <PublicDigitalMenuPage publicToken={digitalMenuToken} />
+      </Suspense>
+    );
   }
 
   const customerPortalToken = typeof window !== 'undefined'
@@ -317,7 +364,11 @@ export function App() {
     : null;
 
   if (customerPortalToken) {
-    return <CustomerPortalPage publicToken={customerPortalToken} />;
+    return (
+      <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading Loyalty Portal...</div>}>
+        <CustomerPortalPage publicToken={customerPortalToken} />
+      </Suspense>
+    );
   }
 
   return (

@@ -6,14 +6,31 @@
 const express = require('express');
 const {
   DigitalMenuError,
-  getPublicDigitalMenuByToken
+  getPublicDigitalMenuByToken,
+  resolvePublicMenuCompanyId
 } = require('../services/digital-menu.service');
+const { subscribePublicMenuStream } = require('../services/realtime-events.service');
 const { createPublicDigitalMenuRateLimiter } = require('../middleware/rate-limiter');
 
 function createPublicDigitalMenuRouter(dependencies = {}) {
   const router = express.Router();
   const dbPool = dependencies.dbPool;
   const publicLimiter = dependencies.rateLimiter || createPublicDigitalMenuRateLimiter();
+
+  router.get('/:token/stream', publicLimiter, async (req, res, next) => {
+    try {
+      const companyId = await resolvePublicMenuCompanyId(req.params.token, dbPool);
+      if (!companyId) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'QR_INVALID', message: 'This digital menu QR code is invalid or no longer active.' }
+        });
+      }
+      return subscribePublicMenuStream({ companyId, req, res });
+    } catch (err) {
+      return next(err);
+    }
+  });
 
   router.get('/:token', publicLimiter, async (req, res, next) => {
     try {

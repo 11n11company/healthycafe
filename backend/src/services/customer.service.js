@@ -13,6 +13,7 @@ const {
   enqueueWhatsappAutomationEventTx,
   suppressPendingWhatsappForCustomerTx
 } = require('./whatsapp-automation.service');
+const { publishStaffDomainEvent, publishCustomerPortalEvent } = require('./realtime-events.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -169,6 +170,7 @@ async function createCustomer(companyId, userId, payload = {}, dbPool = pool, au
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_UPDATED', { customerId: customer.id });
 
     await recordAuditEvent({
       companyId,
@@ -545,6 +547,8 @@ async function updateCustomer(companyId, userId, customerId, payload = {}, dbPoo
     }, client);
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_UPDATED', { customerId: updated.id });
+    publishCustomerPortalEvent(companyId, updated.id, { type: 'PROFILE_UPDATED' });
     return updated;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -625,6 +629,8 @@ async function updateCustomerStatus(companyId, userId, customerId, isActive, dbP
     }, client);
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_UPDATED', { customerId: updated.id });
+    publishCustomerPortalEvent(companyId, updated.id, { type: 'PROFILE_UPDATED' });
     return updated;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -739,6 +745,8 @@ async function recordCustomerConsent(companyId, userId, customerId, payload = {}
     }
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_UPDATED', { customerId });
+    publishCustomerPortalEvent(companyId, customerId, { type: 'CONSENT_UPDATED' });
 
     await recordAuditEvent({
       companyId,

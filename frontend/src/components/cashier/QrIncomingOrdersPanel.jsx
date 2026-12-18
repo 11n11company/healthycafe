@@ -5,7 +5,7 @@ import { useCashierQrOrders } from '../../hooks/useCashierQrOrders';
 import { formatMenuPrice } from '../../utils/digitalMenu';
 import { Bell, Volume2, VolumeX, Check, X, ChefHat, UtensilsCrossed, RefreshCw } from 'lucide-react';
 
-export function QrIncomingOrdersPanel({ onOrderAccepted = null, onSelectTableById = null, sharedQrState = null }) {
+export function QrIncomingOrdersPanel({ onOrderAccepted = null, onOrderUpdated = null, onSelectTableById = null, sharedQrState = null }) {
   const { hasPermission } = useAuth();
   const canRead = hasPermission('qr_ordering:read');
   const canAccept = hasPermission('qr_ordering:accept');
@@ -80,12 +80,15 @@ export function QrIncomingOrdersPanel({ onOrderAccepted = null, onSelectTableByI
     }
   };
 
-  const handleCancel = async (orderId) => {
+  const handleCancel = async (orderId, tableId = null) => {
     setBusyOrderId(orderId);
     setError('');
     try {
       await api.qrOrdering.cancelOrder(orderId, 'Cancelled by cashier');
-      await fetchOrders();
+      await Promise.all([
+        fetchOrders(),
+        onOrderUpdated ? onOrderUpdated(tableId) : Promise.resolve()
+      ]);
     } catch (err) {
       setError(err?.message || 'Failed to cancel QR order.');
     } finally {
@@ -290,7 +293,7 @@ export function QrIncomingOrdersPanel({ onOrderAccepted = null, onSelectTableByI
                     <button
                       type="button"
                       disabled={busyOrderId === order.id}
-                      onClick={() => handleCancel(order.id)}
+                      onClick={() => handleCancel(order.id, order.table_id)}
                       style={{ padding: '5px 8px', border: '1px solid #FCA5A5', backgroundColor: '#FEF2F2', color: '#991B1B', borderRadius: '6px', fontSize: '12px', cursor: 'pointer' }}
                     >
                       Cancel

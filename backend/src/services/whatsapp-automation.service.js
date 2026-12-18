@@ -7,6 +7,7 @@ const {
   sendTemplateMessage,
   verifyTemplateWithProvider
 } = require('./whatsapp-provider.service');
+const { publishStaffDomainEvent } = require('./realtime-events.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -335,6 +336,7 @@ async function updateSettings(companyId, userId, payload = {}, dbPool = pool, au
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'whatsapp', 'WHATSAPP_UPDATED');
     return { settings: mapped, providerReadiness: getWhatsAppProviderReadiness() };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1780,6 +1782,7 @@ async function processSingleClaimedOutboxMessage(msg, dbPool = pool) {
     }
 
     await postClient.query('COMMIT');
+    publishStaffDomainEvent(msg.company_id, 'whatsapp', 'WHATSAPP_UPDATED', { entityId: msg.id, status: sendResult.outcome });
     return { status: sendResult.outcome, providerMessageId: sendResult.providerMessageId || null };
   } catch (err) {
     await postClient.query('ROLLBACK').catch(() => {});
@@ -2326,6 +2329,7 @@ async function processWhatsappWebhookPayload(payload = {}, dbPool = pool) {
   let processedStatuses = 0;
   let processedInboundOptOuts = 0;
   let processedInboundAuthorizations = 0;
+  const touchedCompanyIds = new Set();
   const client = await dbPool.connect();
 
   try {
@@ -2345,6 +2349,7 @@ async function processWhatsappWebhookPayload(payload = {}, dbPool = pool) {
         );
         if (compRes.rows.length === 0) continue;
         const companyId = compRes.rows[0].company_id;
+        touchedCompanyIds.add(companyId);
 
         // 1. Outbound delivery statuses (match by wamid OR biz_opaque_callback_data)
         const statuses = Array.isArray(val.statuses) ? val.statuses : [];
@@ -2501,6 +2506,11 @@ async function processWhatsappWebhookPayload(payload = {}, dbPool = pool) {
     }
 
     await client.query('COMMIT');
+    if (processedStatuses > 0 || processedInboundOptOuts > 0 || processedInboundAuthorizations > 0) {
+      for (const cid of touchedCompanyIds || []) {
+        publishStaffDomainEvent(cid, 'whatsapp', 'WHATSAPP_UPDATED');
+      }
+    }
     return { processedStatuses, processedInboundOptOuts, processedInboundAuthorizations };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

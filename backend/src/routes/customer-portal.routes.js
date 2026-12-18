@@ -16,6 +16,7 @@ const {
   updateCustomerPortalProfile,
   issueCustomerIdentificationToken
 } = require('../services/customer-portal.service');
+const { subscribeCustomerPortalStream } = require('../services/realtime-events.service');
 
 function getCustomerCookieClearOptions() {
   const isProd = process.env.NODE_ENV === 'production';
@@ -93,6 +94,15 @@ function createCustomerPortalRouter(dependencies = {}) {
     } catch (err) {
       return handlePortalError(err, res, next);
     }
+  });
+
+  router.get('/me/stream', (req, res) => {
+    subscribeCustomerPortalStream({
+      companyId: req.customerAuth.companyId,
+      customerId: req.customerAuth.customerId,
+      req,
+      res
+    });
   });
 
   router.get('/me/session', async (req, res) => {

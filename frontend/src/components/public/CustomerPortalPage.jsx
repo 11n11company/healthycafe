@@ -113,6 +113,18 @@ export function CustomerPortalPage({ publicToken, previewEntry = null }) {
   }, [entry?.available, previewEntry, loadDashboard]);
 
   useEffect(() => {
+    if (authStep !== 'AUTHENTICATED' || previewEntry) return undefined;
+    const gen = authGenerationRef.current;
+    return api.customerPortal.subscribeStream({
+      onEvent: (eventName) => {
+        if (eventName === 'portal_update' || eventName === 'sync_required') {
+          loadDashboard(gen);
+        }
+      }
+    });
+  }, [authStep, previewEntry, loadDashboard]);
+
+  useEffect(() => {
     if (cooldown <= 0) return undefined;
     const t = setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
     return () => clearTimeout(t);

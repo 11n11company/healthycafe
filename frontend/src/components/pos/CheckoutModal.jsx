@@ -103,6 +103,7 @@ export function CheckoutModal({
   cartItems = [],
   calculation = null,
   onCheckoutSuccess,
+  onRefreshCalculation = null,
   activeDraftInvoiceId = null,
   activeDraftInvoiceNumber = null,
   activeTableSessionId = null,
@@ -655,6 +656,12 @@ export function CheckoutModal({
       if (err.code === 'KOT_DISPATCH_REQUIRED') {
         setKotDispatchRequired(true);
         setError('Kitchen ticket has not been sent. Please send the KOT before completing payment.');
+      } else if (err.code === 'TOTAL_TENDER_MISMATCH' && onRefreshCalculation) {
+        if (rewardState.selectedRewardId) {
+          dispatchReward({ type: 'CLEAR_SELECTION' });
+        }
+        onRefreshCalculation();
+        setError('Order items changed and the bill total has been refreshed. Please review the updated total and try again.');
       } else {
         setError(err.message || 'Checkout failed. Please try again.');
       }

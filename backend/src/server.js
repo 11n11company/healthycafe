@@ -29,6 +29,10 @@ const server = app.listen(PORT, HOST, () => {
   startWhatsappAutomationWorkers();
 });
 
+// Align HTTP keep-alive timeouts with Railway/Nginx reverse proxy (>60s)
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
     logger.error(`Port ${PORT} is already in use by another process.`, { port: PORT });

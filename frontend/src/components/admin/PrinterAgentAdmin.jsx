@@ -132,9 +132,27 @@ export function PrinterAgentAdmin() {
   }, []);
 
   useEffect(() => {
+    let connected = false;
+    let unsub = () => {};
     loadData();
-    const interval = setInterval(loadData, 10000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (!connected) loadData();
+    }, 20000);
+    import('../../utils/realtimeClient')
+      .then(({ subscribeStaffRealtime }) => {
+        unsub = subscribeStaffRealtime({
+          domains: ['kot'],
+          onStatusChange: (st) => { connected = st === 'connected'; },
+          onEvent: (eventName) => {
+            if (eventName === 'cashier_update' || eventName === 'sync_required') loadData();
+          }
+        });
+      })
+      .catch(() => {});
+    return () => {
+      clearInterval(interval);
+      unsub();
+    };
   }, [loadData]);
 
   const handleRefresh = () => {

@@ -11,7 +11,7 @@ const { recordAuditEvent, recordAuditEventTx } = require('./audit.service');
 const { dispatchKotToKitchenPrinters, dispatchCancellationKot } = require('./kot.service');
 const { normalizeRole } = require('../middleware/authorize');
 const { DEFAULT_BUSINESS_NAME, DEFAULT_KOT_HEADER } = require('../config/branding');
-const { publishCashierEvent, publishCustomerOrderEvent } = require('./realtime-events.service');
+const { publishCashierEvent, publishCustomerOrderEvent, publishStaffDomainEvent, publishPublicMenuEvent, publishCustomerPortalEvent } = require('./realtime-events.service');
 
 class TableError extends Error {
   constructor(message, code = 'TABLE_ERROR', statusCode = 400) {
@@ -193,7 +193,7 @@ async function getSessionItems(companyId, sessionId, dbPool = pool) {
             k.kot_number
      FROM table_order_items i
      LEFT JOIN kots k ON i.kot_id = k.id
-     WHERE i.session_id = $1 AND i.company_id = $2
+     WHERE i.session_id = $1 AND i.company_id = $2 AND i.kot_status != 'CANCELLED'
      ORDER BY i.created_at ASC`,
     [sessionId, companyId]
   );
@@ -479,12 +479,14 @@ async function addOrUpdateTableItems(companyId, sessionId, userId, items, client
           newKotStatus = 'SENT';
         }
 
-        const newSentQty = Math.min(newQuantity, prevSent);
+        // table_order_items has CHECK (quantity > 0); preserve positive quantity when marking row CANCELLED
+        const storedQty = newQuantity > 0 ? newQuantity : existing.quantity;
+        const newSentQty = newQuantity > 0 ? Math.min(newQuantity, prevSent) : 0;
         await dbClient.query(
           `UPDATE table_order_items
            SET quantity = $1, sent_quantity = $2, notes = $3, kot_status = $4, updated_at = CURRENT_TIMESTAMP
            WHERE id = $5`,
-          [newQuantity, newSentQty, newNotes, newKotStatus, existing.id]
+          [storedQty, newSentQty, newNotes, newKotStatus, existing.id]
         );
       } else {
         if (quantity <= 0) {
@@ -1157,6 +1159,13 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
       status: 'AVAILABLE',
       invoiceId: settledInvoice.id
     });
+    publishStaffDomainEvent(companyId, 'dashboard', 'DASHBOARD_UPDATED', { invoiceId: settledInvoice.id });
+    publishStaffDomainEvent(companyId, 'inventory', 'INVENTORY_UPDATED', { invoiceId: settledInvoice.id });
+    publishPublicMenuEvent(companyId, { type: 'STOCK_UPDATED' });
+    if (resolvedCustomerId) {
+      publishStaffDomainEvent(companyId, 'loyalty', 'LOYALTY_UPDATED', { customerId: resolvedCustomerId, invoiceId: settledInvoice.id });
+      publishCustomerPortalEvent(companyId, resolvedCustomerId, { type: 'LOYALTY_UPDATED' });
+    }
 
     for (const osId of billingQrResult?.closedOrderingSessionIds || []) {
       publishCustomerOrderEvent({
@@ -1270,7 +1279,7 @@ async function releaseEmptyTableSession(companyId, userId, sessionId, dbPool = p
   }
 
   const itemsRes = await dbPool.query(
-    `SELECT COUNT(*)::int AS n FROM table_order_items WHERE session_id = $1`,
+    `SELECT COUNT(*)::int AS n FROM table_order_items WHERE session_id = $1 AND kot_status != 'CANCELLED'`,
     [sessionId]
   );
   if (itemsRes.rows[0].n > 0) {

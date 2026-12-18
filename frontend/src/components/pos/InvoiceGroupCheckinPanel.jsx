@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../services/api';
+import { subscribeStaffRealtime } from '../../utils/realtimeClient';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
@@ -87,10 +88,23 @@ export function InvoiceGroupCheckinPanel({
   useEffect(() => {
     if (!invoiceId || !canRead || !isPaid) return undefined;
     if (details?.session?.status !== 'OPEN') return undefined;
+    let connected = false;
     const pollTimer = setInterval(() => {
-      loadDetails({ silent: true });
-    }, 4000);
-    return () => clearInterval(pollTimer);
+      if (!connected) loadDetails({ silent: true });
+    }, 15000);
+    const unsub = subscribeStaffRealtime({
+      domains: ['loyalty'],
+      onStatusChange: (st) => { connected = st === 'connected'; },
+      onEvent: (eventName) => {
+        if (eventName === 'cashier_update' || eventName === 'sync_required') {
+          loadDetails({ silent: true });
+        }
+      }
+    });
+    return () => {
+      clearInterval(pollTimer);
+      unsub();
+    };
   }, [invoiceId, canRead, isPaid, details?.session?.status, loadDetails]);
 
   useEffect(() => {

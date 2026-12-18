@@ -13,6 +13,11 @@ const { stringToPaise, paiseToString, roundDiv } = require('../utils/tax-decimal
 const { consumeStockForInvoiceTx } = require('./inventory.service');
 const kotService = require('./kot.service');
 const {
+  publishStaffDomainEvent,
+  publishPublicMenuEvent,
+  publishCustomerPortalEvent
+} = require('./realtime-events.service');
+const {
   recordPointsForSettledInvoiceTx,
   reconcileInvoicePointsTx
 } = require('./loyalty-points.service');
@@ -40,6 +45,22 @@ class BillingError extends Error {
     this.code = code;
     this.statusCode = statusCode;
     this.details = details;
+  }
+}
+
+/**
+ * Non-blocking post-commit real-time broadcast helper for billing lifecycle events.
+ */
+function publishBillingPostCommitEvents(companyId, { invoiceId = null, customerId = null, type = 'INVOICE_SETTLED', stockChanged = false } = {}) {
+  publishStaffDomainEvent(companyId, 'invoice', type, { invoiceId, customerId });
+  publishStaffDomainEvent(companyId, 'dashboard', 'DASHBOARD_UPDATED', { invoiceId });
+  if (stockChanged) {
+    publishStaffDomainEvent(companyId, 'inventory', 'INVENTORY_UPDATED', { invoiceId });
+    publishPublicMenuEvent(companyId, { type: 'STOCK_UPDATED' });
+  }
+  if (customerId) {
+    publishStaffDomainEvent(companyId, 'loyalty', 'LOYALTY_UPDATED', { customerId, invoiceId });
+    publishCustomerPortalEvent(companyId, customerId, { type: 'LOYALTY_UPDATED' });
   }
 }
 
@@ -659,6 +680,12 @@ async function createInvoice(companyId, userId, payload, idempotencyKey = null) 
     await client.query('BEGIN');
     const txRes = await createInvoiceInTx(client, companyId, userId, payload, idempotencyKey);
     await client.query('COMMIT');
+    publishBillingPostCommitEvents(companyId, {
+      invoiceId: txRes.invoice.id,
+      customerId: txRes.invoice.customer_id || null,
+      type: txRes.isSettled ? 'INVOICE_SETTLED' : 'INVOICE_CREATED',
+      stockChanged: Boolean(txRes.isSettled)
+    });
 
     if (txRes.isSettled) {
       const { createdSession, groupError, dispatchResult } = await finalizePostCommitGroupAndReceipt({
@@ -1346,6 +1373,12 @@ async function checkoutInvoice(companyId, userId, invoiceId, payload, idempotenc
       customerId: payload.customerId !== undefined ? payload.customerId : payload.customer_id
     });
     await client.query('COMMIT');
+    publishBillingPostCommitEvents(companyId, {
+      invoiceId,
+      customerId: result.body?.customer_id || payload?.customerId || null,
+      type: 'INVOICE_SETTLED',
+      stockChanged: true
+    });
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -1462,6 +1495,7 @@ async function voidInvoice(companyId, userId, invoiceId, payload) {
     });
 
     await client.query('COMMIT');
+    publishBillingPostCommitEvents(companyId, { invoiceId, type: 'INVOICE_VOIDED' });
     return {
       success: true,
       invoiceId,
@@ -1571,6 +1605,7 @@ async function deleteInvoice(companyId, userId, invoiceId, payload = {}) {
     });
 
     await client.query('COMMIT');
+    publishBillingPostCommitEvents(companyId, { invoiceId, type: 'INVOICE_DELETED' });
     return {
       success: true,
       invoiceId,
@@ -1666,6 +1701,7 @@ async function restoreInvoice(companyId, userId, invoiceId, payload = {}) {
     });
 
     await client.query('COMMIT');
+    publishBillingPostCommitEvents(companyId, { invoiceId, type: 'INVOICE_RESTORED' });
     return {
       success: true,
       invoiceId,
@@ -2208,6 +2244,7 @@ async function refundInvoice(companyId, userId, invoiceId, payload, idempotencyK
     }
 
     await client.query('COMMIT');
+    publishBillingPostCommitEvents(companyId, { invoiceId, type: 'REFUND_ISSUED', stockChanged: true });
     return responseData;
   } catch (err) {
     await client.query('ROLLBACK');
@@ -2715,6 +2752,11 @@ async function recordPartialPayment({ companyId, userId, invoiceId, payment, ide
     }
 
     await client.query('COMMIT');
+    publishBillingPostCommitEvents(companyId, {
+      invoiceId,
+      type: isFullyPaid ? 'INVOICE_SETTLED' : 'PAYMENT_RECORDED',
+      stockChanged: Boolean(isFullyPaid)
+    });
 
     // Post-commit Group OTP (only when invoice just became fully PAID) & receipt dispatch
     if (outboxId && isFullyPaid) {

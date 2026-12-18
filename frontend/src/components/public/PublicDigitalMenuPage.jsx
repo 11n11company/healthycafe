@@ -47,7 +47,7 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
   const specialInstrEnabled = menu?.self_ordering?.special_instructions_enabled !== false;
   const trackingEnabled = menu?.self_ordering?.customer_tracking_enabled !== false;
 
-  const loadMenu = useCallback(async () => {
+  const loadMenu = useCallback(async (silent = false) => {
     if (previewData) {
       setMenu(previewData);
       setLoading(false);
@@ -62,21 +62,35 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     setError('');
     try {
       const res = await api.publicDigitalMenu.getMenu(publicToken);
       setMenu(res?.data || res);
     } catch (err) {
-      setError(err?.message || 'Unable to load the menu right now. Please try again.');
+      if (!silent) {
+        setError(err?.message || 'Unable to load the menu right now. Please try again.');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [publicToken, previewData]);
 
   useEffect(() => {
-    loadMenu();
+    loadMenu(false);
   }, [loadMenu]);
+
+  // Real-time menu/price/stock updates without spinner or clearing customer cart
+  useEffect(() => {
+    if (!publicToken || previewData || !isValidDigitalMenuToken(publicToken)) return undefined;
+    return api.publicDigitalMenu.subscribeMenuStream(publicToken, {
+      onEvent: (eventName) => {
+        if (eventName === 'menu_update' || eventName === 'sync_required') {
+          loadMenu(true);
+        }
+      }
+    });
+  }, [publicToken, previewData, loadMenu]);
 
   const clearClientOrderTracking = useCallback((clearCartToo = false) => {
     setSessionOrders([]);

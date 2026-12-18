@@ -6,6 +6,7 @@ import { TableGrid } from '../tables/TableGrid';
 import { WaiterOrderScreen } from './WaiterOrderScreen';
 import { useFullscreen } from '../../hooks/useFullscreen';
 import { Maximize, Minimize } from 'lucide-react';
+import { subscribeStaffRealtime } from '../../utils/realtimeClient';
 
 export function WaiterView() {
   const { user, company, logout } = useAuth();
@@ -59,16 +60,31 @@ export function WaiterView() {
     }
   }, []);
 
-  // Mount & poll table floor status every 4 seconds, plus reactive sale_completed listener
+  // Real-time SSE table sync + fallback polling only when disconnected
   useEffect(() => {
+    let connected = false;
     fetchTables();
-    const poller = setInterval(fetchTables, 4000);
+    const poller = setInterval(() => {
+      if (!connected) fetchTables();
+    }, 10000);
+    const unsubscribe = subscribeStaffRealtime({
+      domains: ['table', 'qr_order', 'kot', 'invoice'],
+      onStatusChange: (st) => {
+        connected = st === 'connected';
+      },
+      onEvent: (eventName) => {
+        if (eventName === 'cashier_update' || eventName === 'connected' || eventName === 'sync_required') {
+          fetchTables();
+        }
+      }
+    });
     const handleSaleCompleted = () => {
       fetchTables();
     };
     window.addEventListener('sale_completed', handleSaleCompleted);
     return () => {
       clearInterval(poller);
+      unsubscribe();
       window.removeEventListener('sale_completed', handleSaleCompleted);
     };
   }, [fetchTables]);

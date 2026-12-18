@@ -6,6 +6,7 @@
 
 const { pool } = require('../config/database');
 const { recordAuditEventTx } = require('./audit.service');
+const { publishStaffDomainEvent, publishPublicMenuEvent } = require('./realtime-events.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DECIMAL_REGEX = /^\d+(\.\d{1,2})?$/;
@@ -559,6 +560,8 @@ async function createProduct(companyId, productData = {}, requestingUserId, clie
     });
 
     await client.query('COMMIT;');
+    publishStaffDomainEvent(companyId, 'product', 'PRODUCT_UPDATED', { productId: created.id });
+    publishPublicMenuEvent(companyId, { type: 'PRODUCT_UPDATED', productId: created.id });
     return mapProductRowToDto(created);
   } catch (err) {
     await client.query('ROLLBACK;');
@@ -870,6 +873,8 @@ async function updateProduct(companyId, productId, updateData = {}, requestingUs
     });
 
     await client.query('COMMIT;');
+    publishStaffDomainEvent(companyId, 'product', 'PRODUCT_UPDATED', { productId: updated.id });
+    publishPublicMenuEvent(companyId, { type: 'PRODUCT_UPDATED', productId: updated.id });
     return mapProductRowToDto(updated);
   } catch (err) {
     await client.query('ROLLBACK;');
@@ -962,6 +967,8 @@ async function updateProductStatus(companyId, productId, isActive, requestingUse
     });
 
     await client.query('COMMIT;');
+    publishStaffDomainEvent(companyId, 'product', 'PRODUCT_UPDATED', { productId: updated.id });
+    publishPublicMenuEvent(companyId, { type: 'PRODUCT_UPDATED', productId: updated.id });
     return mapProductRowToDto(updated);
   } catch (err) {
     await client.query('ROLLBACK;');
@@ -1061,6 +1068,8 @@ async function deleteProduct(companyId, productId, requestingUserId, auditMetada
     });
 
     await client.query('COMMIT;');
+    publishStaffDomainEvent(companyId, 'product', 'PRODUCT_UPDATED', { productId });
+    publishPublicMenuEvent(companyId, { type: 'PRODUCT_UPDATED', productId });
     return { id: productId, name: current.name, deleted: true };
   } catch (err) {
     await client.query('ROLLBACK;');

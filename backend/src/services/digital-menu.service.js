@@ -13,6 +13,7 @@ const { calculateLineTax } = require('./gst-calculation.service');
 const { stringToPaise, paiseToString } = require('../utils/tax-decimal');
 const { recordAuditEventTx } = require('./audit.service');
 const { resolvePublicFrontendOrigin } = require('./customer-registration-qr.service');
+const { publishStaffDomainEvent, publishPublicMenuEvent } = require('./realtime-events.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_REGEX = /^[A-Za-z0-9_-]{16,80}$/;
@@ -196,6 +197,8 @@ async function updateDigitalMenuSettings(companyId, userId, payload = {}, dbPool
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'menu', 'MENU_UPDATED');
+    publishPublicMenuEvent(companyId, { type: 'MENU_UPDATED' });
     return upd.rows[0];
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -352,6 +355,8 @@ async function saveMenuCatalogVisibility(companyId, userId, payload = {}, dbPool
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'menu', 'MENU_UPDATED');
+    publishPublicMenuEvent(companyId, { type: 'MENU_UPDATED' });
     return { updated: true, menu_revision: revUpd.rows[0]?.menu_revision || 1 };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -462,6 +467,7 @@ async function createDigitalMenuQrCode(companyId, userId, payload = {}, dbPool =
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'menu', 'MENU_UPDATED');
     return mapQrRow({ ...ins.rows[0], ...tableInfo });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -511,6 +517,8 @@ async function setDigitalMenuQrStatus(companyId, userId, qrId, isActive, dbPool 
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'menu', 'MENU_UPDATED');
+    publishPublicMenuEvent(companyId, { type: 'MENU_UPDATED' });
     return mapQrRow(upd.rows[0]);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -557,6 +565,8 @@ async function rotateDigitalMenuQrToken(companyId, userId, qrId, dbPool = pool, 
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'menu', 'MENU_UPDATED');
+    publishPublicMenuEvent(companyId, { type: 'MENU_UPDATED' });
     return mapQrRow(upd.rows[0]);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -722,6 +732,26 @@ async function fetchMenuCatalogPayload(companyId, showSoldOutItems, dbPool = poo
 }
 
 /**
+ * Lightweight token -> companyId lookup for public digital menu SSE stream.
+ */
+async function resolvePublicMenuCompanyId(rawToken, dbPool = pool) {
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!TOKEN_REGEX.test(token)) return null;
+  const res = await dbPool.query(
+    `SELECT q.company_id
+     FROM digital_menu_qr_codes q
+     JOIN companies c ON c.id = q.company_id
+     WHERE q.public_token = $1
+       AND q.is_active = TRUE
+       AND c.is_active = TRUE
+       AND (q.expires_at IS NULL OR q.expires_at > CURRENT_TIMESTAMP)
+     LIMIT 1`,
+    [token]
+  );
+  return res.rows[0]?.company_id || null;
+}
+
+/**
  * Unauthenticated public digital menu lookup by opaque token.
  */
 async function getPublicDigitalMenuByToken(rawToken, dbPool = pool) {
@@ -880,5 +910,6 @@ module.exports = {
   rotateDigitalMenuQrToken,
   generateDigitalMenuQrAssets,
   getPublicDigitalMenuByToken,
+  resolvePublicMenuCompanyId,
   getAdminDigitalMenuPreview
 };

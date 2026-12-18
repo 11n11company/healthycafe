@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, RotateCw } from 'lucide-react';
 import { api } from '../../services/api';
+import { subscribeStaffRealtime } from '../../utils/realtimeClient';
 
 /**
  * Live Print Failure Alert Banner for Cashier & Waiter POS views.
@@ -25,9 +26,26 @@ export function PrintFailureBanner() {
   }, []);
 
   useEffect(() => {
+    let connected = false;
     loadAlerts();
-    const timer = setInterval(loadAlerts, 15000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (!connected) loadAlerts();
+    }, 20000);
+    const unsubscribe = subscribeStaffRealtime({
+      domains: ['kot'],
+      onStatusChange: (st) => {
+        connected = st === 'connected';
+      },
+      onEvent: (eventName) => {
+        if (eventName === 'cashier_update' || eventName === 'connected' || eventName === 'sync_required') {
+          loadAlerts();
+        }
+      }
+    });
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+    };
   }, [loadAlerts]);
 
   const handleRetryOne = async (jobId) => {

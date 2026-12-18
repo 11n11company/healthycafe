@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { shouldNotifyNewPendingOrders } from '../utils/qrOrdering';
+import { subscribeStaffRealtime } from '../utils/realtimeClient';
 
 const FALLBACK_POLL_MS = 4000;
 const SAFETY_POLL_MS = 15000;
@@ -107,7 +108,8 @@ export function useCashierQrOrders(enabled = true) {
 
     fetchOrders().then(scheduleNext);
 
-    const unsubscribe = api.realtime.subscribeCashierStream({
+    const unsubscribe = subscribeStaffRealtime({
+      domains: ['qr_order', 'table', 'kot'],
       onStatusChange: (status) => {
         if (cancelled) return;
         realtimeConnectedRef.current = status === 'connected';
@@ -116,7 +118,7 @@ export function useCashierQrOrders(enabled = true) {
       },
       onEvent: (eventName) => {
         if (cancelled) return;
-        if (eventName === 'cashier_update' || eventName === 'connected') {
+        if (eventName === 'cashier_update' || eventName === 'connected' || eventName === 'sync_required') {
           fetchOrders();
         }
       }

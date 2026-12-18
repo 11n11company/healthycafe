@@ -477,4 +477,190 @@ describe('Phase 4 — Real-Time SSE, Persistent Table Sessions, Table 4 Consiste
       c.release();
     }
   });
+
+  it('3. Excludes cancelled QR/table items from GET /tables/:id preview and releases all-cancelled sessions cleanly', async () => {
+    // 1. Place and accept 1x Shawarma (₹120) and 1x Coffee (₹60) on Table 4, then cancel Shawarma
+    const ordShawarma = await apiReq(`/public/qr-orders/${table4QrToken}/orders`, {
+      method: 'POST',
+      body: {
+        idempotencyKey: `p4-cancel-bug-a-${crypto.randomUUID()}`,
+        items: [{ productId: shawarmaId, quantity: 1 }]
+      }
+    });
+    assert.equal(ordShawarma.status, 201);
+    const refShawarma = ordShawarma.json.data.order.public_order_ref;
+
+    const ordCoffee = await apiReq(`/public/qr-orders/${table4QrToken}/orders`, {
+      method: 'POST',
+      body: {
+        idempotencyKey: `p4-cancel-bug-b-${crypto.randomUUID()}`,
+        items: [{ productId: coffeeId, quantity: 1 }]
+      }
+    });
+    assert.equal(ordCoffee.status, 201);
+    const refCoffee = ordCoffee.json.data.order.public_order_ref;
+
+    const pendListRes = await apiReq('/qr-ordering/orders?status=PENDING', { token: cashierToken });
+    const ordShawarmaId = pendListRes.json.data.orders.find((o) => o.public_order_ref === refShawarma)?.id;
+    const ordCoffeeId = pendListRes.json.data.orders.find((o) => o.public_order_ref === refCoffee)?.id;
+    assert.ok(ordShawarmaId && ordCoffeeId);
+
+    const acc1 = await apiReq(`/qr-ordering/orders/${ordShawarmaId}/accept`, { method: 'POST', token: cashierToken });
+    assert.equal(acc1.status, 200, JSON.stringify(acc1.json));
+    const sessionId = acc1.json.data.table_session_id;
+    const acc2 = await apiReq(`/qr-ordering/orders/${ordCoffeeId}/accept`, { method: 'POST', token: cashierToken });
+    assert.equal(acc2.status, 200, JSON.stringify(acc2.json));
+
+    // Cancel the Shawarma QR order -> leaves kot_status = 'CANCELLED' with positive quantity in table_order_items
+    const cancelRes = await apiReq(`/qr-ordering/orders/${ordShawarmaId}/cancel`, {
+      method: 'POST',
+      token: cashierToken,
+      body: { reason: 'Customer removed item' }
+    });
+    assert.equal(cancelRes.status, 200);
+
+    // GET /tables/:id must exclude CANCELLED items so calculate-preview & tenders match checkoutTableSession exactly (₹60, NOT ₹180!)
+    const [tablesRes, detailRes] = await Promise.all([
+      apiReq('/tables', { token: cashierToken }),
+      apiReq(`/tables/${table4Id}`, { token: cashierToken })
+    ]);
+    const listRow = tablesRes.json.data.find((t) => t.id === table4Id);
+    const detail = detailRes.json.data;
+    assert.equal(Number(listRow.activeSession.currentOrderAmount), 60);
+    assert.equal(Number(detail.activeSession.totalAmount), 60);
+    assert.equal(detail.activeSession.items.length, 1);
+    assert.equal(detail.activeSession.items[0].productId, coffeeId);
+
+    const previewRes = await apiReq('/billing/calculate', {
+      method: 'POST',
+      token: cashierToken,
+      body: {
+        items: detail.activeSession.items.map((it) => ({ productId: it.productId, quantity: it.quantity, discountAmount: 0 }))
+      }
+    });
+    assert.equal(previewRes.status, 200);
+    assert.equal(Number(previewRes.json.data.grandTotal), 60);
+
+    const chkRes = await apiReq(`/tables/sessions/${sessionId}/checkout`, {
+      method: 'POST',
+      token: cashierToken,
+      body: {
+        idempotencyKey: `p4-cancel-chk-${crypto.randomUUID()}`,
+        tenders: [{
+          payment_method: 'CASH',
+          amount: previewRes.json.data.grandTotal,
+          tendered_amount: previewRes.json.data.grandTotal,
+          verification_status: 'RECORDED'
+        }]
+      }
+    });
+    assert.equal(chkRes.status, 200);
+    assert.equal(Number(chkRes.json.data.invoice.grand_total), 60);
+
+    // 2. If ALL QR orders on a new table session are cancelled, releaseEmptyTableSession must allow releasing Table 4
+    const ordOnly = await apiReq(`/public/qr-orders/${table4QrToken}/orders`, {
+      method: 'POST',
+      body: {
+        idempotencyKey: `p4-cancel-rel-${crypto.randomUUID()}`,
+        items: [{ productId: shawarmaId, quantity: 1 }]
+      }
+    });
+    assert.equal(ordOnly.status, 201);
+    const pendOnlyRes = await apiReq('/qr-ordering/orders?status=PENDING', { token: cashierToken });
+    const ordOnlyId = pendOnlyRes.json.data.orders.find(
+      (o) => o.public_order_ref === ordOnly.json.data.order.public_order_ref
+    )?.id;
+    assert.ok(ordOnlyId);
+    const accOnly = await apiReq(`/qr-ordering/orders/${ordOnlyId}/accept`, { method: 'POST', token: cashierToken });
+    assert.equal(accOnly.status, 200);
+    const relSessionId = accOnly.json.data.table_session_id;
+
+    const cancelOnly = await apiReq(`/qr-ordering/orders/${ordOnlyId}/cancel`, {
+      method: 'POST',
+      token: cashierToken,
+      body: { reason: 'All items cancelled' }
+    });
+    assert.equal(cancelOnly.status, 200);
+
+    const emptyDetail = await apiReq(`/tables/${table4Id}`, { token: cashierToken });
+    assert.equal(emptyDetail.json.data.activeSession.items.length, 0);
+
+    const relRes = await apiReq(`/tables/sessions/${relSessionId}/release`, {
+      method: 'POST',
+      token: cashierToken
+    });
+    assert.equal(relRes.status, 200);
+  });
+
+  it('4. Broadcasts product/menu/customer updates via global /realtime/stream & public menu stream, replays missed events via Last-Event-ID, and exposes perf metrics', async () => {
+    // 1. Subscribe staff to unified /realtime/stream and public client to /public/digital-menu/:token/stream
+    const staffSse = await openSseCollector(`${baseUrl}/realtime/stream`, {
+      headers: { Authorization: `Bearer ${cashierToken}` }
+    });
+    const menuSse = await openSseCollector(`${baseUrl}/public/digital-menu/${table4QrToken}/stream`);
+
+    try {
+      const connEvt = await staffSse.waitForEvent((e) => e.event === 'connected');
+      await menuSse.waitForEvent((e) => e.event === 'connected');
+      const connectedVersion = Number(connEvt.data.version);
+
+      // 2. Admin updates Shawarma price (120 -> 135)
+      const updProd = await apiReq(`/products/${shawarmaId}`, {
+        method: 'PATCH',
+        token: adminToken,
+        body: { basePrice: 135 }
+      });
+      assert.equal(updProd.status, 200);
+
+      // Both staff stream and public digital menu stream receive PRODUCT_UPDATED in <500ms
+      const staffProdEvt = await staffSse.waitForEvent(
+        (e) => e.event === 'cashier_update' && e.data?.type === 'PRODUCT_UPDATED' && e.data?.productId === shawarmaId
+      );
+      await menuSse.waitForEvent(
+        (e) => e.event === 'menu_update' && e.data?.type === 'PRODUCT_UPDATED' && e.data?.productId === shawarmaId
+      );
+      assert.ok(Number(staffProdEvt.data.version) > connectedVersion);
+
+      // 3. Reconnect with Last-Event-ID = connectedVersion -> server replays missed PRODUCT_UPDATED event
+      const replaySse = await openSseCollector(`${baseUrl}/realtime/stream`, {
+        headers: {
+          Authorization: `Bearer ${cashierToken}`,
+          'Last-Event-ID': String(connectedVersion)
+        }
+      });
+      try {
+        await replaySse.waitForEvent(
+          (e) => e.event === 'cashier_update' && e.data?.type === 'PRODUCT_UPDATED' && e.data?.productId === shawarmaId
+        );
+      } finally {
+        await replaySse.close();
+      }
+
+      // 4. Admin /realtime/metrics returns performance + realtime telemetry without PII
+      const metricsRes = await apiReq('/realtime/metrics', { token: adminToken });
+      assert.equal(metricsRes.status, 200);
+      assert.ok(metricsRes.json.data.performance.http.totalRequests > 0);
+      assert.ok(metricsRes.json.data.telemetry.publishedEvents > 0);
+    } finally {
+      await staffSse.close();
+      await menuSse.close();
+    }
+
+    // 5. Verify Migration 061 clean down/up
+    const readMig = (f) => fs.readFileSync(path.join(__dirname, `../../database/migrations/${f}`), 'utf8')
+      .replace(/^\s*BEGIN;\s*/i, '').replace(/\s*COMMIT;\s*$/i, '');
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(readMig('061_performance_composite_indexes.down.sql'));
+      await c.query(readMig('061_performance_composite_indexes.up.sql'));
+      const idxCheck = await c.query(
+        `SELECT indexname FROM pg_indexes WHERE indexname = 'idx_revoked_tokens_hash_expires'`
+      );
+      assert.equal(idxCheck.rows.length, 1);
+      await c.query('ROLLBACK');
+    } finally {
+      c.release();
+    }
+  });
 });

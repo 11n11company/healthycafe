@@ -18,6 +18,7 @@ const net = require('net');
 const { pool } = require('../config/database');
 const { signAgentToken, decodeToken } = require('../utils/jwt');
 const { DEFAULT_RECEIPT_HEADER, resolveCompanyHeader } = require('../config/branding');
+const { publishStaffDomainEvent } = require('./realtime-events.service');
 
 class PrinterError extends Error {
   constructor(message, code = 'PRINTER_ERROR', statusCode = 400) {
@@ -828,6 +829,7 @@ async function completePrintJob({ companyId, agentId, jobId, claimToken = null, 
     );
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'kot', 'PRINT_JOB_UPDATED', { entityId: jobId, status: 'COMPLETED' });
     return {
       jobId,
       status: 'COMPLETED',
@@ -907,6 +909,7 @@ async function failPrintJob({ companyId, agentId, jobId, claimToken = null, erro
     );
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'kot', 'PRINT_JOB_UPDATED', { entityId: jobId, status: nextStatus });
     return {
       jobId,
       status: nextStatus,
@@ -1910,6 +1913,7 @@ async function retryPrintJob(companyId, jobId, userId = null, { isWaiter = false
     );
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'kot', 'PRINT_JOB_UPDATED', { entityId: jobId, status: 'PENDING' });
     return updatedRes.rows[0];
   } catch (err) {
     await client.query('ROLLBACK');

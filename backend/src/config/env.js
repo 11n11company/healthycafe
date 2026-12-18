@@ -82,10 +82,10 @@ function validateEnv(customEnv = process.env) {
     errors.push(...dbErrors);
   }
 
-  // 5. Connection pool options
-  const poolMax = parseInt(customEnv.DB_POOL_MAX || '10', 10);
+  // 5. Connection pool options (25 default supports concurrent POS + SSE + workers within Railway PG limits)
+  const poolMax = parseInt(customEnv.DB_POOL_MAX || '25', 10);
   const idleTimeoutMillis = parseInt(customEnv.DB_IDLE_TIMEOUT_MS || '30000', 10);
-  const connectionTimeoutMillis = parseInt(customEnv.DB_CONN_TIMEOUT_MS || '5000', 10);
+  const connectionTimeoutMillis = parseInt(customEnv.DB_CONN_TIMEOUT_MS || '10000', 10);
   const rawStatementTimeout = customEnv.DB_STATEMENT_TIMEOUT_MS !== undefined
     ? String(customEnv.DB_STATEMENT_TIMEOUT_MS).trim()
     : '15000';

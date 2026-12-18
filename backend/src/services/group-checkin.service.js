@@ -17,6 +17,7 @@ const { resolveIndependentHmacSecret } = require('../utils/secret-config');
 const logger = require('../utils/logger');
 const { normalizePhoneNumber } = require('../utils/phone');
 const { recordAuditEventTx } = require('./audit.service');
+const { publishStaffDomainEvent, publishCustomerPortalEvent } = require('./realtime-events.service');
 const { toPaise, fromPaise } = require('./report-calculations');
 const { getStoreTimezone } = require('./customer-activity.service');
 const { resolvePublicFrontendOrigin } = require('./customer-registration-qr.service');
@@ -1510,6 +1511,9 @@ async function submitAuthenticatedBillQrClaim(rawToken, rawSessionToken, csrfTok
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(authCtx.companyId, 'loyalty', 'GROUP_CHECKIN_UPDATED', { customerId: authCtx.customerId });
+    publishStaffDomainEvent(authCtx.companyId, 'customer', 'CUSTOMER_UPDATED', { customerId: authCtx.customerId });
+    publishCustomerPortalEvent(authCtx.companyId, authCtx.customerId, { type: 'LOYALTY_UPDATED' });
 
     const snapshot = await getCustomerPortalLoyaltySnapshot(authCtx.companyId, authCtx.customerId, dbPool).catch(() => null);
     return {
@@ -1668,6 +1672,9 @@ async function completeBillQrVerifiedRegistrationAndClaim(rawToken, payload = {}
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(sess.company_id, 'loyalty', 'GROUP_CHECKIN_UPDATED', { customerId: regRes.customerId });
+    publishStaffDomainEvent(sess.company_id, 'customer', 'CUSTOMER_UPDATED', { customerId: regRes.customerId });
+    publishCustomerPortalEvent(sess.company_id, regRes.customerId, { type: 'LOYALTY_UPDATED' });
 
     const snapshot = await getCustomerPortalLoyaltySnapshot(sess.company_id, regRes.customerId, dbPool).catch(() => null);
     return {
@@ -2019,6 +2026,10 @@ async function approveGroupCheckinClaim(companyId, userId, claimId, dbPool = poo
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'loyalty', 'GROUP_CHECKIN_UPDATED', { customerId: outcome?.customer_id || null, invoiceId: claim?.invoice_id || null });
+    if (outcome?.customer_id) {
+      publishCustomerPortalEvent(companyId, outcome.customer_id, { type: 'LOYALTY_UPDATED' });
+    }
     return outcome;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -2065,6 +2076,7 @@ async function rejectGroupCheckinClaim(companyId, userId, claimId, reason = null
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'loyalty', 'GROUP_CHECKIN_UPDATED', { invoiceId: upd.rows[0].invoice_id });
     return { id: upd.rows[0].id, status: 'REJECTED' };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

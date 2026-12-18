@@ -13,6 +13,7 @@ const { toPaise, fromPaise } = require('./report-calculations');
 const { recordAuditEventTx } = require('./audit.service');
 const { promoteDueScheduledVersionsTx } = require('./loyalty.service');
 const { enqueueWhatsappAutomationEventTx } = require('./whatsapp-automation.service');
+const { publishStaffDomainEvent, publishCustomerPortalEvent } = require('./realtime-events.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_MANUAL_ADJUSTMENT_DELTA = 1000000;
@@ -802,6 +803,8 @@ async function adjustCustomerPointsManually(
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'loyalty', 'LOYALTY_UPDATED', { customerId: validCustomerId });
+    publishCustomerPortalEvent(companyId, validCustomerId, { type: 'LOYALTY_UPDATED' });
     return {
       transaction_id: entry.transactionId,
       customer_id: validCustomerId,

@@ -73,11 +73,11 @@ export function subscribeSseStream({
       // plain text fallback
     }
 
-    if (eventName === 'connected') {
-      if (parsed && typeof parsed === 'object' && Number.isFinite(Number(parsed.version))) {
+    if (eventName === 'connected' || eventName === 'sync_required') {
+      if (eventName === 'connected' && parsed && typeof parsed === 'object' && Number.isFinite(Number(parsed.version))) {
         highestVersion = Number(parsed.version);
       }
-      setStatus('connected');
+      if (eventName === 'connected') setStatus('connected');
       if (typeof onEvent === 'function') {
         onEvent(eventName, parsed);
       }

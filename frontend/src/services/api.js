@@ -240,6 +240,26 @@ async function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const inFlightGetRequests = new Map();
+const referenceGetCache = new Map();
+const REFERENCE_CACHE_TTL_MS = 15000;
+const REFERENCE_CACHE_PREFIXES = ['/categories', '/brands', '/tax-rates', '/company'];
+
+export function invalidateApiCache(prefix = null) {
+  if (!prefix) {
+    referenceGetCache.clear();
+    return;
+  }
+  for (const k of Array.from(referenceGetCache.keys())) {
+    if (k.includes(prefix)) referenceGetCache.delete(k);
+  }
+}
+
+function isReferenceCacheableGet(endpoint, method) {
+  if (method !== 'GET') return false;
+  return REFERENCE_CACHE_PREFIXES.some((p) => endpoint === p || endpoint.startsWith(`${p}?`));
+}
+
 async function request(endpoint, options = {}) {
   const url = `${API_BASE}${endpoint}`;
   const headers = {
@@ -260,6 +280,24 @@ async function request(endpoint, options = {}) {
   };
   const method = String(config.method).toUpperCase();
 
+  if (method !== 'GET' && method !== 'HEAD') {
+    invalidateApiCache();
+  }
+
+  const cacheKey = `${token ? token.slice(-12) : 'anon'}:${url}`;
+  if (method === 'GET' && !options.bypassCache) {
+    if (isReferenceCacheableGet(endpoint, method)) {
+      const cached = referenceGetCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.data;
+      }
+    }
+    const existingInFlight = inFlightGetRequests.get(cacheKey);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+  }
+
   const isBinaryBody =
     (typeof Blob !== 'undefined' && options.body instanceof Blob) ||
     (typeof ArrayBuffer !== 'undefined' && options.body instanceof ArrayBuffer);
@@ -274,78 +312,93 @@ async function request(endpoint, options = {}) {
   const retryDelays = [400, 1000];
   const maxAttempts = canRetry ? retryDelays.length + 1 : 1;
 
-  let response;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  const execPromise = (async () => {
+    let response;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const fetchConfig = (!config.signal && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function')
+          ? { ...config, signal: AbortSignal.timeout(options.timeoutMs || 15000) }
+          : config;
+        response = await fetch(url, fetchConfig);
+        if (canRetry && [502, 503, 504].includes(response.status) && attempt < maxAttempts) {
+          emitNetworkStatus('retrying', { attempt, endpoint });
+          await sleepMs(retryDelays[attempt - 1]);
+          continue;
+        }
+        emitNetworkStatus('online', { endpoint });
+        break;
+      } catch (networkErr) {
+        if (canRetry && attempt < maxAttempts) {
+          emitNetworkStatus('retrying', { attempt, endpoint });
+          await sleepMs(retryDelays[attempt - 1]);
+          continue;
+        }
+        emitNetworkStatus('offline', { endpoint });
+        const err = new Error(networkErr.message || 'Network connection failed. Please check your internet connection.');
+        err.code = 'NETWORK_ERROR';
+        err.statusCode = 0;
+        throw err;
+      }
+    }
+
+    let json = null;
     try {
-      response = await fetch(url, config);
-      if (canRetry && [502, 503, 504].includes(response.status) && attempt < maxAttempts) {
-        emitNetworkStatus('retrying', { attempt, endpoint });
-        await sleepMs(retryDelays[attempt - 1]);
-        continue;
+      json = await response.json();
+    } catch {
+      // Response had no JSON body
+    }
+
+    if (!response.ok) {
+      const isExplicitTokenError = response.status === 401 && (
+        endpoint.includes('/auth/me') ||
+        json?.error?.code === 'TOKEN_EXPIRED' ||
+        json?.error?.code === 'TOKEN_REVOKED' ||
+        json?.error?.code === 'INVALID_TOKEN' ||
+        json?.error?.code === 'UNAUTHORIZED' ||
+        json?.error?.message?.toLowerCase().includes('token') ||
+        json?.error?.message?.toLowerCase().includes('authorization') ||
+        json?.error?.message?.toLowerCase().includes('authentication') ||
+        json?.error?.message?.toLowerCase().includes('session has been invalidated')
+      );
+
+      if (isExplicitTokenError && !endpoint.includes('/auth/login')) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('cafe_auth_expired', { detail: { endpoint } }));
+        }
       }
-      emitNetworkStatus('online', { endpoint });
-      break;
-    } catch (networkErr) {
-      if (canRetry && attempt < maxAttempts) {
-        emitNetworkStatus('retrying', { attempt, endpoint });
-        await sleepMs(retryDelays[attempt - 1]);
-        continue;
+
+      const errorObj = (json && json.error) ? json.error : {};
+      let defaultMsg = `Request failed with status ${response.status}`;
+      if (response.status === 502) {
+        defaultMsg = 'Backend service connection failed (HTTP 502 Bad Gateway). Please verify backend connectivity and try again.';
+      } else if (response.status === 503) {
+        defaultMsg = 'Service temporarily unavailable (HTTP 503). Please try again shortly.';
+      } else if (response.status === 504) {
+        defaultMsg = 'Gateway timed out (HTTP 504). Please try again.';
       }
-      emitNetworkStatus('offline', { endpoint });
-      const err = new Error(networkErr.message || 'Network connection failed. Please check your internet connection.');
-      err.code = 'NETWORK_ERROR';
-      err.statusCode = 0;
+      const err = new Error(errorObj.message || defaultMsg);
+      err.code = errorObj.code || 'HTTP_ERROR';
+      err.statusCode = response.status;
+      err.details = errorObj.details || null;
+      err.meta = json?.meta || null;
       throw err;
     }
-  }
 
-  let json = null;
-  try {
-    json = await response.json();
-  } catch {
-    // Response had no JSON body
-  }
-
-  if (!response.ok) {
-    // Handle Session Expiry or Invalid Token
-    // Only dispatch cafe_auth_expired when the authentication token itself is genuinely invalid/expired,
-    // or when calling /auth/me and receiving 401. Operational or business errors must NEVER log out the cashier.
-    const isExplicitTokenError = response.status === 401 && (
-      endpoint.includes('/auth/me') ||
-      json?.error?.code === 'TOKEN_EXPIRED' ||
-      json?.error?.code === 'TOKEN_REVOKED' ||
-      json?.error?.code === 'INVALID_TOKEN' ||
-      json?.error?.code === 'UNAUTHORIZED' ||
-      json?.error?.message?.toLowerCase().includes('token') ||
-      json?.error?.message?.toLowerCase().includes('authorization') ||
-      json?.error?.message?.toLowerCase().includes('authentication') ||
-      json?.error?.message?.toLowerCase().includes('session has been invalidated')
-    );
-
-    if (isExplicitTokenError && !endpoint.includes('/auth/login')) {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('cafe_auth_expired', { detail: { endpoint } }));
-      }
+    if (isReferenceCacheableGet(endpoint, method)) {
+      referenceGetCache.set(cacheKey, { data: json, expiresAt: Date.now() + REFERENCE_CACHE_TTL_MS });
     }
+    return json;
+  })();
 
-    const errorObj = (json && json.error) ? json.error : {};
-    let defaultMsg = `Request failed with status ${response.status}`;
-    if (response.status === 502) {
-      defaultMsg = 'Backend service connection failed (HTTP 502 Bad Gateway). Please verify backend connectivity and try again.';
-    } else if (response.status === 503) {
-      defaultMsg = 'Service temporarily unavailable (HTTP 503). Please try again shortly.';
-    } else if (response.status === 504) {
-      defaultMsg = 'Gateway timed out (HTTP 504). Please try again.';
+  if (method === 'GET' && !options.bypassCache) {
+    inFlightGetRequests.set(cacheKey, execPromise);
+    try {
+      return await execPromise;
+    } finally {
+      inFlightGetRequests.delete(cacheKey);
     }
-    const err = new Error(errorObj.message || defaultMsg);
-    err.code = errorObj.code || 'HTTP_ERROR';
-    err.statusCode = response.status;
-    err.details = errorObj.details || null;
-    err.meta = json?.meta || null;
-    throw err;
   }
-
-  return json;
+  return execPromise;
 }
 
 // ============================================================================
@@ -1252,7 +1305,13 @@ export const api = {
       request(`/digital-menu/qr-codes/${encodeURIComponent(id)}/download`)
   },
   publicDigitalMenu: {
-    getMenu: (token) => request(`/public/digital-menu/${encodeURIComponent(token)}`)
+    getMenu: (token) => request(`/public/digital-menu/${encodeURIComponent(token)}`),
+    subscribeMenuStream: (token, { onEvent, onStatusChange } = {}) =>
+      subscribeSseStream({
+        url: `${API_BASE}/public/digital-menu/${encodeURIComponent(token)}/stream`,
+        onEvent,
+        onStatusChange
+      })
   },
   publicQrOrdering: {
     getSession: (token) =>
@@ -1365,6 +1424,13 @@ export const api = {
       })
   },
   customerPortal: {
+    subscribeStream: ({ onEvent, onStatusChange } = {}) =>
+      subscribeSseStream({
+        url: `${API_BASE}/customer-portal/me/stream`,
+        credentials: 'include',
+        onEvent,
+        onStatusChange
+      }),
     _request: async (path, { method = 'GET', body = undefined, csrfToken = '' } = {}) => {
       const headers = {};
       if (body !== undefined) headers['Content-Type'] = 'application/json';

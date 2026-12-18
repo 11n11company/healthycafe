@@ -15,6 +15,10 @@ const logger = require('../utils/logger');
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const rolePermissionsCache = new Map();
 const ROLE_PERM_CACHE_TTL_MS = 15000;
+const userProfileCache = new Map();
+const USER_PROFILE_CACHE_TTL_MS = 3000;
+const revokedTokenCache = new Map();
+const REVOKED_NEG_CACHE_TTL_MS = 3000;
 
 /**
  * Custom operational authentication error.
@@ -263,6 +267,15 @@ async function authenticateUser(username, password, context = {}, dbPool) {
  * @returns {Promise<Object>}
  */
 async function getUserProfile(userId, dbPool) {
+  const canUseProfileCache = !dbPool && process.env.NODE_ENV !== 'test';
+  const nowTs = Date.now();
+  if (canUseProfileCache) {
+    const cachedProfile = userProfileCache.get(userId);
+    if (cachedProfile && cachedProfile.expiresAt > nowTs) {
+      return cachedProfile.profile;
+    }
+  }
+
   const userResult = await query(`
     SELECT
       u.id, u.username, u.full_name, u.email, u.is_active, u.token_version,
@@ -304,7 +317,7 @@ async function getUserProfile(userId, dbPool) {
     }
   }
 
-  return {
+  const profile = {
     id: user.id,
     username: user.username,
     fullName: user.full_name,
@@ -322,6 +335,12 @@ async function getUserProfile(userId, dbPool) {
       tradeName: user.company_trade_name
     }
   };
+
+  if (canUseProfileCache) {
+    if (userProfileCache.size > 500) userProfileCache.clear();
+    userProfileCache.set(userId, { profile, expiresAt: Date.now() + USER_PROFILE_CACHE_TTL_MS });
+  }
+  return profile;
 }
 
 /**
@@ -339,6 +358,8 @@ async function revokeToken({ companyId, userId, token, reason = 'LOGOUT', contex
   if (!token) return;
 
   const tokenHash = hashToken(token);
+  revokedTokenCache.set(tokenHash, { revoked: true, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+  userProfileCache.delete(userId);
   const decoded = decodeToken(token);
 
   // Determine token expiry; default to 24 hours if unparsed
@@ -380,13 +401,30 @@ async function revokeToken({ companyId, userId, token, reason = 'LOGOUT', contex
  * @returns {Promise<boolean>}
  */
 async function isTokenRevoked(tokenHash, dbPool) {
+  const canUseRevCache = !dbPool && process.env.NODE_ENV !== 'test';
+  const now = Date.now();
+  if (canUseRevCache) {
+    const cached = revokedTokenCache.get(tokenHash);
+    if (cached && cached.expiresAt > now) {
+      return cached.revoked;
+    }
+  }
+
   const result = await query(`
     SELECT id FROM revoked_tokens
     WHERE token_hash = $1
       AND expires_at > CURRENT_TIMESTAMP;
   `, [tokenHash], dbPool);
 
-  return result.rows.length > 0;
+  const revoked = result.rows.length > 0;
+  if (canUseRevCache) {
+    if (revokedTokenCache.size > 2000) revokedTokenCache.clear();
+    revokedTokenCache.set(tokenHash, {
+      revoked,
+      expiresAt: now + (revoked ? 60 * 60 * 1000 : REVOKED_NEG_CACHE_TTL_MS)
+    });
+  }
+  return revoked;
 }
 
 /**

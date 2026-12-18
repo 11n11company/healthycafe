@@ -1816,7 +1816,7 @@ describe('Frontend POS & Administration Interface Tests', () => {
 
     it('34.3 AdminDashboard wires Customers navigation tab with permission guard', () => {
       const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
-      assert.ok(dashCode.includes("import { CustomerAdmin } from './CustomerAdmin';"), 'Imports CustomerAdmin');
+      assert.ok(dashCode.includes("import('./CustomerAdmin')"), 'Lazy-loads CustomerAdmin');
       assert.ok(dashCode.includes("hasPermission('customer:read')"), 'Gates Customers tab on customer:read');
       assert.ok(dashCode.includes("activeTab === 'customers'"), 'Renders CustomerAdmin on customers tab');
     });
@@ -2113,7 +2113,7 @@ describe('Frontend POS & Administration Interface Tests', () => {
       const loyaltyCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyAdmin.jsx'), 'utf8');
       const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
 
-      assert.ok(dashCode.includes("import { LoyaltyAdmin } from './LoyaltyAdmin';"));
+      assert.ok(dashCode.includes("import('./LoyaltyAdmin')"));
       assert.ok(dashCode.includes("hasPermission('loyalty:read')"));
       assert.ok(dashCode.includes("activeTab === 'loyalty'"));
 
@@ -2513,7 +2513,7 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(cashierPanelCode.includes('Incoming Orders') && cashierPanelCode.includes('Accept') && cashierPanelCode.includes('Reject'));
       assert.ok(cashierTablesCode.includes('Tables &amp; Orders') && cashierTablesCode.includes('QrIncomingOrdersPanel') && cashierTablesCode.includes('sharedQrState'));
       assert.ok(appCode.includes('CashierQrAlertBanner') && appCode.includes('useCashierQrOrders'));
-      assert.ok(hookCode.includes('MAX_BACKOFF_MS') && hookCode.includes('clearTimeout') && hookCode.includes('fetchingRef') && hookCode.includes('subscribeCashierStream'));
+      assert.ok(hookCode.includes('MAX_BACKOFF_MS') && hookCode.includes('clearTimeout') && hookCode.includes('fetchingRef') && hookCode.includes('subscribeStaffRealtime'));
       assert.ok(bannerCode.includes('View &amp; Accept Table Orders'));
     });
   });
@@ -2666,6 +2666,32 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(receiptCode.includes('SCAN &amp; EARN REWARDS') && receiptCode.includes('Valid for') && !receiptCode.includes('BILL OTP'));
       assert.ok(adminCode.includes('AUTOMATIC_APPROVAL') && adminCode.includes('MANUAL_APPROVAL') && adminCode.includes('Include Rewards QR on Thermal Receipt') && !adminCode.includes('Bill OTP'));
       assert.ok(!pubCode.includes('Bill OTP') && pubCode.includes('Claim Rewards') && pubCode.includes('Visit Progress'));
+    });
+
+    it('CashierTableView & CheckoutModal exclude CANCELLED items and auto-refresh on tender mismatch', () => {
+      const tableViewCode = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierTableView.jsx'), 'utf8');
+      const qrPanelCode = fs.readFileSync(path.join(__dirname, '../src/components/cashier/QrIncomingOrdersPanel.jsx'), 'utf8');
+      const checkoutCode = fs.readFileSync(path.join(__dirname, '../src/components/pos/CheckoutModal.jsx'), 'utf8');
+
+      assert.ok(tableViewCode.includes("filter((it) => it.kotStatus !== 'CANCELLED')"));
+      assert.ok(tableViewCode.includes('onOrderUpdated=') && tableViewCode.includes('onRefreshCalculation='));
+      assert.ok(qrPanelCode.includes('onOrderUpdated = null') && qrPanelCode.includes('onOrderUpdated(tableId)'));
+      assert.ok(checkoutCode.includes("err.code === 'TOTAL_TENDER_MISMATCH'") && checkoutCode.includes('onRefreshCalculation()'));
+    });
+
+    it('Code-splits routes/admin tabs, uses shared single SSE client, and deduplicates GET requests', () => {
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const adminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+      const rtClientCode = fs.readFileSync(path.join(__dirname, '../src/utils/realtimeClient.js'), 'utf8');
+      const menuCode = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicDigitalMenuPage.jsx'), 'utf8');
+
+      assert.ok(appCode.includes("React.lazy(() =>") && appCode.includes('PublicDigitalMenuPage'));
+      assert.ok(adminCode.includes("React.lazy(() => import('./ReportsScreen')") || adminCode.includes("import('../reports/ReportsScreen')"));
+      assert.ok(adminCode.includes('<Suspense'));
+      assert.ok(apiCode.includes('inFlightGetRequests') && apiCode.includes('referenceGetCache') && apiCode.includes('invalidateApiCache'));
+      assert.ok(rtClientCode.includes('SharedStaffRealtimeClient') && rtClientCode.includes('/realtime/stream'));
+      assert.ok(menuCode.includes('subscribeMenuStream'));
     });
   });
 });

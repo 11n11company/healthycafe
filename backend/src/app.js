@@ -46,6 +46,9 @@ const { createWhatsappWebhookRouter } = require('./routes/whatsapp-webhook.route
 const { createWhatsappAutomationRouter } = require('./routes/whatsapp-automation.routes');
 const { createRealtimeRouter } = require('./routes/realtime.routes');
 const { apiRateLimiter } = require('./middleware/rate-limiter');
+const { createGzipMiddleware } = require('./middleware/gzip-compression');
+const { recordHttpRequest } = require('./utils/perf-metrics');
+const zlib = require('zlib');
 const path = require('path');
 const fs = require('fs');
 const notFoundHandler = require('./middleware/not-found.js');
@@ -143,6 +146,7 @@ function createApp(options = {}) {
     res.on('finish', () => {
       const durationMs = Date.now() - startTime;
       const statusCode = res.statusCode;
+      recordHttpRequest({ durationMs, statusCode, path: req.originalUrl || req.path });
       const meta = {
         method: req.method,
         path: req.path,
@@ -206,6 +210,7 @@ function createApp(options = {}) {
   app.use(`${config.API_PREFIX}/public/customer-portal`, apiRateLimiter, publicCustomerPortalRouter);
 
   // 4. Request payload parsing with safe size limits (100kb limit prevents DoS payload attacks)
+  app.use(createGzipMiddleware({ thresholdBytes: 1024 }));
   app.use(express.json({ limit: '100kb' }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 
@@ -359,7 +364,49 @@ function createApp(options = {}) {
 
   // 2. React POS & Admin Application (built distribution)
   const distDir = path.join(__dirname, '../../frontend/dist');
-  app.use(express.static(distDir));
+  const distAssetsDir = path.join(distDir, 'assets');
+  const staticAssetGzipCache = new Map();
+  app.get('/assets/:file', (req, res, next) => {
+    const file = String(req.params.file || '');
+    if (!/\.(js|css)$/i.test(file) || file.includes('..') || file.includes('/') || file.includes('\\')) {
+      return next();
+    }
+    const absPath = path.join(distAssetsDir, file);
+    if (!absPath.startsWith(distAssetsDir) || !fs.existsSync(absPath)) {
+      return next();
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Content-Type', file.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8');
+    const accept = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/i.test(accept)) {
+      return res.sendFile(absPath);
+    }
+    let gz = staticAssetGzipCache.get(file);
+    if (!gz) {
+      try {
+        gz = zlib.gzipSync(fs.readFileSync(absPath), { level: zlib.constants.Z_BEST_SPEED });
+        if (staticAssetGzipCache.size < 120) {
+          staticAssetGzipCache.set(file, gz);
+        }
+      } catch {
+        return res.sendFile(absPath);
+      }
+    }
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('Content-Length', String(gz.length));
+    return res.end(gz);
+  });
+
+  app.use(express.static(distDir, {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('index.html')) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    }
+  }));
   app.use(express.static(publicDir));
 
   // SPA fallback for frontend client routes (non-API)

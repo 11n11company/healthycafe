@@ -1,27 +1,29 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { BRAND_CONFIG, resolveBusinessName } from '../../config/branding';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
-import { CompanyBrandAdmin } from './CompanyBrandAdmin';
-import { ProductCategoryAdmin } from './ProductCategoryAdmin';
-import { TaxAdmin } from './TaxAdmin';
-import { UserAdmin } from './UserAdmin';
-import { CustomerAdmin } from './CustomerAdmin';
-import { LoyaltyAdmin } from './LoyaltyAdmin';
-import { DigitalMenuAdmin } from './DigitalMenuAdmin';
-import { CustomerPortalAdmin } from './CustomerPortalAdmin';
-import { WhatsAppAutomationAdmin } from './WhatsAppAutomationAdmin';
-import { InventoryAdmin } from './InventoryAdmin';
-import { PrinterAgentAdmin } from './PrinterAgentAdmin';
 import { TableGrid } from '../tables/TableGrid';
-import { ReportsScreen } from '../reports/ReportsScreen';
-import { ReceiptModal } from '../pos/ReceiptModal';
-import { EditInvoiceModal } from './EditInvoiceModal';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { Alert } from '../common/Alert';
 import { SearchBar, FilterGroup, TableScrollContainer, EmptyState } from '../common/PagePrimitives';
+
+const CompanyBrandAdmin = React.lazy(() => import('./CompanyBrandAdmin').then((m) => ({ default: m.CompanyBrandAdmin })));
+const ProductCategoryAdmin = React.lazy(() => import('./ProductCategoryAdmin').then((m) => ({ default: m.ProductCategoryAdmin })));
+const TaxAdmin = React.lazy(() => import('./TaxAdmin').then((m) => ({ default: m.TaxAdmin })));
+const UserAdmin = React.lazy(() => import('./UserAdmin').then((m) => ({ default: m.UserAdmin })));
+const CustomerAdmin = React.lazy(() => import('./CustomerAdmin').then((m) => ({ default: m.CustomerAdmin })));
+const LoyaltyAdmin = React.lazy(() => import('./LoyaltyAdmin').then((m) => ({ default: m.LoyaltyAdmin })));
+const DigitalMenuAdmin = React.lazy(() => import('./DigitalMenuAdmin').then((m) => ({ default: m.DigitalMenuAdmin })));
+const CustomerPortalAdmin = React.lazy(() => import('./CustomerPortalAdmin').then((m) => ({ default: m.CustomerPortalAdmin })));
+const WhatsAppAutomationAdmin = React.lazy(() => import('./WhatsAppAutomationAdmin').then((m) => ({ default: m.WhatsAppAutomationAdmin })));
+const InventoryAdmin = React.lazy(() => import('./InventoryAdmin').then((m) => ({ default: m.InventoryAdmin })));
+const PrinterAgentAdmin = React.lazy(() => import('./PrinterAgentAdmin').then((m) => ({ default: m.PrinterAgentAdmin })));
+const ReportsScreen = React.lazy(() => import('../reports/ReportsScreen').then((m) => ({ default: m.ReportsScreen })));
+const ReceiptModal = React.lazy(() => import('../pos/ReceiptModal').then((m) => ({ default: m.ReceiptModal })));
+const EditInvoiceModal = React.lazy(() => import('./EditInvoiceModal').then((m) => ({ default: m.EditInvoiceModal })));
 import { useFullscreen } from '../../hooks/useFullscreen';
+import { subscribeStaffRealtime } from '../../utils/realtimeClient';
 import {
   ArrowRight,
   Plus,
@@ -276,11 +278,25 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
   };
 
   useEffect(() => {
-    if (activeTab === 'tables') {
-      fetchAdminTables();
-      const interval = setInterval(fetchAdminTables, 6000);
-      return () => clearInterval(interval);
-    }
+    if (activeTab !== 'tables') return undefined;
+    let connected = false;
+    fetchAdminTables();
+    const interval = setInterval(() => {
+      if (!connected) fetchAdminTables();
+    }, 20000);
+    const unsub = subscribeStaffRealtime({
+      domains: ['table', 'qr_order', 'kot', 'invoice'],
+      onStatusChange: (st) => { connected = st === 'connected'; },
+      onEvent: (eventName) => {
+        if (eventName === 'cashier_update' || eventName === 'connected' || eventName === 'sync_required') {
+          fetchAdminTables();
+        }
+      }
+    });
+    return () => {
+      clearInterval(interval);
+      unsub();
+    };
   }, [activeTab, fetchAdminTables]);
 
   // Current time (IST)
@@ -338,17 +354,13 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
       const invoiceList = Array.isArray(invRes?.data) ? invRes.data : (invRes?.data?.invoices || []);
       setInvoices(invoiceList);
 
-      // Open dine-in tables with items = live orders not yet billed
+      // Open dine-in tables with items = live orders not yet billed (no N+1 per-table HTTP round-trips)
       const openTables = (tablesRes?.data || []).filter(
         (t) => t.activeSession && Number(t.activeSession.orderedItemsCount || 0) > 0
       );
-      const tableDetails = await Promise.all(
-        openTables.map((t) => api.tables.get(t.id).then((r) => r?.data).catch(() => null))
-      );
 
-      const liveTableOrders = openTables.map((t, i) => {
-        const detail = tableDetails[i];
-        const session = detail?.activeSession || t.activeSession;
+      const liveTableOrders = openTables.map((t) => {
+        const session = t.activeSession;
         const billRequested = (session.status || t.status) === 'BILL_REQUESTED';
         return {
           id: `session-${session.id}`,
@@ -362,7 +374,7 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
           status: billRequested ? 'PENDING' : 'PROCESSING',
           statusLabel: billRequested ? 'Bill Requested' : 'In Service',
           paymentMethod: '—',
-          grandTotal: Number(session.totalAmount ?? session.currentOrderAmount ?? 0).toFixed(2),
+          grandTotal: Number(session.currentOrderAmount ?? 0).toFixed(2),
           cashier: session.waiterName || '—',
           rawInvoice: null,
           items: (session.items || []).map((it) => ({
@@ -479,14 +491,38 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
   }, [selectedBrandId]);
 
   useEffect(() => {
+    let connected = false;
     loadOrdersAndInvoices();
     loadStats();
     loadKots();
     const interval = setInterval(() => {
-      loadOrdersAndInvoices();
-      loadStats();
-      loadKots();
-    }, 6000);
+      if (!connected) {
+        loadOrdersAndInvoices();
+        loadStats();
+        loadKots();
+      }
+    }, 20000);
+    const unsub = subscribeStaffRealtime({
+      domains: ['invoice', 'dashboard', 'table', 'qr_order', 'kot', 'loyalty', 'customer'],
+      onStatusChange: (st) => { connected = st === 'connected'; },
+      onEvent: (eventName, payload) => {
+        if (eventName === 'connected' || eventName === 'sync_required') {
+          loadOrdersAndInvoices();
+          loadStats();
+          loadKots();
+          return;
+        }
+        if (eventName !== 'cashier_update') return;
+        const dom = payload?.domain;
+        if (dom === 'invoice' || dom === 'dashboard' || dom === 'table' || dom === 'qr_order') {
+          loadOrdersAndInvoices();
+          loadStats();
+        }
+        if (dom === 'kot' || dom === 'table' || dom === 'qr_order') {
+          loadKots();
+        }
+      }
+    });
     const handleSaleCompleted = () => {
       loadOrdersAndInvoices();
       loadStats();
@@ -495,6 +531,7 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
     window.addEventListener('sale_completed', handleSaleCompleted);
     return () => {
       clearInterval(interval);
+      unsub();
       window.removeEventListener('sale_completed', handleSaleCompleted);
     };
   }, [loadOrdersAndInvoices, loadStats, loadKots]);
@@ -2092,29 +2129,31 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
           )}
 
           {/* ===============================================================
-              EMBEDDED MODULES (Reusable & Seamless)
+              EMBEDDED MODULES (Reusable & Seamless, Code-Split via Suspense)
               =============================================================== */}
-          {activeTab === 'inventory' && <InventoryAdmin initialSubTab="overview" />}
-          {activeTab === 'stock_movements' && <InventoryAdmin initialSubTab="adjustments" />}
-          {activeTab === 'wastage' && <InventoryAdmin initialSubTab="wastage" />}
-          {activeTab === 'brands' && <CompanyBrandAdmin />}
-          {activeTab === 'catalog' && <ProductCategoryAdmin initialTab="products" />}
-          {activeTab === 'categories' && <ProductCategoryAdmin initialTab="categories" />}
-          {activeTab === 'tax' && <TaxAdmin />}
-          {activeTab === 'company_settings' && <CompanyBrandAdmin />}
-          {activeTab === 'users' && <UserAdmin />}
-          {activeTab === 'customers' && hasPermission('customer:read') && <CustomerAdmin />}
-          {activeTab === 'loyalty' && hasPermission('loyalty:read') && <LoyaltyAdmin />}
-          {activeTab === 'digital_menu' && hasPermission('digital_menu:read') && <DigitalMenuAdmin />}
-          {activeTab === 'customer_portal' && hasPermission('customer_portal:read') && <CustomerPortalAdmin />}
-          {activeTab === 'whatsapp_automation' && hasPermission('whatsapp:read') && <WhatsAppAutomationAdmin />}
-          {activeTab === 'devices' && <PrinterAgentAdmin />}
-          {activeTab === 'reports' && (
-            <ReportsScreen
-              brandId={selectedBrandId}
-              onBrandChange={setSelectedBrandId}
-            />
-          )}
+          <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-muted)' }}>Loading module...</div>}>
+            {activeTab === 'inventory' && <InventoryAdmin initialSubTab="overview" />}
+            {activeTab === 'stock_movements' && <InventoryAdmin initialSubTab="adjustments" />}
+            {activeTab === 'wastage' && <InventoryAdmin initialSubTab="wastage" />}
+            {activeTab === 'brands' && <CompanyBrandAdmin />}
+            {activeTab === 'catalog' && <ProductCategoryAdmin initialTab="products" />}
+            {activeTab === 'categories' && <ProductCategoryAdmin initialTab="categories" />}
+            {activeTab === 'tax' && <TaxAdmin />}
+            {activeTab === 'company_settings' && <CompanyBrandAdmin />}
+            {activeTab === 'users' && <UserAdmin />}
+            {activeTab === 'customers' && hasPermission('customer:read') && <CustomerAdmin />}
+            {activeTab === 'loyalty' && hasPermission('loyalty:read') && <LoyaltyAdmin />}
+            {activeTab === 'digital_menu' && hasPermission('digital_menu:read') && <DigitalMenuAdmin />}
+            {activeTab === 'customer_portal' && hasPermission('customer_portal:read') && <CustomerPortalAdmin />}
+            {activeTab === 'whatsapp_automation' && hasPermission('whatsapp:read') && <WhatsAppAutomationAdmin />}
+            {activeTab === 'devices' && <PrinterAgentAdmin />}
+            {activeTab === 'reports' && (
+              <ReportsScreen
+                brandId={selectedBrandId}
+                onBrandChange={setSelectedBrandId}
+              />
+            )}
+          </Suspense>
         </div>
       </div>
 
@@ -2159,28 +2198,32 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
 
       {/* Tax Invoice Receipt Preview Modal */}
       {selectedInvoiceForReceipt && (
-        <ReceiptModal
-          isOpen={!!selectedInvoiceForReceipt}
-          onClose={() => setSelectedInvoiceForReceipt(null)}
-          invoice={selectedInvoiceForReceipt}
-          company={company}
-        />
+        <Suspense fallback={null}>
+          <ReceiptModal
+            isOpen={!!selectedInvoiceForReceipt}
+            onClose={() => setSelectedInvoiceForReceipt(null)}
+            invoice={selectedInvoiceForReceipt}
+            company={company}
+          />
+        </Suspense>
       )}
 
       {/* Edit Invoice Modal (Admin only) */}
       {editModalOpen && invoiceToEdit && (
-        <EditInvoiceModal
-          isOpen={editModalOpen}
-          onClose={() => {
-            setEditModalOpen(false);
-            setInvoiceToEdit(null);
-          }}
-          invoice={invoiceToEdit}
-          onInvoiceSaved={async (updated) => {
-            setInvoices((prev) => prev.map((inv) => (inv.id === updated.id ? { ...inv, ...updated } : inv)));
-            await loadOrdersAndInvoices();
-          }}
-        />
+        <Suspense fallback={null}>
+          <EditInvoiceModal
+            isOpen={editModalOpen}
+            onClose={() => {
+              setEditModalOpen(false);
+              setInvoiceToEdit(null);
+            }}
+            invoice={invoiceToEdit}
+            onInvoiceSaved={async (updated) => {
+              setInvoices((prev) => prev.map((inv) => (inv.id === updated.id ? { ...inv, ...updated } : inv)));
+              await loadOrdersAndInvoices();
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

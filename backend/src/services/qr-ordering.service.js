@@ -1794,7 +1794,7 @@ async function cancelQrOrder(companyId, userId, orderId, reason = '', dbPool = p
 
       for (const qrItem of qrItemsRes.rows) {
         const toiRes = await client.query(
-          `SELECT toi.id, toi.product_id, toi.product_name_snapshot, toi.brand_name_snapshot,
+          `SELECT toi.id, toi.kot_id, toi.product_id, toi.product_name_snapshot, toi.brand_name_snapshot,
                   toi.quantity, toi.sent_quantity, toi.is_kitchen_item, toi.kot_status, p.category_id
            FROM table_order_items toi
            JOIN products p ON p.id = toi.product_id AND p.company_id = toi.company_id

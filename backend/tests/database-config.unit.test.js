@@ -228,7 +228,7 @@ describe('Database Configuration & Connection Resolver (Blocker B-1)', () => {
       const config = validateEnv(env);
       assert.equal(config.PORT, 8080);
       assert.equal(config.db.connectionString, env.DATABASE_URL);
-      assert.equal(config.db.max, 10);
+      assert.equal(config.db.max, 25);
     });
   });
 });

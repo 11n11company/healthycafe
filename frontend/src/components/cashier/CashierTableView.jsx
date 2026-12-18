@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../../services/api';
+import { subscribeStaffRealtime } from '../../utils/realtimeClient';
 import { TableGrid } from '../tables/TableGrid';
 import { CheckoutModal } from '../pos/CheckoutModal';
 import { ReceiptModal } from '../pos/ReceiptModal';
@@ -122,19 +123,21 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
       const kotRes = await api.tables.listKots(detailedTable.activeSession.id).catch(() => ({ data: [] }));
 
       // Update states smoothly without unmounting or flickering
+      const activeItems = (detailedTable.activeSession.items || []).filter((it) => it.kotStatus !== 'CANCELLED');
+      const normalizedSession = {
+        ...detailedTable.activeSession,
+        items: activeItems
+      };
       setSelectedTable(detailedTable);
-      setSessionDetails(detailedTable.activeSession);
+      setSessionDetails(normalizedSession);
       setKotsList(kotRes.data || []);
 
-      const items = detailedTable.activeSession.items || [];
-      const newFingerprint = items.map((it) => `${it.productId}:${it.quantity}:${it.unitPrice}`).join('|');
+      const newFingerprint = activeItems.map((it) => `${it.productId}:${it.quantity}:${it.unitPrice}`).join('|');
 
       // Only re-calculate tax preview when items actually change
       if (newFingerprint !== lastItemsFingerprintRef.current) {
-        lastItemsFingerprintRef.current = newFingerprint;
-
-        if (items.length > 0) {
-          const previewItems = items.map((it) => ({
+        if (activeItems.length > 0) {
+          const previewItems = activeItems.map((it) => ({
             productId: it.productId,
             quantity: it.quantity,
             discountAmount: 0
@@ -143,8 +146,9 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
           try {
             const previewRes = await api.billing.calculateCartPreview(previewItems);
             setCalcPreview(previewRes.data || null);
+            lastItemsFingerprintRef.current = newFingerprint;
           } catch {
-            const subtotal = items.reduce((s, it) => s + (Number(it.unitPrice) * it.quantity), 0);
+            const subtotal = activeItems.reduce((s, it) => s + (Number(it.unitPrice) * it.quantity), 0);
             setCalcPreview({
               subtotalGross: subtotal.toFixed(2),
               totalTaxableAmount: subtotal.toFixed(2),
@@ -158,6 +162,7 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
             });
           }
         } else {
+          lastItemsFingerprintRef.current = newFingerprint;
           setCalcPreview(null);
         }
       }
@@ -201,13 +206,17 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
 
     fetchTables().then(schedulePoll);
 
-    const unsubscribe = api.realtime.subscribeCashierStream({
+    const unsubscribe = subscribeStaffRealtime({
+      domains: ['table', 'qr_order', 'kot', 'invoice', 'product'],
       onStatusChange: (status) => {
         realtimeConnectedRef.current = status === 'connected';
       },
-      onEvent: (eventName) => {
+      onEvent: (eventName, payload) => {
         if (cancelled) return;
-        if (eventName === 'cashier_update' || eventName === 'connected') {
+        if (eventName === 'cashier_update' || eventName === 'connected' || eventName === 'sync_required') {
+          if (payload?.domain === 'product') {
+            lastItemsFingerprintRef.current = '';
+          }
           refreshAll(true);
         }
       }
@@ -305,16 +314,18 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
   };
 
   // Map session items to cartItems format expected by CheckoutModal
-  const checkoutCartItems = (sessionDetails?.items || []).map((it) => ({
-    product: {
-      id: it.productId,
-      name: it.productName,
-      brand_name: it.brandName,
-      selling_price: it.unitPrice
-    },
-    quantity: it.quantity,
-    discountAmount: 0
-  }));
+  const checkoutCartItems = (sessionDetails?.items || [])
+    .filter((it) => it.kotStatus !== 'CANCELLED')
+    .map((it) => ({
+      product: {
+        id: it.productId,
+        name: it.productName,
+        brand_name: it.brandName,
+        selling_price: it.unitPrice
+      },
+      quantity: it.quantity,
+      discountAmount: 0
+    }));
 
   return (
     <div className="cashier-tables-container">
@@ -345,6 +356,13 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
               const freshTables = await fetchTables();
               const match = freshTables.find((t) => t.id === tableId);
               await loadTableDetails(match || { id: tableId, status: 'OCCUPIED' }, false);
+            }}
+            onOrderUpdated={async (tableId) => {
+              const freshTables = await fetchTables();
+              if (selectedTableRef.current && (!tableId || selectedTableRef.current.id === tableId)) {
+                const match = freshTables.find((t) => t.id === selectedTableRef.current.id);
+                await loadTableDetails(match || selectedTableRef.current, true);
+              }
             }}
             onSelectTableById={async (tableId) => {
               const freshTables = await fetchTables();
@@ -516,7 +534,12 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
                         <button
                           type="button"
                           className="btn-collect-payment"
-                          onClick={() => setCheckoutModalOpen(true)}
+                          onClick={() => {
+                            if (selectedTable) {
+                              loadTableDetails(selectedTable, true);
+                            }
+                            setCheckoutModalOpen(true);
+                          }}
                         >
                           <span>COMPLETE PAYMENT</span>
                         </button>
@@ -566,6 +589,12 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
           cartItems={checkoutCartItems}
           calculation={calcPreview}
           onCheckoutSuccess={handleCheckoutSuccess}
+          onRefreshCalculation={async () => {
+            await fetchTables();
+            if (selectedTableRef.current) {
+              await loadTableDetails(selectedTableRef.current, true);
+            }
+          }}
           activeTableSessionId={sessionDetails.id}
         />
       )}

@@ -76,9 +76,12 @@ function createAuthMiddleware(dependencies = {}) {
         });
       }
 
-      // 3. Check if token has been revoked in database denylist
+      // 3 & 4. Check revocation denylist and hydrate live user context in parallel
       const tokenHash = hashToken(token);
-      const isRevoked = await isTokenRevoked(tokenHash, dbPool);
+      const [isRevoked, userProfile] = await Promise.all([
+        isTokenRevoked(tokenHash, dbPool),
+        getUserProfile(decoded.sub, dbPool)
+      ]);
       if (isRevoked) {
         return res.status(401).json({
           success: false,
@@ -89,9 +92,6 @@ function createAuthMiddleware(dependencies = {}) {
           meta: { timestamp, requestId }
         });
       }
-
-      // 4. Hydrate live user and company context from database
-      const userProfile = await getUserProfile(decoded.sub, dbPool);
 
       // 5. Enforce token_version equality to immediately invalidate revoked sessions
       if (decoded.tokenVersion !== userProfile.tokenVersion) {

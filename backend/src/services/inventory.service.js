@@ -6,6 +6,7 @@
 
 const { pool } = require('../config/database');
 const { recordAuditEventTx } = require('./audit.service');
+const { publishStaffDomainEvent, publishPublicMenuEvent } = require('./realtime-events.service');
 
 class InventoryError extends Error {
   constructor(message, code = 'INVENTORY_ERROR', statusCode = 400) {
@@ -876,6 +877,8 @@ async function setOpeningStock(companyId, userId, payload) {
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'inventory', 'INVENTORY_UPDATED');
+    publishPublicMenuEvent(companyId, { type: 'STOCK_UPDATED' });
     return mov;
   } catch (err) {
     await client.query('ROLLBACK');
@@ -931,6 +934,8 @@ async function receivePurchaseStock(companyId, userId, payload) {
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'inventory', 'INVENTORY_UPDATED');
+    publishPublicMenuEvent(companyId, { type: 'STOCK_UPDATED' });
     return movements;
   } catch (err) {
     await client.query('ROLLBACK');
@@ -1016,6 +1021,8 @@ async function createStockAdjustment(companyId, userId, payload) {
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'inventory', 'INVENTORY_UPDATED');
+    publishPublicMenuEvent(companyId, { type: 'STOCK_UPDATED' });
     return { ...adjustment, items: adjItems };
   } catch (err) {
     await client.query('ROLLBACK');
@@ -1165,6 +1172,8 @@ async function reconcileStockCountSession(companyId, userId, sessionId) {
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'inventory', 'INVENTORY_UPDATED');
+    publishPublicMenuEvent(companyId, { type: 'STOCK_UPDATED' });
     return {
       success: true,
       sessionId,

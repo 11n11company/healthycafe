@@ -8,6 +8,7 @@ import { Modal } from '../common/Modal';
 import { Alert } from '../common/Alert';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { subscribeStaffRealtime } from '../../utils/realtimeClient';
 import { ClipboardList, Square, SquareCheck, ChefHat, Printer, AlertCircle, Clock, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 
 function generateParcelRef() {
@@ -114,7 +115,23 @@ export function POSScreen({ activeDraft = null, onClearActiveDraft = null }) {
   }, [selectedCategoryId, searchQuery, isAdmin]);
 
   useEffect(() => {
-    fetchProducts();
+    const timer = setTimeout(() => {
+      fetchProducts();
+    }, searchQuery ? 180 : 0);
+    return () => clearTimeout(timer);
+  }, [fetchProducts, searchQuery]);
+
+  // Real-time catalog, price & inventory sync on Cashier POS (never overwrites cashier cart)
+  useEffect(() => {
+    return subscribeStaffRealtime({
+      domains: ['product', 'inventory', 'menu', 'settings'],
+      onEvent: (eventName) => {
+        if (eventName === 'cashier_update' || eventName === 'sync_required') {
+          api.categories.list().then((cRes) => setCategories(cRes?.data || [])).catch(() => {});
+          fetchProducts();
+        }
+      }
+    });
   }, [fetchProducts]);
 
   // Handle external or internal Resumed Draft (supports both held invoices and parcel orders)
