@@ -121,7 +121,11 @@ function createCustomerPortalRouter(dependencies = {}) {
 
   router.get('/me/dashboard', async (req, res, next) => {
     try {
-      const data = await getCustomerPortalDashboard(req.customerAuth, dbPool);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      const data = await getCustomerPortalDashboard(req.customerAuth, dbPool, {
+        qrSessionToken: req.cookies?.hc_qr_session || ''
+      });
       return res.status(200).json({ success: true, data });
     } catch (err) {
       return handlePortalError(err, res, next);

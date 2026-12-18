@@ -797,10 +797,71 @@ async function getPublicCustomerOrderingSession(rawToken, rawCookieToken = '', d
        ORDER BY submitted_at ASC`,
       [ctx.companyId, os.id]
     );
+    const orderIds = ordRes.rows.map((r) => r.id);
     const orders = [];
-    for (const row of ordRes.rows) {
-      const full = await fetchOrderWithItemsTx(client, ctx.companyId, row.id);
-      orders.push(toPublicOrderSummary(full));
+    if (orderIds.length > 0) {
+      const fullOrdersRes = await client.query(
+        `SELECT o.*, rt.table_number, rt.name AS table_name
+         FROM qr_customer_orders o
+         JOIN restaurant_tables rt ON rt.id = o.table_id AND rt.company_id = o.company_id
+         WHERE o.company_id = $1 AND o.id = ANY($2::uuid[])
+         ORDER BY o.submitted_at ASC`,
+        [ctx.companyId, orderIds]
+      );
+      const batchItemsRes = await client.query(
+        `SELECT id, order_id, product_id, product_name_snapshot, quantity, unit_price_snapshot,
+                is_tax_inclusive_snapshot, tax_rate_percent_snapshot, line_total_snapshot,
+                preparation_instructions, table_order_item_id
+         FROM qr_customer_order_items
+         WHERE company_id = $1 AND order_id = ANY($2::uuid[])
+         ORDER BY created_at ASC`,
+        [ctx.companyId, orderIds]
+      );
+      const batchEventsRes = await client.query(
+        `SELECT id, order_id, previous_status, new_status, actor_type, reason, created_at
+         FROM qr_customer_order_events
+         WHERE company_id = $1 AND order_id = ANY($2::uuid[])
+         ORDER BY created_at ASC`,
+        [ctx.companyId, orderIds]
+      );
+      const itemsByOrder = new Map();
+      for (const i of batchItemsRes.rows) {
+        if (!itemsByOrder.has(i.order_id)) itemsByOrder.set(i.order_id, []);
+        itemsByOrder.get(i.order_id).push({
+          id: i.id,
+          product_id: i.product_id,
+          product_name: i.product_name_snapshot,
+          quantity: Number(i.quantity),
+          unit_price: i.unit_price_snapshot,
+          is_tax_inclusive: Boolean(i.is_tax_inclusive_snapshot),
+          tax_rate_percent: i.tax_rate_percent_snapshot,
+          line_total: i.line_total_snapshot,
+          preparation_instructions: i.preparation_instructions,
+          table_order_item_id: i.table_order_item_id
+        });
+      }
+      const eventsByOrder = new Map();
+      for (const ev of batchEventsRes.rows) {
+        if (!eventsByOrder.has(ev.order_id)) eventsByOrder.set(ev.order_id, []);
+        eventsByOrder.get(ev.order_id).push({
+          id: ev.id,
+          previous_status: ev.previous_status,
+          new_status: ev.new_status,
+          actor_type: ev.actor_type,
+          reason: ev.reason,
+          created_at: ev.created_at
+        });
+      }
+      for (const o of fullOrdersRes.rows) {
+        orders.push(toPublicOrderSummary({
+          ...o,
+          table_name: o.table_name || `Table ${o.table_number}`,
+          menu_revision_snapshot: Number(o.menu_revision_snapshot),
+          customer_ordering_session_id: o.customer_ordering_session_id || null,
+          items: itemsByOrder.get(o.id) || [],
+          events: eventsByOrder.get(o.id) || []
+        }));
+      }
     }
 
     await client.query('COMMIT');
@@ -1228,8 +1289,10 @@ async function getPublicQrOrderTracking(trackingToken, dbPool = pool) {
     await client.query('BEGIN');
     const lookupRes = await client.query(
       `SELECT o.id, o.company_id, o.status, o.expires_at,
+              ts.closed_at AS table_closed_at, ts.status AS table_session_status,
               COALESCE(qos.customer_tracking_enabled, TRUE) AS customer_tracking_enabled
        FROM qr_customer_orders o
+       LEFT JOIN table_sessions ts ON ts.id = o.table_session_id AND ts.company_id = o.company_id
        LEFT JOIN qr_ordering_settings qos ON qos.company_id = o.company_id
        WHERE o.tracking_token = $1`,
       [token]
@@ -1247,8 +1310,15 @@ async function getPublicQrOrderTracking(trackingToken, dbPool = pool) {
     }
 
     const order = await fetchOrderWithItemsTx(client, row.company_id, row.id);
+    const sessionClosed =
+      Boolean(row.table_closed_at) ||
+      ['COMPLETED', 'CANCELLED'].includes(row.table_session_status) ||
+      ['BILLED', 'CANCELLED'].includes(order?.status);
     await client.query('COMMIT');
-    return toPublicOrderSummary(order);
+    return {
+      ...toPublicOrderSummary(order),
+      session_closed: sessionClosed
+    };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;

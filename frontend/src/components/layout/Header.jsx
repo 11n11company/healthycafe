@@ -3,14 +3,22 @@ import { useAuth } from '../../context/AuthContext';
 import { BRAND_CONFIG, resolveBusinessName } from '../../config/branding';
 import { Badge } from '../common/Badge';
 import { useFullscreen } from '../../hooks/useFullscreen';
-import { BarChart3, ExternalLink, LogOut, Maximize, Minimize, Package, ReceiptText, Settings, ShoppingCart, Users, UtensilsCrossed } from 'lucide-react';
+import { BarChart3, Download, ExternalLink, LogOut, Maximize, Minimize, Package, ReceiptText, Settings, ShoppingCart, Users, UtensilsCrossed } from 'lucide-react';
+import { onInstallPromptAvailable, promptPwaInstall } from '../../registerServiceWorker';
 
 export function Header({ currentView, setView, onOpenSwitchCashier, onOpenInvoices, onOpenParcelOrders }) {
   const { user, company, role, hasPermission, hasRole, logout } = useAuth();
   const [currentTime, setCurrentTime] = useState('');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [canInstall, setCanInstall] = useState(false);
   const { isFullscreen, toggleFullscreen } = useFullscreen();
   const menuRef = useRef(null);
+
+  useEffect(() => {
+    return onInstallPromptAvailable(() => {
+      setCanInstall(true);
+    });
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -220,6 +228,26 @@ export function Header({ currentView, setView, onOpenSwitchCashier, onOpenInvoic
                     <span className="cashier-menu-item-desc">Quick 4-Digit PIN Switch</span>
                   </div>
                 </button>
+
+                {canInstall && (
+                  <button
+                    type="button"
+                    className="cashier-menu-item"
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      promptPwaInstall().then((accepted) => {
+                        if (accepted) setCanInstall(false);
+                      });
+                    }}
+                    role="menuitem"
+                  >
+                    <div className="cashier-menu-item-icon"><Download className="ui-icon" aria-hidden="true" /></div>
+                    <div className="cashier-menu-item-text">
+                      <span className="cashier-menu-item-title">Install App</span>
+                      <span className="cashier-menu-item-desc">Add HealthyCafe to home screen</span>
+                    </div>
+                  </button>
+                )}
 
                 <button
                   type="button"

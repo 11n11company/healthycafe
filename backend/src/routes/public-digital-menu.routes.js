@@ -4,6 +4,7 @@
  */
 
 const express = require('express');
+const crypto = require('crypto');
 const {
   DigitalMenuError,
   getPublicDigitalMenuByToken,
@@ -37,6 +38,11 @@ function createPublicDigitalMenuRouter(dependencies = {}) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
       const data = await getPublicDigitalMenuByToken(req.params.token, dbPool);
+      const etag = `"${crypto.createHash('sha1').update(JSON.stringify(data)).digest('hex')}"`;
+      res.setHeader('ETag', etag);
+      if (req.headers['if-none-match'] === etag) {
+        return res.status(304).end();
+      }
       return res.status(200).json({
         success: true,
         data,

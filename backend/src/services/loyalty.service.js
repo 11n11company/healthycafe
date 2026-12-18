@@ -9,6 +9,7 @@
 const { pool } = require('../config/database');
 const { recordAuditEvent, recordAuditEventTx } = require('./audit.service');
 const { toPaise, fromPaise } = require('./report-calculations');
+const { publishStaffDomainEvent } = require('./realtime-events.service');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE_REGEX = /^[A-Z0-9_]{2,50}$/;
@@ -789,6 +790,7 @@ async function updateLoyaltySettings(companyId, userId, payload = {}, dbPool = p
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'loyalty', 'LOYALTY_SETTINGS_UPDATED', { enabled: rawEnabled });
     return getLoyaltySettings(companyId, dbPool);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1116,6 +1118,7 @@ async function updateLoyaltyProgramDraft(companyId, userId, programId, payload =
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'loyalty', 'LOYALTY_SETTINGS_UPDATED', { programId: validId });
     return getLoyaltyProgramById(companyId, validId, dbPool);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1318,6 +1321,7 @@ async function publishLoyaltyProgram(companyId, userId, programId, payload = {},
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'loyalty', 'LOYALTY_SETTINGS_UPDATED', { programId: validId });
     return getLoyaltyProgramById(companyId, validId, dbPool);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

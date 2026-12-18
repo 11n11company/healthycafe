@@ -16,7 +16,9 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
   const [sessionDetails, setSessionDetails] = useState(null);
   const [kotsList, setKotsList] = useState([]);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [detailError, setDetailError] = useState('');
   const [calcPreview, setCalcPreview] = useState(null);
+  const detailSeqRef = useRef(0);
 
   // Modals state
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
@@ -100,13 +102,16 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
   // Load detailed session data & tax preview authoritatively via api.tables.get
   const loadTableDetails = useCallback(async (table, isBackground = false) => {
     if (!table || !table.id) return;
+    const seq = ++detailSeqRef.current;
 
-    if (!isBackground && !sessionDetailsRef.current) {
+    if (!isBackground) {
+      setDetailError('');
       setLoadingDetails(true);
     }
 
     try {
       const tableRes = await api.tables.get(table.id);
+      if (seq !== detailSeqRef.current) return;
       const detailedTable = tableRes?.data;
       if (!detailedTable || !detailedTable.activeSession) {
         setSelectedTable((prev) => {
@@ -117,10 +122,14 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
         setKotsList([]);
         setCalcPreview(null);
         lastItemsFingerprintRef.current = '';
+        if (table.status && table.status !== 'AVAILABLE' && detailedTable?.status === 'AVAILABLE') {
+          fetchTablesRef.current?.();
+        }
         return;
       }
 
       const kotRes = await api.tables.listKots(detailedTable.activeSession.id).catch(() => ({ data: [] }));
+      if (seq !== detailSeqRef.current) return;
 
       // Update states smoothly without unmounting or flickering
       const activeItems = (detailedTable.activeSession.items || []).filter((it) => it.kotStatus !== 'CANCELLED');
@@ -167,11 +176,15 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
         }
       }
     } catch (err) {
-      if (!isBackground) {
-        setError(err.message || 'Failed to load table session details');
+      if (seq === detailSeqRef.current && !isBackground) {
+        const msg = err.message || 'Failed to load table session details';
+        setDetailError(msg);
+        setError(msg);
       }
     } finally {
-      setLoadingDetails(false);
+      if (seq === detailSeqRef.current) {
+        setLoadingDetails(false);
+      }
     }
   }, []);
 
@@ -254,6 +267,10 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
     }
     lastItemsFingerprintRef.current = '';
     setSelectedTable(table);
+    setSessionDetails(null);
+    setKotsList([]);
+    setCalcPreview(null);
+    setDetailError('');
     loadTableDetails(table, false);
   };
 
@@ -565,6 +582,19 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
                     </div>
                   </div>
                 </>
+              ) : detailError ? (
+                <div className="drawer-empty-table">
+                  <h3>Could not load Table {selectedTable.tableNumber}</h3>
+                  <p>{detailError}</p>
+                  <button
+                    type="button"
+                    className="btn-collect-payment"
+                    onClick={() => loadTableDetails(selectedTable, false)}
+                    style={{ marginTop: '12px' }}
+                  >
+                    Retry
+                  </button>
+                </div>
               ) : (
                 <div className="drawer-empty-table">
                   <h3>Table {selectedTable.tableNumber} is Available</h3>

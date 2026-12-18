@@ -1145,6 +1145,9 @@ async function listAdminLoyaltyRewards(companyId, query = {}, dbPool = pool) {
   const offset = (page - 1) * limit;
   const rawStatus = query.status ? String(query.status).trim().toUpperCase() : '';
   const statusCondition = buildEffectiveStatusSqlFilter(rawStatus);
+  const rawSearch = query.search ? String(query.search).trim() : '';
+  const hasSearch = rawSearch.length > 0;
+  const searchPattern = `%${rawSearch}%`;
 
   const summaryRes = await dbPool.query(
     `SELECT
@@ -1161,13 +1164,20 @@ async function listAdminLoyaltyRewards(companyId, query = {}, dbPool = pool) {
     [companyId]
   );
 
+  const countParams = hasSearch ? [companyId, searchPattern] : [companyId];
+  const searchClause = hasSearch ? ` AND (c.full_name ILIKE $2 OR c.phone_e164 ILIKE $2)` : '';
   const countRes = await dbPool.query(
     `SELECT COUNT(*)::int AS total
      FROM loyalty_customer_rewards r
-     WHERE r.company_id = $1 ${statusCondition}`,
-    [companyId]
+     JOIN customers c ON c.id = r.customer_id AND c.company_id = r.company_id
+     WHERE r.company_id = $1 ${statusCondition}${searchClause}`,
+    countParams
   );
   const total = countRes.rows[0]?.total || 0;
+
+  const listParams = hasSearch ? [companyId, searchPattern, limit, offset] : [companyId, limit, offset];
+  const limitParam = hasSearch ? '$3' : '$2';
+  const offsetParam = hasSearch ? '$4' : '$3';
 
   const rowsRes = await dbPool.query(
     `SELECT r.*, v.program_name, v.version_number, c.full_name AS customer_name, c.phone_e164 AS customer_phone,
@@ -1184,10 +1194,10 @@ async function listAdminLoyaltyRewards(companyId, query = {}, dbPool = pool) {
        ORDER BY created_at DESC
        LIMIT 1
      ) red ON TRUE
-     WHERE r.company_id = $1 ${statusCondition}
+     WHERE r.company_id = $1 ${statusCondition}${searchClause}
      ORDER BY r.created_at DESC, r.id DESC
-     LIMIT $2 OFFSET $3`,
-    [companyId, limit, offset]
+     LIMIT ${limitParam} OFFSET ${offsetParam}`,
+    listParams
   );
 
   const queueSummaryRes = await dbPool.query(

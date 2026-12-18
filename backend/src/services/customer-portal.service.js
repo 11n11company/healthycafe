@@ -1478,25 +1478,38 @@ function sanitizePointTransactionDescription(t) {
 async function buildCustomerStreakSummary(companyId, customerId, dbPool = pool) {
   const streakStatus = await getCustomerStreakStatus(companyId, customerId, dbPool);
   if (!streakStatus) return null;
-  let requiredDays = Number(streakStatus.active_cycle?.required_streak_days || 0);
-  if (!requiredDays) {
-    const progRes = await dbPool.query(
-      `SELECT v.required_streak_days
-       FROM loyalty_settings s
-       JOIN loyalty_program_versions v
-         ON v.program_id = s.active_program_id
-        AND v.company_id = s.company_id
-       WHERE s.company_id = $1
-         AND s.is_loyalty_enabled = TRUE
-         AND v.status = 'PUBLISHED'
-         AND v.streak_enabled = TRUE
-         AND (v.effective_from IS NULL OR v.effective_from <= clock_timestamp())
-       ORDER BY v.version_number DESC
-       LIMIT 1`,
-      [companyId]
-    );
-    if (progRes.rows.length > 0) {
-      requiredDays = Number(progRes.rows[0].required_streak_days || 0);
+  const progRes = await dbPool.query(
+    `SELECT v.required_streak_days, v.missed_day_policy, v.min_qualifying_spend,
+            v.reward_type, v.reward_quantity, v.reward_discount_percent,
+            v.reward_discount_amount, v.reward_bonus_points, p.name AS reward_product_name
+     FROM loyalty_settings s
+     JOIN loyalty_program_versions v
+       ON v.program_id = s.active_program_id
+      AND v.company_id = s.company_id
+     LEFT JOIN products p ON p.id = v.reward_product_id AND p.company_id = v.company_id
+     WHERE s.company_id = $1
+       AND s.is_loyalty_enabled = TRUE
+       AND v.status = 'PUBLISHED'
+       AND v.streak_enabled = TRUE
+       AND (v.effective_from IS NULL OR v.effective_from <= clock_timestamp())
+     ORDER BY v.version_number DESC
+     LIMIT 1`,
+    [companyId]
+  );
+  const activeProg = progRes.rows[0] || null;
+  const requiredDays = Number(
+    streakStatus.active_cycle?.required_streak_days || activeProg?.required_streak_days || 0
+  );
+  let rewardSummary = null;
+  if (activeProg) {
+    if (activeProg.reward_type === 'FREE_PRODUCT') {
+      rewardSummary = `${Number(activeProg.reward_quantity || 1)} × ${activeProg.reward_product_name || 'Free Reward'}`;
+    } else if (activeProg.reward_type === 'PERCENT_DISCOUNT') {
+      rewardSummary = `${Number(activeProg.reward_discount_percent || 0)}% Off`;
+    } else if (activeProg.reward_type === 'FLAT_DISCOUNT' || activeProg.reward_type === 'FIXED_DISCOUNT') {
+      rewardSummary = `₹${Number(activeProg.reward_discount_amount || 0).toFixed(0)} Off`;
+    } else if (activeProg.reward_type === 'BONUS_POINTS') {
+      rewardSummary = `+${Number(activeProg.reward_bonus_points || 0)} Bonus Points`;
     }
   }
   const currentStreak = Number(
@@ -1510,7 +1523,10 @@ async function buildCustomerStreakSummary(companyId, customerId, dbPool = pool) 
     required_days: requiredDays,
     remaining_days: streakStatus.active_cycle
       ? Number(streakStatus.active_cycle.remaining_days ?? Math.max(0, requiredDays - currentStreak))
-      : Math.max(0, requiredDays - currentStreak)
+      : Math.max(0, requiredDays - currentStreak),
+    reward_summary: rewardSummary,
+    missed_day_policy: activeProg?.missed_day_policy || streakStatus.active_cycle?.missed_day_policy || 'NEVER_RESET',
+    min_qualifying_spend: Number(activeProg?.min_qualifying_spend || 0)
   };
 }
 
@@ -1543,9 +1559,12 @@ async function getCustomerPortalLoyaltySnapshot(companyId, customerId, dbPool = 
   };
 }
 
-async function getCustomerPortalDashboard(authCtx, dbPool = pool) {
+async function getCustomerPortalDashboard(authCtx, dbPool = pool, options = {}) {
   const { companyId, customerId, settings } = authCtx;
-  const [pointsOverview, streakPayload, rewardsResult, activitySummary, consentRes, menuToken] = await Promise.all([
+  const qrSessionToken = typeof options.qrSessionToken === 'string' ? options.qrSessionToken.trim() : '';
+  const qrCookieHash = qrSessionToken ? hashToken(qrSessionToken) : null;
+
+  const [pointsOverview, streakPayload, rewardsResult, activitySummary, consentRes, menuToken, activeOrdersRes] = await Promise.all([
     settings.show_points ? getCustomerLoyaltyOverview(companyId, customerId, dbPool) : Promise.resolve(null),
     settings.show_streak ? buildCustomerStreakSummary(companyId, customerId, dbPool) : Promise.resolve(null),
     settings.show_rewards ? listCustomerRewards(companyId, customerId, { limit: 20 }, dbPool) : Promise.resolve(null),
@@ -1561,7 +1580,26 @@ async function getCustomerPortalDashboard(authCtx, dbPool = pool) {
     ),
     settings.show_digital_menu
       ? getActiveGeneralMenuTokenTx(dbPool, companyId)
-      : Promise.resolve(null)
+      : Promise.resolve(null),
+    qrCookieHash
+      ? dbPool.query(
+          `SELECT o.id, o.public_order_ref, o.status, o.estimated_total, o.submitted_at, rt.table_number
+           FROM qr_table_ordering_sessions os
+           JOIN qr_customer_orders o
+             ON o.customer_ordering_session_id = os.id AND o.company_id = os.company_id
+           JOIN restaurant_tables rt ON rt.id = o.table_id AND rt.company_id = o.company_id
+           LEFT JOIN table_sessions ts ON ts.id = os.table_session_id AND ts.company_id = os.company_id
+           WHERE os.company_id = $1
+             AND os.cookie_token_hash = $2
+             AND os.status = 'ACTIVE'
+             AND ts.closed_at IS NULL
+             AND COALESCE(ts.status, 'ACTIVE') NOT IN ('COMPLETED', 'CANCELLED')
+             AND o.status IN ('PENDING', 'PENDING_ACCEPTANCE', 'ACCEPTED', 'PREPARING', 'READY', 'SERVED')
+           ORDER BY o.submitted_at DESC
+           LIMIT 10`,
+          [companyId, qrCookieHash]
+        )
+      : Promise.resolve({ rows: [] })
   ]);
 
   const consents = { LOYALTY: false, WHATSAPP_PROMOTIONAL: false };
@@ -1611,7 +1649,15 @@ async function getCustomerPortalDashboard(authCtx, dbPool = pool) {
           distinct_purchase_days: Number(activitySummary.distinct_purchase_days || 0),
           group_participations: Number(activitySummary.approved_group_participations || 0)
         }
-      : null
+      : null,
+    active_orders: (activeOrdersRes?.rows || []).map((o) => ({
+      id: o.id,
+      public_order_ref: o.public_order_ref,
+      status: o.status,
+      estimated_total: o.estimated_total,
+      table_number: o.table_number,
+      submitted_at: o.submitted_at
+    }))
   };
 }
 

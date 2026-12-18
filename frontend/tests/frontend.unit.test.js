@@ -2405,7 +2405,7 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(pubCode.includes('submitLockRef') && pubCode.includes('Check-in Unavailable') && pubCode.includes('useState(false)'));
       assert.ok(panelCode.includes("hasPermission('group_checkin:approve')") && panelCode.includes('Approve') && panelCode.includes('Reject'));
       assert.ok(panelCode.includes('Open Rewards QR') && panelCode.includes('Add Guest') && panelCode.includes('loadDetails({ silent: true })'));
-      assert.ok(adminCode.includes("hasPermission('group_checkin:configure')") && adminCode.includes('Group Bill Check-In Settings'));
+      assert.ok(adminCode.includes("hasPermission('group_checkin:configure')") && adminCode.includes('Bill QR Settings'));
       assert.ok(adminCode.includes('Pending Check-In Requests') && adminCode.includes('privacy_notice'));
       assert.ok(receiptCode.includes('InvoiceGroupCheckinPanel'));
       assert.ok(loyaltyCode.includes('GroupCheckinAdminSection'));
@@ -2679,6 +2679,26 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(checkoutCode.includes("err.code === 'TOTAL_TENDER_MISMATCH'") && checkoutCode.includes('onRefreshCalculation()'));
     });
 
+    it('LoyaltyAdmin 5-tab redesign, stamp card preview, lazy tab loading, SSE sync, and Install App in Header menu', () => {
+      const loyaltyCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyAdmin.jsx'), 'utf8');
+      const monitorCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/LoyaltyRewardsMonitor.jsx'), 'utf8');
+      const billQrCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/GroupCheckinAdminSection.jsx'), 'utf8');
+      const pwaCode = fs.readFileSync(path.join(__dirname, '../src/components/common/PwaNotificationBanner.jsx'), 'utf8');
+      const headerCode = fs.readFileSync(path.join(__dirname, '../src/components/layout/Header.jsx'), 'utf8');
+
+      assert.ok(loyaltyCode.includes('Loyalty Settings') && loyaltyCode.includes('Purchase Points') && loyaltyCode.includes('Customer Rewards') && loyaltyCode.includes('Bill QR') && loyaltyCode.includes('Configuration History'));
+      assert.ok(loyaltyCode.includes('StampCardPreview') && loyaltyCode.includes('Advanced Settings') && loyaltyCode.includes('versionsLoaded'));
+      assert.ok(loyaltyCode.includes("subscribeStaffRealtime") && loyaltyCode.includes("isDirtyRef.current"));
+
+      assert.ok(monitorCode.includes('searchInput') && monitorCode.includes('Redeemed') && monitorCode.includes('subscribeStaffRealtime'));
+
+      assert.ok(billQrCode.includes('Bill QR Settings') && billQrCode.includes('Bill QR Sessions') && billQrCode.includes('subscribeStaffRealtime'));
+      assert.ok(billQrCode.includes('Scan your bill QR to collect your loyalty rewards.') && !billQrCode.includes('v1.0-dev'));
+
+      assert.ok(!pwaCode.includes('Install HealthyCafe App') && pwaCode.includes('waitingWorker'));
+      assert.ok(headerCode.includes('Install App') && headerCode.includes('promptPwaInstall'));
+    });
+
     it('Code-splits routes/admin tabs, uses shared single SSE client, and deduplicates GET requests', () => {
       const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
       const adminCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
@@ -2692,6 +2712,28 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(apiCode.includes('inFlightGetRequests') && apiCode.includes('referenceGetCache') && apiCode.includes('invalidateApiCache'));
       assert.ok(rtClientCode.includes('SharedStaffRealtimeClient') && rtClientCode.includes('/realtime/stream'));
       assert.ok(menuCode.includes('subscribeMenuStream'));
+    });
+
+    it('DigitalMenuAdmin 5-tab redesign, CashierTableView session race guard, and persistent QR tracking', () => {
+      const dmAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/DigitalMenuAdmin.jsx'), 'utf8');
+      const tableView = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierTableView.jsx'), 'utf8');
+      const pubMenu = fs.readFileSync(path.join(__dirname, '../src/components/public/PublicDigitalMenuPage.jsx'), 'utf8');
+
+      assert.ok(dmAdmin.includes('Menu Items') && dmAdmin.includes('Categories') && dmAdmin.includes('Table QR Codes') && dmAdmin.includes('Ordering Settings') && dmAdmin.includes('Appearance'));
+      assert.ok(dmAdmin.includes('handleQuickProductToggle') && dmAdmin.includes('confirmQrAction') && dmAdmin.includes('subscribeStaffRealtime'));
+      assert.ok(tableView.includes('detailSeqRef') && tableView.includes('detailError') && tableView.includes('Could not load Table'));
+      assert.ok(pubMenu.includes('window.localStorage?.setItem(`hc_qr_track_') && pubMenu.includes('Menu prices or availability changed. Your cart has been updated.'));
+    });
+
+    it('CustomerPortalAdmin 4-tab redesign, CustomerPortalPage Visit Reward Card, Switch Account, and Active Table Orders', () => {
+      const cpAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerPortalAdmin.jsx'), 'utf8');
+      const cpPage = fs.readFileSync(path.join(__dirname, '../src/components/public/CustomerPortalPage.jsx'), 'utf8');
+
+      assert.ok(cpAdmin.includes('Portal Settings') && cpAdmin.includes('Login & Security') && cpAdmin.includes('Portal QR Codes') && cpAdmin.includes('Customer Preview'));
+      assert.ok(cpAdmin.includes('confirmQrAction') && cpAdmin.includes('subscribeStaffRealtime'));
+      assert.ok(!cpAdmin.includes('OTP_SMS_PROVIDER_URL') && !cpAdmin.includes('OTP_WHATSAPP_PROVIDER_URL'));
+      assert.ok(cpPage.includes('Visit Reward Card') && cpPage.includes('Switch Account') && cpPage.includes('Active Table Orders'));
+      assert.ok(!cpPage.includes('localStorage.'));
     });
   });
 });

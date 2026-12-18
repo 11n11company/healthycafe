@@ -66,7 +66,34 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
     setError('');
     try {
       const res = await api.publicDigitalMenu.getMenu(publicToken);
-      setMenu(res?.data || res);
+      const nextMenu = res?.data || res;
+      setMenu(nextMenu);
+      if (nextMenu?.available && Array.isArray(nextMenu?.products)) {
+        const prodMap = new Map(nextMenu.products.map((p) => [p.id, p]));
+        setCart((prevCart) => {
+          if (prevCart.length === 0) return prevCart;
+          let changed = false;
+          const reconciled = [];
+          for (const ci of prevCart) {
+            const live = prodMap.get(ci.productId);
+            if (!live || live.is_sold_out) {
+              changed = true;
+              continue;
+            }
+            if (Number(live.display_price) !== Number(ci.display_price)) {
+              changed = true;
+              reconciled.push({ ...ci, name: live.name, display_price: live.display_price });
+            } else {
+              reconciled.push(ci);
+            }
+          }
+          if (changed) {
+            setOrderError('Menu prices or availability changed. Your cart has been updated.');
+            setPreviewQuote(null);
+          }
+          return changed ? reconciled : prevCart;
+        });
+      }
     } catch (err) {
       if (!silent) {
         setError(err?.message || 'Unable to load the menu right now. Please try again.');
@@ -96,6 +123,7 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
     setSessionOrders([]);
     try {
       if (publicToken) {
+        window.localStorage?.removeItem(`hc_qr_track_${publicToken}`);
         window.sessionStorage?.removeItem(`hc_qr_track_${publicToken}`);
       }
     } catch {
@@ -126,15 +154,18 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
         setSessionOrders(incomingOrders);
         try {
           const latestToken = incomingOrders[incomingOrders.length - 1]?.tracking_token;
-          if (latestToken) window.sessionStorage?.setItem(`hc_qr_track_${publicToken}`, latestToken);
+          if (latestToken) window.localStorage?.setItem(`hc_qr_track_${publicToken}`, latestToken);
         } catch {
           // Ignore storage errors
         }
       } else {
-        // Backward-compatible single-token sessionStorage fallback
+        // Persistent localStorage fallback (handles scanner/app reopens when cookies are isolated)
         let savedToken = '';
         try {
-          savedToken = window.sessionStorage?.getItem(`hc_qr_track_${publicToken}`) || '';
+          savedToken =
+            window.localStorage?.getItem(`hc_qr_track_${publicToken}`) ||
+            window.sessionStorage?.getItem(`hc_qr_track_${publicToken}`) ||
+            '';
         } catch {
           savedToken = '';
         }
@@ -142,7 +173,7 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
           try {
             const trackRes = await api.publicQrOrdering.trackOrder(savedToken);
             const tracked = trackRes?.data?.order;
-            if (tracked && tracked.status !== 'BILLED') {
+            if (tracked && !tracked.session_closed && tracked.status !== 'BILLED' && tracked.status !== 'CANCELLED') {
               setSessionOrders([tracked]);
             } else {
               clearClientOrderTracking(false);
@@ -325,7 +356,7 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
           return [...filtered, submitted];
         });
         try {
-          window.sessionStorage?.setItem(`hc_qr_track_${publicToken}`, submitted.tracking_token);
+          window.localStorage?.setItem(`hc_qr_track_${publicToken}`, submitted.tracking_token);
         } catch {
           // Ignore storage errors
         }
@@ -627,6 +658,7 @@ export function PublicDigitalMenuPage({ publicToken, previewData = null }) {
                             src={item.image_url}
                             alt={item.name}
                             loading="lazy"
+                            decoding="async"
                             onError={() => setBrokenImages((prev) => ({ ...prev, [item.id]: true }))}
                             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                           />

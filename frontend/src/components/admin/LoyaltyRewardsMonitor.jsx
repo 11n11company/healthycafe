@@ -1,346 +1,309 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { api } from '../../services/api';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Gift, RefreshCw, Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { api } from '../../services/api';
+import { subscribeStaffRealtime } from '../../utils/realtimeClient';
 import { Alert } from '../common/Alert';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
 import { TableScrollContainer } from '../common/PagePrimitives';
-import {
-  REWARD_STATUS_FILTERS,
-  formatRewardValue,
-  getRewardStatusBadge
-} from '../../utils/loyaltyRewards';
-import { RefreshCw } from 'lucide-react';
 
-function formatDateTime(iso) {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleString('en-IN', {
-      year: 'numeric',
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  } catch {
-    return '—';
+function formatDateTime(val) {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function formatRewardLabel(rw) {
+  if (!rw) return 'Reward';
+  if (rw.reward_type === 'FREE_PRODUCT') {
+    return `${Number(rw.reward_quantity || 1)} × ${rw.reward_product_name || 'Free Item'}`;
   }
+  if (rw.reward_type === 'PERCENT_DISCOUNT') {
+    return `${Number(rw.reward_discount_percent || 0)}% Off`;
+  }
+  if (rw.reward_type === 'FLAT_DISCOUNT' || rw.reward_type === 'FIXED_DISCOUNT') {
+    return `₹${Number(rw.reward_discount_amount || 0).toFixed(0)} Off`;
+  }
+  if (rw.reward_type === 'BONUS_POINTS') {
+    return `+${Number(rw.reward_bonus_points || 0)} pts`;
+  }
+  return rw.reward_type || 'Reward';
 }
 
 export function LoyaltyRewardsMonitor() {
   const { hasPermission } = useAuth();
   const canManageRewards = hasPermission('loyalty:manage_rewards');
 
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [actionMessage, setActionMessage] = useState('');
+
   const [summary, setSummary] = useState({
     total_rewards: 0,
     available_rewards: 0,
+    redeemed_rewards: 0,
     expired_rewards: 0,
-    fulfilled_bonus_rewards: 0,
     blocked_rewards: 0,
-    revoked_rewards: 0
+    revoked_rewards: 0,
+    fulfilled_bonus_rewards: 0
   });
-  const [items, setItems] = useState([]);
-  const [failedQueueItems, setFailedQueueItems] = useState([]);
-  const [statusFilter, setStatusFilter] = useState('');
-  const [page, setPage] = useState(1);
+  const [rewards, setRewards] = useState([]);
+  const [failedQueue, setFailedQueue] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [feedback, setFeedback] = useState({ type: '', text: '' });
+
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [searchInput, setSearchInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
+
   const [retryingId, setRetryingId] = useState(null);
   const [resolvingRedemptionId, setResolvingRedemptionId] = useState(null);
-  const [resolveChoice, setResolveChoice] = useState('CONFIRM_REDEEMED');
-  const [resolveReason, setResolveReason] = useState('');
-
-  const loadRewards = useCallback(async (targetPage = page, filter = statusFilter) => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await api.loyalty.listRewards({
-        page: targetPage,
-        limit: 15,
-        ...(filter ? { status: filter } : {})
-      });
-      const payload = res?.data || res;
-      setSummary(payload?.summary || summary);
-      setItems(payload?.items || []);
-      setFailedQueueItems(payload?.failed_queue_items || []);
-      setPagination(payload?.pagination || { page: targetPage, limit: 15, total: 0, totalPages: 1 });
-    } catch (err) {
-      setError(err.message || 'Failed to load issued rewards.');
-    } finally {
-      setLoading(false);
-    }
-  }, [page, statusFilter]);
+  const [resolutionAction, setResolutionAction] = useState('CONFIRM_REDEEMED');
+  const [resolutionNotes, setResolutionNotes] = useState('');
 
   useEffect(() => {
-    loadRewards(page, statusFilter);
-  }, [page, statusFilter, loadRewards]);
+    const t = setTimeout(() => {
+      setSearchQuery(searchInput.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const loadRewards = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(rewards.length === 0);
+      setRefreshing(rewards.length > 0);
+    }
+    setError('');
+    try {
+      const params = { page, limit: 15 };
+      if (statusFilter !== 'ALL') params.status = statusFilter;
+      if (searchQuery) params.search = searchQuery;
+
+      const res = await api.loyalty.listRewards(params);
+      const data = res?.data || res || {};
+      if (data.summary) setSummary(data.summary);
+      setRewards(Array.isArray(data.rewards) ? data.rewards : []);
+      setFailedQueue(Array.isArray(data.failed_queue) ? data.failed_queue : []);
+      if (data.pagination) setPagination(data.pagination);
+    } catch (err) {
+      if (!silent) setError(err?.message || 'Failed to load customer rewards.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [page, statusFilter, searchQuery, rewards.length]);
+
+  useEffect(() => {
+    loadRewards();
+  }, [loadRewards]);
+
+  useEffect(() => {
+    return subscribeStaffRealtime({
+      domains: ['loyalty', 'invoice'],
+      onEvent: () => {
+        loadRewards({ silent: true });
+      }
+    });
+  }, [loadRewards]);
 
   const handleRetry = async (rewardId) => {
+    if (!canManageRewards || retryingId) return;
     setRetryingId(rewardId);
-    setFeedback({ type: '', text: '' });
+    setError('');
+    setActionMessage('');
     try {
-      const res = await api.loyalty.retryReward(rewardId);
-      const updated = res?.data || res;
-      setFeedback({
-        type: updated.effective_status === 'BLOCKED' ? 'warning' : 'success',
-        text: updated.effective_status === 'BLOCKED'
-          ? (updated.blocked_reason || 'Reward remains blocked.')
-          : `Reward issuance succeeded (${updated.effective_status}).`
-      });
-      await loadRewards(page, statusFilter);
+      await api.loyalty.retryReward(rewardId);
+      setActionMessage('Reward issuance retried.');
+      await loadRewards({ silent: true });
     } catch (err) {
-      setFeedback({ type: 'danger', text: err.message || 'Failed to retry reward issuance.' });
+      setError(err?.message || 'Failed to retry reward issuance.');
     } finally {
       setRetryingId(null);
     }
   };
 
   const handleRetryQueue = async (queueId) => {
+    if (!canManageRewards || retryingId) return;
     setRetryingId(queueId);
-    setFeedback({ type: '', text: '' });
+    setError('');
+    setActionMessage('');
     try {
-      const res = await api.loyalty.retryRewardQueue(queueId);
-      const updated = res?.data || res;
-      setFeedback({
-        type: updated.effective_status === 'BLOCKED' ? 'warning' : 'success',
-        text: updated.effective_status === 'BLOCKED'
-          ? (updated.blocked_reason || 'Reward remains blocked.')
-          : `Queue recovery succeeded (${updated.effective_status}).`
-      });
-      await loadRewards(page, statusFilter);
+      await api.loyalty.retryRewardQueue(queueId);
+      setActionMessage('Queue entry retried.');
+      await loadRewards({ silent: true });
     } catch (err) {
-      setFeedback({ type: 'danger', text: err.message || 'Failed to retry queue entry.' });
+      setError(err?.message || 'Failed to retry queue entry.');
     } finally {
       setRetryingId(null);
     }
   };
 
   const handleResolveReconciliation = async (redemptionId) => {
-    const cleanReason = resolveReason.trim();
-    if (cleanReason.length < 3) {
-      setFeedback({ type: 'danger', text: 'Please enter a reconciliation reason (at least 3 characters).' });
-      return;
-    }
+    if (!canManageRewards || retryingId) return;
     setRetryingId(redemptionId);
-    setFeedback({ type: '', text: '' });
+    setError('');
+    setActionMessage('');
     try {
       await api.loyalty.resolveRedemptionReconciliation(redemptionId, {
-        resolution: resolveChoice,
-        reason: cleanReason
+        action: resolutionAction,
+        notes: resolutionNotes.trim() || undefined
       });
       setResolvingRedemptionId(null);
-      setResolveReason('');
-      setFeedback({ type: 'success', text: `Redemption reconciliation resolved (${resolveChoice}).` });
-      await loadRewards(page, statusFilter);
+      setResolutionNotes('');
+      setActionMessage('Redemption reconciliation resolved.');
+      await loadRewards({ silent: true });
     } catch (err) {
-      setFeedback({ type: 'danger', text: err.message || 'Failed to resolve redemption reconciliation.' });
+      setError(err?.message || 'Failed to resolve reconciliation.');
     } finally {
       setRetryingId(null);
     }
   };
 
+  const summaryCards = [
+    { label: 'Total', value: summary.total_rewards ?? 0, color: '#0F172A' },
+    { label: 'Available', value: summary.available_rewards ?? 0, color: '#065F46' },
+    { label: 'Redeemed', value: summary.redeemed_rewards ?? 0, color: '#1D4ED8' },
+    { label: 'Expired', value: summary.expired_rewards ?? 0, color: '#475569' },
+    { label: 'Blocked / Revoked', value: Number(summary.blocked_rewards || 0) + Number(summary.revoked_rewards || 0), color: '#B45309' }
+  ];
+
   return (
-    <div className="ui-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem' }}>
-        <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Issued Customer Rewards</h3>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <select
-            aria-label="Filter issued rewards by status"
-            className="form-control"
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
-            style={{ width: 'auto', minWidth: '185px' }}
-          >
-            {REWARD_STATUS_FILTERS.map((opt) => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
-          <Button size="sm" variant="secondary" onClick={() => loadRewards(page, statusFilter)} disabled={loading}>
-            <RefreshCw className="ui-icon" aria-hidden="true" />
-            Refresh
-          </Button>
-        </div>
+    <div className="ui-page-stack">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.75rem' }}>
+        {summaryCards.map((card) => (
+          <div key={card.label} className="ui-card" style={{ padding: '0.9rem 1rem' }}>
+            <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: '#64748B' }}>{card.label}</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: card.color, marginTop: '0.2rem' }}>{card.value}</div>
+          </div>
+        ))}
       </div>
 
-      {feedback.text && <Alert type={feedback.type || 'info'}>{feedback.text}</Alert>}
+      <div className="ui-card" style={{ padding: '1.25rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Gift size={18} color="#065F46" />
+            <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>Customer Rewards</h3>
+          </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '0.6rem' }}>
-        <div style={{ padding: '0.55rem 0.75rem', borderRadius: '8px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Total Rewards</div>
-          <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>{summary.total_rewards}</div>
-        </div>
-        <div style={{ padding: '0.55rem 0.75rem', borderRadius: '8px', background: '#F0FDF4', border: '1px solid #BBF7D0' }}>
-          <div style={{ fontSize: '0.72rem', color: '#166534' }}>Available</div>
-          <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#0A3D29' }}>{summary.available_rewards}</div>
-        </div>
-        <div style={{ padding: '0.55rem 0.75rem', borderRadius: '8px', background: '#EFF6FF', border: '1px solid #BFDBFE' }}>
-          <div style={{ fontSize: '0.72rem', color: '#1E40AF' }}>Fulfilled Bonus</div>
-          <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#1E3A8A' }}>{summary.fulfilled_bonus_rewards}</div>
-        </div>
-        <div style={{ padding: '0.55rem 0.75rem', borderRadius: '8px', background: '#FFFBEB', border: '1px solid #FDE68A' }}>
-          <div style={{ fontSize: '0.72rem', color: '#92400E' }}>Blocked</div>
-          <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#B45309' }}>{summary.blocked_rewards}</div>
-        </div>
-        <div style={{ padding: '0.55rem 0.75rem', borderRadius: '8px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Expired</div>
-          <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>{summary.expired_rewards}</div>
-        </div>
-        <div style={{ padding: '0.55rem 0.75rem', borderRadius: '8px', background: '#FEF2F2', border: '1px solid #FECACA' }}>
-          <div style={{ fontSize: '0.72rem', color: '#991B1B' }}>Revoked</div>
-          <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#B91C1C' }}>{summary.revoked_rewards}</div>
-        </div>
-      </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ position: 'relative' }}>
+              <Search size={14} color="#94A3B8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+              <input
+                type="text"
+                className="form-control"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search customer or phone..."
+                style={{ paddingLeft: '30px', width: '210px' }}
+              />
+            </div>
 
-      {loading ? (
-        <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>Loading issued rewards...</div>
-      ) : error ? (
-        <Alert type="danger">{error}</Alert>
-      ) : items.length === 0 ? (
-        <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>No customer rewards issued yet.</div>
-      ) : (
-        <>
+            <select
+              className="form-control"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
+              style={{ width: 'auto' }}
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="AVAILABLE">Available</option>
+              <option value="REDEEMED">Redeemed</option>
+              <option value="EXPIRED">Expired</option>
+              <option value="BLOCKED">Blocked</option>
+              <option value="REVOKED">Revoked</option>
+              <option value="FULFILLED_BONUS">Bonus Points</option>
+            </select>
+
+            <Button size="sm" variant="secondary" onClick={() => loadRewards()} disabled={refreshing}>
+              <RefreshCw className="ui-icon" aria-hidden="true" />
+              Refresh
+            </Button>
+          </div>
+        </div>
+
+        {error && <Alert type="danger" onClose={() => setError('')}>{error}</Alert>}
+        {actionMessage && <Alert type="success" onClose={() => setActionMessage('')}>{actionMessage}</Alert>}
+
+        {loading ? (
+          <div style={{ padding: '2rem', textAlign: 'center', fontSize: '0.85rem', color: '#64748B' }}>Loading customer rewards...</div>
+        ) : rewards.length === 0 ? (
+          <div style={{ padding: '2rem', textAlign: 'center', fontSize: '0.85rem', color: '#64748B' }}>No customer rewards match the selected filters.</div>
+        ) : (
           <TableScrollContainer>
             <table className="ui-table">
               <thead>
                 <tr>
                   <th>Customer</th>
                   <th>Reward</th>
-                  <th>Program Version</th>
+                  <th>Status</th>
                   <th>Issued</th>
                   <th>Expires</th>
-                  <th>Status</th>
-                  <th>Action</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {items.map((rw) => {
-                  const badge = getRewardStatusBadge(rw);
+                {rewards.map((rw) => {
                   const canRetry = canManageRewards && (rw.status === 'BLOCKED' || rw.status === 'PENDING');
-                  const handleRetryQueue = async (queueId) => {
-    setRetryingId(queueId);
-    setFeedback({ type: '', text: '' });
-    try {
-      const res = await api.loyalty.retryRewardQueue(queueId);
-      const updated = res?.data || res;
-      setFeedback({
-        type: updated.effective_status === 'BLOCKED' ? 'warning' : 'success',
-        text: updated.effective_status === 'BLOCKED'
-          ? (updated.blocked_reason || 'Reward remains blocked.')
-          : `Queue recovery succeeded (${updated.effective_status}).`
-      });
-      await loadRewards(page, statusFilter);
-    } catch (err) {
-      setFeedback({ type: 'danger', text: err.message || 'Failed to retry queue entry.' });
-    } finally {
-      setRetryingId(null);
-    }
-  };
-
-  const handleResolveReconciliation = async (redemptionId) => {
-    const cleanReason = resolveReason.trim();
-    if (cleanReason.length < 3) {
-      setFeedback({ type: 'danger', text: 'Please enter a reconciliation reason (at least 3 characters).' });
-      return;
-    }
-    setRetryingId(redemptionId);
-    setFeedback({ type: '', text: '' });
-    try {
-      await api.loyalty.resolveRedemptionReconciliation(redemptionId, {
-        resolution: resolveChoice,
-        reason: cleanReason
-      });
-      setResolvingRedemptionId(null);
-      setResolveReason('');
-      setFeedback({ type: 'success', text: `Redemption reconciliation resolved (${resolveChoice}).` });
-      await loadRewards(page, statusFilter);
-    } catch (err) {
-      setFeedback({ type: 'danger', text: err.message || 'Failed to resolve redemption reconciliation.' });
-    } finally {
-      setRetryingId(null);
-    }
-  };
-
-  return (
+                  return (
                     <tr key={rw.id}>
                       <td>
                         <div style={{ fontWeight: 600 }}>{rw.customer_name || 'Customer'}</div>
-                        <div className="mono" style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                          {rw.customer_phone_masked || '—'}
-                        </div>
-                      </td>
-                      <td style={{ fontWeight: 600 }}>{formatRewardValue(rw)}</td>
-                      <td style={{ fontSize: '0.82rem' }}>{rw.program_name} (v{rw.version_number})</td>
-                      <td style={{ fontSize: '0.8rem', whiteSpace: 'nowrap' }}>{formatDateTime(rw.issued_at)}</td>
-                      <td style={{ fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
-                        {rw.reward_type === 'BONUS_POINTS' ? '—' : formatDateTime(rw.expires_at)}
+                        <div style={{ fontSize: '0.75rem', color: '#64748B' }}>{rw.customer_phone_masked || '—'}</div>
                       </td>
                       <td>
-                        <Badge variant={badge.variant}>{badge.label}</Badge>
+                        <div style={{ fontWeight: 600 }}>{formatRewardLabel(rw)}</div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748B' }}>{rw.program_name} (v{rw.version_number})</div>
+                      </td>
+                      <td>
+                        <Badge variant={rw.status === 'AVAILABLE' ? 'success' : rw.status === 'REDEEMED' ? 'info' : rw.status === 'BLOCKED' ? 'warning' : 'secondary'}>
+                          {rw.status}
+                        </Badge>
                         {rw.redemption_status === 'RECONCILIATION_REQUIRED' && (
-                          <div style={{ fontSize: '0.72rem', color: '#B45309', marginTop: '0.2rem' }}>
+                          <div style={{ fontSize: '0.75rem', color: '#B45309', marginTop: '0.2rem' }}>
                             Reconciliation Required{rw.reconciliation_reason ? `: ${rw.reconciliation_reason}` : ''}
                           </div>
                         )}
                         {rw.redeemed_at && (
-                          <div style={{ fontSize: '0.72rem', color: '#4B5563', marginTop: '0.2rem' }}>
+                          <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '0.2rem' }}>
                             {rw.redeemed_invoice_number || 'Invoice'} · ₹{Number(rw.applied_benefit_amount || 0).toFixed(2)}
                           </div>
                         )}
                         {rw.blocked_reason && (
-                          <div style={{ fontSize: '0.72rem', color: '#B45309', marginTop: '0.2rem' }}>{rw.blocked_reason}</div>
+                          <div style={{ fontSize: '0.75rem', color: '#B45309', marginTop: '0.2rem' }}>{rw.blocked_reason}</div>
                         )}
                       </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{formatDateTime(rw.issued_at)}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{rw.reward_type === 'BONUS_POINTS' ? '—' : formatDateTime(rw.expires_at)}</td>
                       <td>
                         {canRetry ? (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={retryingId === rw.id}
-                            onClick={() => handleRetry(rw.id)}
-                          >
+                          <Button size="sm" variant="primary" disabled={retryingId === rw.id} onClick={() => handleRetry(rw.id)}>
                             {retryingId === rw.id ? 'Retrying...' : 'Retry Issuance'}
                           </Button>
                         ) : canManageRewards && rw.redemption_status === 'RECONCILIATION_REQUIRED' && rw.redemption_id ? (
                           resolvingRedemptionId === rw.redemption_id ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: '210px' }}>
-                              <select
-                                className="form-control"
-                                value={resolveChoice}
-                                onChange={(e) => setResolveChoice(e.target.value)}
-                                style={{ fontSize: '0.75rem', padding: '0.25rem 0.4rem' }}
-                              >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: '190px' }}>
+                              <select className="form-control" value={resolutionAction} onChange={(e) => setResolutionAction(e.target.value)}>
                                 <option value="CONFIRM_REDEEMED">Confirm Redeemed</option>
-                                <option value="RESTORE_AVAILABLE">Restore Available</option>
+                                <option value="RELEASE_REWARD">Release Reward</option>
                               </select>
-                              <input
-                                type="text"
-                                className="form-control"
-                                placeholder="Audit reason (min 3 chars)"
-                                value={resolveReason}
-                                onChange={(e) => setResolveReason(e.target.value)}
-                                style={{ fontSize: '0.75rem', padding: '0.25rem 0.4rem' }}
-                              />
+                              <input type="text" className="form-control" value={resolutionNotes} onChange={(e) => setResolutionNotes(e.target.value)} placeholder="Resolution note..." />
                               <div style={{ display: 'flex', gap: '0.35rem' }}>
-                                <Button
-                                  size="sm"
-                                  disabled={retryingId === rw.redemption_id}
-                                  onClick={() => handleResolveReconciliation(rw.redemption_id)}
-                                >
+                                <Button size="sm" variant="primary" disabled={retryingId === rw.redemption_id} onClick={() => handleResolveReconciliation(rw.redemption_id)}>
                                   {retryingId === rw.redemption_id ? 'Saving...' : 'Confirm'}
                                 </Button>
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  onClick={() => {
-                                    setResolvingRedemptionId(null);
-                                    setResolveReason('');
-                                  }}
-                                >
+                                <Button size="sm" variant="secondary" onClick={() => setResolvingRedemptionId(null)}>
                                   Cancel
                                 </Button>
                               </div>
@@ -351,14 +314,15 @@ export function LoyaltyRewardsMonitor() {
                               variant="secondary"
                               onClick={() => {
                                 setResolvingRedemptionId(rw.redemption_id);
-                                setResolveChoice('CONFIRM_REDEEMED');
-                                setResolveReason('');
+                                setResolutionAction('CONFIRM_REDEEMED');
                               }}
                             >
                               Resolve
                             </Button>
                           )
-                        ) : '—'}
+                        ) : (
+                          '—'
+                        )}
                       </td>
                     </tr>
                   );
@@ -366,58 +330,34 @@ export function LoyaltyRewardsMonitor() {
               </tbody>
             </table>
           </TableScrollContainer>
+        )}
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem' }}>
-            <span>
-              Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)
-            </span>
+        {pagination.totalPages > 1 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.85rem', borderTop: '1px solid #E2E8F0', marginTop: '0.85rem', fontSize: '0.8rem', color: '#64748B' }}>
+            <span>Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)</span>
             <div style={{ display: 'flex', gap: '0.4rem' }}>
-              <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-                Previous
-              </Button>
-              <Button size="sm" variant="secondary" disabled={page >= pagination.totalPages} onClick={() => setPage((p) => p + 1)}>
-                Next
-              </Button>
+              <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</Button>
+              <Button size="sm" variant="secondary" disabled={page >= pagination.totalPages} onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}>Next</Button>
             </div>
           </div>
-        </>
-      )}
-      {failedQueueItems.length > 0 && (
-        <div style={{ border: '1px solid #FCA5A5', backgroundColor: '#FEF2F2', borderRadius: '0.5rem', padding: '0.75rem' }}>
-          <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#991B1B', marginBottom: '0.5rem' }}>
-            Issuance Recovery Failures ({failedQueueItems.length})
+        )}
+      </div>
+
+      {failedQueue.length > 0 && (
+        <div className="ui-card" style={{ padding: '1rem', borderColor: '#FDE68A', background: '#FFFBEB' }}>
+          <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#92400E', marginBottom: '0.5rem' }}>
+            Pending Issuance Queue ({failedQueue.length})
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-            {failedQueueItems.map((q) => (
-              <div
-                key={q.id}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: '0.5rem',
-                  fontSize: '0.8rem',
-                  backgroundColor: '#FFFFFF',
-                  padding: '0.45rem 0.65rem',
-                  borderRadius: '0.375rem',
-                  border: '1px solid #FECACA'
-                }}
-              >
+          <div className="ui-page-stack">
+            {failedQueue.map((q) => (
+              <div key={q.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#FFFFFF', padding: '0.6rem 0.85rem', borderRadius: '8px', border: '1px solid #FDE68A', fontSize: '0.8rem' }}>
                 <div>
-                  <strong>{q.customer_name || 'Customer'}</strong> ({q.customer_phone_masked || '—'}) —{' '}
-                  {q.program_name} v{q.version_number} ({q.reward_type}) ·{' '}
-                  <Badge variant={q.status === 'FAILED_PERMANENT' ? 'danger' : 'warning'}>{q.status}</Badge> ·{' '}
-                  Attempts: {q.attempt_count} {q.error_code ? `· ${q.error_code}` : ''}
+                  <strong>{q.customer_name || 'Customer'}</strong>
+                  <span style={{ color: '#64748B', marginLeft: '0.5rem' }}>{q.last_error || q.status}</span>
                 </div>
                 {canManageRewards && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={retryingId === q.id}
-                    onClick={() => handleRetryQueue(q.id)}
-                  >
-                    {retryingId === q.id ? 'Retrying...' : 'Retry Queue'}
+                  <Button size="sm" variant="secondary" disabled={retryingId === q.id} onClick={() => handleRetryQueue(q.id)}>
+                    Retry
                   </Button>
                 )}
               </div>
@@ -428,3 +368,5 @@ export function LoyaltyRewardsMonitor() {
     </div>
   );
 }
+
+export default LoyaltyRewardsMonitor;

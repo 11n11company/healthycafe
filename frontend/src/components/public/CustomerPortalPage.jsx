@@ -287,18 +287,27 @@ export function CustomerPortalPage({ publicToken, previewEntry = null }) {
             <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', opacity: 0.9 }}>
               {entry?.company_name || 'HealthyCafe'}
             </div>
-            <h1 style={{ margin: '4px 0 0', fontSize: '21px', fontWeight: 800 }}>
+            <h1 style={{ margin: '4px 0 0', fontSize: '21px', fontWeight: 800, color: '#FFFFFF' }}>
               {entry?.portal_title || dashboard?.portal?.title || 'Loyalty & Rewards'}
             </h1>
           </div>
           {authStep === 'AUTHENTICATED' && (
-            <button
-              type="button"
-              onClick={handleLogout}
-              style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.4)', backgroundColor: 'transparent', color: '#FFFFFF', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-            >
-              Sign Out
-            </button>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={handleLogout}
+                style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.4)', backgroundColor: 'transparent', color: '#FFFFFF', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Switch Account
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.4)', backgroundColor: 'rgba(255,255,255,0.14)', color: '#FFFFFF', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Sign Out
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -480,20 +489,95 @@ export function CustomerPortalPage({ publicToken, previewEntry = null }) {
                   </div>
                 )}
 
-                {dashboard.streak && (
-                  <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E2E8F0', padding: '14px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                      <strong style={{ fontSize: '14px' }}>Daily Streak Progress</strong>
-                      <span style={{ fontSize: '13px', fontWeight: 800, color: accent }}>
-                        {dashboard.streak.current_streak || 0} / {dashboard.streak.required_days || 0} days
-                      </span>
+                {dashboard.streak && Number(dashboard.streak.required_days || 0) > 0 && (() => {
+                  const reqVisits = Number(dashboard.streak.required_days || 0);
+                  const completed = Math.min(reqVisits, Number(dashboard.streak.current_streak || 0));
+                  const remaining = Math.max(0, reqVisits - completed);
+                  const rewardText = dashboard.streak.reward_summary || 'a free reward';
+                  const hasUnlocked = Number(dashboard.rewards?.available_count || 0) > 0;
+                  return (
+                    <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E2E8F0', padding: '14px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <strong style={{ fontSize: '14px' }}>Visit Reward Card</strong>
+                        <span style={{ fontSize: '13px', fontWeight: 800, color: accent }}>
+                          {completed} / {reqVisits} visits
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#475569', marginBottom: '10px' }}>
+                        Complete {reqVisits} qualifying {reqVisits === 1 ? 'visit' : 'visits'} and enjoy {rewardText} on your next visit.
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                        {Array.from({ length: Math.min(12, reqVisits) }).map((_, idx) => {
+                          const filled = idx < completed;
+                          return (
+                            <div
+                              key={idx}
+                              style={{
+                                width: '34px',
+                                height: '34px',
+                                borderRadius: '999px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: '13px',
+                                fontWeight: 800,
+                                backgroundColor: filled ? accent : '#F1F5F9',
+                                color: filled ? '#FFFFFF' : '#94A3B8',
+                                border: filled ? `1px solid ${accent}` : '1px dashed #CBD5E1'
+                              }}
+                            >
+                              {filled ? '✓' : idx + 1}
+                            </div>
+                          );
+                        })}
+                        <div
+                          style={{
+                            padding: '0 10px',
+                            height: '34px',
+                            borderRadius: '999px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            backgroundColor: hasUnlocked ? '#FEF3C7' : '#ECFDF5',
+                            color: hasUnlocked ? '#92400E' : accent,
+                            border: '1px solid #A7F3D0'
+                          }}
+                        >
+                          {hasUnlocked ? 'Reward Ready!' : `Free: ${rewardText}`}
+                        </div>
+                      </div>
+                      <div style={{ width: '100%', height: '8px', backgroundColor: '#E2E8F0', borderRadius: '999px', overflow: 'hidden', marginBottom: '6px' }}>
+                        <div style={{
+                          width: `${computeStreakProgressPercent(completed, reqVisits)}%`,
+                          height: '100%',
+                          backgroundColor: accent
+                        }} />
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#64748B', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
+                        <span>{remaining === 0 ? 'Cycle complete!' : `${remaining} more ${remaining === 1 ? 'visit' : 'visits'} to unlock`}</span>
+                        {dashboard.streak.missed_day_policy === 'NEVER_RESET' && (
+                          <span>Non-consecutive visits supported</span>
+                        )}
+                      </div>
                     </div>
-                    <div style={{ width: '100%', height: '10px', backgroundColor: '#E2E8F0', borderRadius: '999px', overflow: 'hidden' }}>
-                      <div style={{
-                        width: `${computeStreakProgressPercent(dashboard.streak.current_streak, dashboard.streak.required_days)}%`,
-                        height: '100%',
-                        backgroundColor: accent
-                      }} />
+                  );
+                })()}
+
+                {Array.isArray(dashboard.active_orders) && dashboard.active_orders.length > 0 && (
+                  <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E2E8F0', padding: '14px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 800, marginBottom: '8px' }}>Active Table Orders</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {dashboard.active_orders.map((ord) => (
+                        <div key={ord.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', borderRadius: '10px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: '12px' }}>
+                          <div>
+                            <strong>Table {ord.table_number}</strong> · #{ord.public_order_ref}
+                          </div>
+                          <span style={{ padding: '2px 8px', borderRadius: '999px', fontWeight: 700, backgroundColor: '#ECFDF5', color: accent }}>
+                            {ord.status === 'PENDING_ACCEPTANCE' || ord.status === 'PENDING' ? 'Submitted' : ord.status}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}

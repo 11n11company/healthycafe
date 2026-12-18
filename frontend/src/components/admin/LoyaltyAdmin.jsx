@@ -1,36 +1,148 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { api } from '../../services/api';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Award,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Coffee,
+  Coins,
+  Gift,
+  History,
+  Power,
+  QrCode,
+  RefreshCw,
+  Save,
+  Send,
+  Settings,
+  Sliders,
+  Sparkles
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { api } from '../../services/api';
+import { subscribeStaffRealtime } from '../../utils/realtimeClient';
+import {
+  DEFAULT_LOYALTY_FORM,
+  buildLoyaltyOfferPreview,
+  buildLoyaltySavePayload,
+  computeLoyaltyConfigDiff,
+  describeReward,
+  mapVersionToForm,
+  validateLoyaltyForm
+} from '../../utils/loyaltyConfig';
 import { Alert } from '../common/Alert';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
-import { PageHeader, TableScrollContainer, EmptyState } from '../common/PagePrimitives';
-import {
-  DEFAULT_LOYALTY_FORM,
-  mapVersionToForm,
-  validateLoyaltyForm,
-  buildLoyaltySavePayload,
-  buildLoyaltyOfferPreview,
-  computeLoyaltyConfigDiff
-} from '../../utils/loyaltyConfig';
+import { TableScrollContainer } from '../common/PagePrimitives';
 import { LoyaltyRewardsMonitor } from './LoyaltyRewardsMonitor';
 import { GroupCheckinAdminSection } from './GroupCheckinAdminSection';
-import { Gift, Save, CheckCircle2, Power, History, RefreshCw } from 'lucide-react';
 
-function formatDateTime(iso) {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleString('en-IN', {
-      year: 'numeric',
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  } catch {
-    return '—';
-  }
+const TABS = [
+  { id: 'settings', label: 'Loyalty Settings', icon: Settings },
+  { id: 'points', label: 'Purchase Points', icon: Coins },
+  { id: 'rewards', label: 'Customer Rewards', icon: Gift },
+  { id: 'bill_qr', label: 'Bill QR', icon: QrCode },
+  { id: 'history', label: 'Configuration History', icon: History }
+];
+
+function formatDateTime(val) {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function StampCardPreview({ form, products }) {
+  const visits = Math.max(1, Math.min(12, Number(form.requiredStreakDays) || 4));
+  const rewardSummary = describeReward(form, products);
+  const minSpend = Number(form.minQualifyingSpend || 0);
+  const validity = Number(form.rewardValidityDays || 30);
+
+  return (
+    <div
+      style={{
+        background: 'linear-gradient(135deg, #065F46 0%, #022C22 100%)',
+        color: '#FFFFFF',
+        borderRadius: '14px',
+        padding: '1.25rem',
+        boxShadow: '0 4px 16px rgba(6, 95, 70, 0.16)'
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.9rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(255,255,255,0.16)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Coffee size={18} color="#D1FAE5" />
+          </div>
+          <div>
+            <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#A7F3D0', fontWeight: 700 }}>
+              Stamp Card Preview
+            </div>
+            <div style={{ fontSize: '0.95rem', fontWeight: 700 }}>
+              {visits} {visits === 1 ? 'visit' : 'visits'} → {rewardSummary}
+            </div>
+          </div>
+        </div>
+        <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 600, background: 'rgba(255,255,255,0.15)', color: '#ECFDF5' }}>
+          {form.streakEnabled ? 'Active in Draft' : 'Paused in Draft'}
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem', margin: '0.9rem 0' }}>
+        {Array.from({ length: visits }).map((_, idx) => (
+          <div
+            key={idx}
+            title={`Qualifying Visit ${idx + 1}`}
+            style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '999px',
+              background: 'rgba(255,255,255,0.14)',
+              border: '1px solid rgba(167, 243, 208, 0.5)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            <Coffee size={16} color="#D1FAE5" />
+          </div>
+        ))}
+        <span style={{ color: '#6EE7B7', fontWeight: 700 }}>→</span>
+        <div
+          style={{
+            padding: '0 12px',
+            height: '38px',
+            borderRadius: '999px',
+            background: '#FBBF24',
+            color: '#022C22',
+            fontWeight: 800,
+            fontSize: '0.78rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px'
+          }}
+        >
+          <Gift size={15} />
+          <span>Free Reward</span>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', fontSize: '0.75rem', color: '#A7F3D0', borderTop: '1px solid rgba(255,255,255,0.12)', paddingTop: '0.75rem' }}>
+        <span>{minSpend > 0 ? `Min. ₹${minSpend.toFixed(0)} per visit` : 'Any purchase amount'}</span>
+        <span>•</span>
+        <span>{form.missedDayPolicy === 'NEVER_RESET' ? 'Non-consecutive visits' : 'Consecutive days'}</span>
+        <span>•</span>
+        <span>{form.isRepeatable ? 'Repeatable' : 'One-time'}</span>
+        <span>•</span>
+        <span>Valid {validity} days</span>
+      </div>
+    </div>
+  );
 }
 
 export function LoyaltyAdmin() {
@@ -38,87 +150,144 @@ export function LoyaltyAdmin() {
   const canConfigure = hasPermission('loyalty:configure');
   const canPublish = hasPermission('loyalty:publish');
 
+  const [activeTab, setActiveTab] = useState('settings');
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [toggling, setToggling] = useState(false);
   const [error, setError] = useState('');
-  const [feedback, setFeedback] = useState({ type: '', text: '' });
+  const [success, setSuccess] = useState('');
+  const [bgSyncNotice, setBgSyncNotice] = useState('');
 
   const [settings, setSettings] = useState(null);
-  const [versions, setVersions] = useState([]);
+  const [publishedVersion, setPublishedVersion] = useState(null);
   const [products, setProducts] = useState([]);
-
-  const [form, setForm] = useState({ ...DEFAULT_LOYALTY_FORM });
-  const [savedFormSnapshot, setSavedFormSnapshot] = useState(JSON.stringify(DEFAULT_LOYALTY_FORM));
-  const [savingDraft, setSavingDraft] = useState(false);
-  const [publishing, setPublishing] = useState(false);
-  const [togglingGlobal, setTogglingGlobal] = useState(false);
-  const [showPublishModal, setShowPublishModal] = useState(false);
-  const [enableOnPublish, setEnableOnPublish] = useState(false);
+  const [form, setForm] = useState(DEFAULT_LOYALTY_FORM);
   const [loadedUpdatedAt, setLoadedUpdatedAt] = useState(null);
+  const [isDirty, setIsDirty] = useState(false);
+
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showPublishModal, setShowPublishModal] = useState(false);
+  const [enableOnPublish, setEnableOnPublish] = useState(true);
+
+  const [versions, setVersions] = useState([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionsLoaded, setVersionsLoaded] = useState(false);
 
   const publishLockRef = useRef(false);
+  const isDirtyRef = useRef(false);
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const applyServerSettings = useCallback((data, { preserveDraft = false } = {}) => {
+    setSettings(data || null);
+    setPublishedVersion(data?.published_version || null);
+    const activeSource = data?.draft_version || data?.published_version || null;
+    setLoadedUpdatedAt(activeSource?.updated_at || data?.updated_at || null);
+    if (!preserveDraft) {
+      setForm(mapVersionToForm(activeSource));
+      setIsDirty(false);
+      setEnableOnPublish(data?.is_loyalty_enabled ?? true);
+    }
+  }, []);
+
+  const loadSettings = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const [settingsRes, prodRes] = await Promise.all([
         api.loyalty.getSettings(),
-        api.products.list({ isActive: true, limit: 100 }).catch(() => ({ data: [] }))
+        products.length > 0 ? Promise.resolve(null) : api.products.list({ limit: 500 })
       ]);
-      const data = settingsRes?.data || settingsRes;
-      setSettings(data);
+      const data = settingsRes?.data || settingsRes || null;
+      applyServerSettings(data, { preserveDraft: silent && isDirtyRef.current });
 
-      const prodList = Array.isArray(prodRes?.data) ? prodRes.data : (Array.isArray(prodRes) ? prodRes : []);
-      setProducts(prodList);
-
-      const activeVersion = data?.draft_version || data?.published_version || null;
-      const mapped = mapVersionToForm(activeVersion);
-      setForm(mapped);
-      setSavedFormSnapshot(JSON.stringify(mapped));
-      setLoadedUpdatedAt(activeVersion?.updated_at || null);
-      setEnableOnPublish(Boolean(data?.is_loyalty_enabled));
-
-      if (data?.active_program_id) {
-        const verRes = await api.loyalty.listVersions(data.active_program_id);
-        setVersions(Array.isArray(verRes?.data) ? verRes.data : (Array.isArray(verRes) ? verRes : []));
-      } else {
-        setVersions([]);
+      if (prodRes) {
+        const list = prodRes?.data?.products || prodRes?.products || prodRes?.data || [];
+        setProducts(Array.isArray(list) ? list : []);
       }
     } catch (err) {
-      setError(err.message || 'Failed to load loyalty configuration.');
+      if (!silent) setError(err?.message || 'Failed to load loyalty settings.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, []);
+  }, [applyServerSettings, products.length]);
+
+  const loadVersions = useCallback(async (programId, { silent = false } = {}) => {
+    const pid = programId || settings?.active_program_id;
+    if (!pid) {
+      setVersions([]);
+      setVersionsLoaded(true);
+      return;
+    }
+    if (!silent) setVersionsLoading(true);
+    try {
+      const res = await api.loyalty.listVersions(pid);
+      const list = res?.data?.versions || res?.versions || res?.data || [];
+      setVersions(Array.isArray(list) ? list : []);
+      setVersionsLoaded(true);
+    } catch (err) {
+      if (!silent) setError(err?.message || 'Failed to load configuration history.');
+    } finally {
+      if (!silent) setVersionsLoading(false);
+    }
+  }, [settings?.active_program_id]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadSettings();
+  }, [loadSettings]);
 
-  const isDirty = useMemo(() => JSON.stringify(form) !== savedFormSnapshot, [form, savedFormSnapshot]);
+  useEffect(() => {
+    if (activeTab === 'history' && !versionsLoaded && !loading) {
+      loadVersions(settings?.active_program_id);
+    }
+  }, [activeTab, versionsLoaded, loading, loadVersions, settings?.active_program_id]);
 
-  const offerPreview = useMemo(() => buildLoyaltyOfferPreview(form, products), [form, products]);
+  useEffect(() => {
+    return subscribeStaffRealtime({
+      domains: ['loyalty'],
+      onEvent: (evt) => {
+        if (!evt?.eventType) return;
+        if (
+          evt.eventType === 'LOYALTY_SETTINGS_UPDATED' ||
+          evt.eventType === 'LOYALTY_PROGRAM_PUBLISHED'
+        ) {
+          if (isDirtyRef.current) {
+            setBgSyncNotice('Live loyalty settings were updated elsewhere. Your unsaved draft edits are preserved.');
+          }
+          loadSettings({ silent: true });
+          if (versionsLoaded && settings?.active_program_id) {
+            loadVersions(settings.active_program_id, { silent: true });
+          }
+        }
+      }
+    });
+  }, [loadSettings, loadVersions, versionsLoaded, settings?.active_program_id]);
 
-  const publishedDiffs = useMemo(
-    () => computeLoyaltyConfigDiff(form, settings?.published_version || null),
-    [form, settings?.published_version]
-  );
-
-  const handleField = (key, value) => {
+  const updateField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
-    setFeedback({ type: '', text: '' });
+    setIsDirty(true);
+    setSuccess('');
+    setBgSyncNotice('');
   };
 
-  const handleSaveDraft = async () => {
-    if (!canConfigure) return;
-    const validation = validateLoyaltyForm(form);
-    if (!validation.valid) {
-      setFeedback({ type: 'danger', text: validation.errors[0] });
-      return null;
-    }
+  const offerPreview = useMemo(() => buildLoyaltyOfferPreview(form, products), [form, products]);
+  const pendingDiffs = useMemo(
+    () => computeLoyaltyConfigDiff(form, publishedVersion, products),
+    [form, publishedVersion, products]
+  );
 
-    setSavingDraft(true);
-    setFeedback({ type: '', text: '' });
+  const handleSaveDraft = async () => {
+    if (!canConfigure || saving) return;
+    const validationErrors = validateLoyaltyForm(form);
+    if (validationErrors.length > 0) {
+      setError(validationErrors[0]);
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
     try {
       const payload = buildLoyaltySavePayload(form, loadedUpdatedAt);
       let res;
@@ -127,660 +296,595 @@ export function LoyaltyAdmin() {
       } else {
         res = await api.loyalty.createProgram(payload);
       }
-      setFeedback({ type: 'success', text: 'Draft configuration saved. Publish to activate changes.' });
-      await loadData();
-      return res?.data || res;
+      const updated = res?.data || res;
+      if (updated) {
+        await loadSettings({ silent: true });
+      }
+      setIsDirty(false);
+      setSuccess('Draft settings saved.');
+      if (versionsLoaded) {
+        loadVersions(updated?.program_id || settings?.active_program_id, { silent: true });
+      }
     } catch (err) {
-      setFeedback({ type: 'danger', text: err.message || 'Failed to save draft configuration.' });
-      return null;
+      setError(err?.message || 'Failed to save draft.');
     } finally {
-      setSavingDraft(false);
+      setSaving(false);
     }
   };
 
-  const handleConfirmPublish = async () => {
-    if (!canPublish || publishLockRef.current || publishing) return;
-    const validation = validateLoyaltyForm(form);
-    if (!validation.valid) {
-      setShowPublishModal(false);
-      setFeedback({ type: 'danger', text: validation.errors[0] });
+  const handleOpenPublishModal = () => {
+    const validationErrors = validateLoyaltyForm(form);
+    if (validationErrors.length > 0) {
+      setError(validationErrors[0]);
       return;
     }
+    setError('');
+    setShowPublishModal(true);
+  };
 
+  const handleConfirmPublish = async () => {
+    if (!canPublish || publishLockRef.current) return;
     publishLockRef.current = true;
     setPublishing(true);
-    setFeedback({ type: '', text: '' });
+    setError('');
+    setSuccess('');
     try {
-      let programId = settings?.active_program_id || null;
-      const needsDraftSave = isDirty || !settings?.draft_version || !programId;
-
-      if (needsDraftSave) {
-        const payload = buildLoyaltySavePayload(form, loadedUpdatedAt);
-        const savedRes = programId
-          ? await api.loyalty.saveDraft(programId, payload)
-          : await api.loyalty.createProgram(payload);
-        const savedProg = savedRes?.data || savedRes;
-        programId = savedProg?.id || programId;
-      }
+      const payload = buildLoyaltySavePayload(form, loadedUpdatedAt);
+      let programId = settings?.active_program_id;
+      const draftRes = programId
+        ? await api.loyalty.saveDraft(programId, payload)
+        : await api.loyalty.createProgram(payload);
+      programId = programId || draftRes?.data?.program_id || draftRes?.program_id;
 
       if (!programId) {
-        throw new Error('Unable to resolve loyalty program for publication.');
+        throw new Error('Could not determine loyalty program ID to publish.');
       }
 
       await api.loyalty.publishProgram(programId, { enableProgram: enableOnPublish });
       setShowPublishModal(false);
-      setFeedback({
-        type: 'success',
-        text: enableOnPublish
-          ? 'Loyalty configuration published and enabled.'
-          : 'Loyalty configuration published (program remains disabled until enabled).'
-      });
-      await loadData();
+      setIsDirty(false);
+      await loadSettings({ silent: true });
+      if (versionsLoaded) {
+        await loadVersions(programId, { silent: true });
+      }
+      setSuccess(
+        form.effectiveFrom
+          ? 'Changes scheduled for publishing.'
+          : 'Loyalty configuration published successfully.'
+      );
     } catch (err) {
-      setShowPublishModal(false);
-      setFeedback({ type: 'danger', text: err.message || 'Failed to publish loyalty configuration.' });
+      setError(err?.message || 'Failed to publish loyalty configuration.');
     } finally {
-      publishLockRef.current = false;
       setPublishing(false);
+      publishLockRef.current = false;
     }
   };
 
-  const handleToggleGlobal = async () => {
-    if (!canPublish || togglingGlobal) return;
-    const nextEnabled = !settings?.is_loyalty_enabled;
-    setTogglingGlobal(true);
-    setFeedback({ type: '', text: '' });
+  const handleToggleProgram = async () => {
+    if (!canPublish || !publishedVersion || toggling) return;
+    setToggling(true);
+    setError('');
+    setSuccess('');
     try {
-      await api.loyalty.updateSettings({
-        isLoyaltyEnabled: nextEnabled,
-        ...(settings?.active_program_id ? { activeProgramId: settings.active_program_id } : {})
-      });
-      setFeedback({
-        type: 'success',
-        text: nextEnabled ? 'Loyalty program enabled.' : 'Loyalty program disabled.'
-      });
-      await loadData();
+      const nextEnabled = !settings?.is_loyalty_enabled;
+      await api.loyalty.updateSettings({ isLoyaltyEnabled: nextEnabled });
+      await loadSettings({ silent: true });
+      setSuccess(nextEnabled ? 'Loyalty program enabled.' : 'Loyalty program disabled.');
     } catch (err) {
-      setFeedback({ type: 'danger', text: err.message || 'Failed to update loyalty activation status.' });
+      setError(err?.message || 'Failed to update program status.');
     } finally {
-      setTogglingGlobal(false);
+      setToggling(false);
     }
   };
 
   if (loading) {
     return (
-      <div className="ui-page-stack">
-        <PageHeader title="Loyalty & Rewards" subtitle="Loading loyalty program configuration..." />
-        <div className="ui-card" style={{ padding: '2rem', textAlign: 'center' }}>Loading loyalty settings...</div>
+      <div className="ui-card" style={{ padding: '2rem', textAlign: 'center', color: '#64748B', fontSize: '0.875rem' }}>
+        Loading loyalty settings...
       </div>
     );
   }
 
-  if (error) {
-    return (
-      <div className="ui-page-stack">
-        <PageHeader title="Loyalty & Rewards" subtitle="Configure streak rewards and loyalty points." />
-        <Alert type="danger">{error}</Alert>
-        <div>
-          <Button variant="secondary" onClick={loadData}>
-            <RefreshCw className="ui-icon" aria-hidden="true" />
-            Retry
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  const publishedVer = settings?.published_version || null;
-  const draftVer = settings?.draft_version || null;
-  const hasPublishableState = Boolean(draftVer || isDirty || !settings?.active_program_id);
+  const isProgramActive = Boolean(settings?.is_loyalty_enabled && publishedVersion);
+  const pointsSpend = Math.max(1, Number(form.pointsSpendAmount || 100));
+  const pointsEarned = Math.max(1, Number(form.pointsEarnedPerUnit || 10));
 
   return (
     <div className="ui-page-stack">
-      <PageHeader
-        title="Loyalty & Rewards"
-        subtitle="Customize consecutive-day streaks, reward products, validity periods, and purchase points."
-        actions={
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            {canPublish && publishedVer && (
-              <Button
-                variant={settings?.is_loyalty_enabled ? 'danger' : 'secondary'}
-                disabled={togglingGlobal}
-                onClick={handleToggleGlobal}
-              >
-                <Power className="ui-icon" aria-hidden="true" />
-                {settings?.is_loyalty_enabled ? 'Disable Program' : 'Enable Program'}
-              </Button>
-            )}
-            {canConfigure && (
-              <Button variant="secondary" disabled={savingDraft || !isDirty} onClick={handleSaveDraft}>
+      {/* Header & Status Bar */}
+      <div className="ui-card" style={{ padding: '1.1rem 1.25rem', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+          <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: '#ECFDF5', border: '1px solid #A7F3D0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Award size={20} color="#065F46" />
+          </div>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: '#0F172A' }}>Loyalty &amp; Rewards</h2>
+              {!publishedVersion ? (
+                <Badge variant="warning">Not Published Yet</Badge>
+              ) : isProgramActive ? (
+                <Badge variant="success">Active (v{publishedVersion.version_number})</Badge>
+              ) : (
+                <Badge variant="secondary">Disabled (v{publishedVersion.version_number})</Badge>
+              )}
+              {settings?.scheduled_version && (
+                <Badge
+                  variant="info"
+                  title="Current active rules remain in effect with no earning gap until scheduled activation."
+                >
+                  v{settings.scheduled_version.version_number} SCHEDULED ({formatDateTime(settings.scheduled_version.effective_from)}) · no earning gap
+                </Badge>
+              )}
+            </div>
+            <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: '0.2rem' }}>
+              {!publishedVersion
+                ? 'Configure your stamp card below and click Publish Changes to go live.'
+                : isProgramActive
+                ? 'Customers are earning visits and rewards on settled bills.'
+                : 'Program is currently paused. Existing customer balances and rewards remain safe.'}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {canPublish && publishedVersion && (
+            <Button size="sm" variant="secondary" onClick={handleToggleProgram} disabled={toggling}>
+              <Power className="ui-icon" aria-hidden="true" />
+              {toggling ? 'Updating...' : isProgramActive ? 'Disable Program' : 'Enable Program'}
+            </Button>
+          )}
+          {canConfigure && (activeTab === 'settings' || activeTab === 'points') && (
+            <>
+              <Button size="sm" variant="secondary" onClick={handleSaveDraft} disabled={saving}>
                 <Save className="ui-icon" aria-hidden="true" />
-                {savingDraft ? 'Saving Draft...' : 'Save Draft'}
+                {saving ? 'Saving...' : 'Save Draft'}
               </Button>
-            )}
-            {canPublish && (
-              <Button
-                variant="primary"
-                disabled={publishing || !hasPublishableState}
-                onClick={() => {
-                  setEnableOnPublish(Boolean(settings?.is_loyalty_enabled));
-                  setShowPublishModal(true);
-                }}
-              >
-                <CheckCircle2 className="ui-icon" aria-hidden="true" />
-                {publishing ? 'Publishing...' : 'Publish Changes'}
-              </Button>
-            )}
-          </div>
-        }
-      />
-
-      {!canConfigure && (
-        <Alert type="info">
-          You have read-only access to loyalty configuration. Contact an Administrator to save drafts or publish changes.
-        </Alert>
-      )}
-
-      {feedback.text && <Alert type={feedback.type || 'info'}>{feedback.text}</Alert>}
-
-      {(isDirty || draftVer) && (
-        <Alert type="warning">
-          {isDirty
-            ? 'You have unsaved draft edits. Save Draft or Publish Changes to persist them.'
-            : `Draft v${draftVer.version_number} is saved and awaiting publication. Customers will only see the published configuration.`}
-        </Alert>
-      )}
-
-      {settings?.scheduled_version && (
-        <Alert type="info">
-          Upcoming v{settings.scheduled_version.version_number} is scheduled for{' '}
-          {formatDateTime(settings.scheduled_version.effective_from)}.
-          {publishedVer
-            ? ` Current published v${publishedVer.version_number} remains active with no earning gap until that time.`
-            : ''}
-        </Alert>
-      )}
-
-      {/* Program Settings Summary */}
-      <div className="ui-card" style={{ padding: '1rem 1.25rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Program Settings</h3>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-            <Badge variant={settings?.is_loyalty_enabled ? (settings?.effective_status === 'SCHEDULED' ? 'warning' : 'success') : 'neutral'}>
-              {settings?.effective_status === 'SCHEDULED'
-                ? 'Scheduled'
-                : (settings?.is_loyalty_enabled ? 'Enabled' : 'Disabled')}
-            </Badge>
-            <Badge variant={publishedVer ? 'success' : 'warning'}>
-              {publishedVer ? `Published v${publishedVer.version_number}` : 'Unpublished'}
-            </Badge>
-            {draftVer && <Badge variant="warning">Draft v{draftVer.version_number}</Badge>}
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
-          <div>
-            <label className="form-label" htmlFor="loyalty-program-name">Program Name</label>
-            <input
-              id="loyalty-program-name"
-              type="text"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.programName}
-              onChange={(e) => handleField('programName', e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="form-label" htmlFor="loyalty-effective-from">Effective Start Date &amp; Time (Optional)</label>
-            <input
-              id="loyalty-effective-from"
-              type="datetime-local"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.effectiveFrom}
-              onChange={(e) => handleField('effectiveFrom', e.target.value)}
-            />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', marginBottom: '0.25rem' }}>Current Published Version</div>
-            <div style={{ fontWeight: 600 }}>
-              {publishedVer ? `v${publishedVer.version_number} (${formatDateTime(publishedVer.published_at)})` : 'Not published yet'}
-            </div>
-          </div>
+              {canPublish && (
+                <Button size="sm" variant="primary" onClick={handleOpenPublishModal} disabled={publishing}>
+                  <Send className="ui-icon" aria-hidden="true" />
+                  Publish Changes
+                </Button>
+              )}
+            </>
+          )}
         </div>
       </div>
 
-      {/* Live Offer Preview */}
-      <div
-        className="ui-card"
-        style={{
-          padding: '1rem 1.25rem',
-          backgroundColor: '#EBF8EE',
-          border: '1px solid #86EFAC'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#0A3D29', fontWeight: 700, marginBottom: '0.35rem' }}>
-          <Gift size={18} aria-hidden="true" />
-          <span>Offer Preview</span>
-        </div>
-        <div data-testid="loyalty-offer-preview" style={{ color: '#14532D', fontSize: '0.95rem', fontWeight: 500 }}>
-          {offerPreview}
-        </div>
+      {/* 5-Tab Bar */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+        {TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <Button
+              key={tab.id}
+              size="sm"
+              variant={active ? 'primary' : 'secondary'}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              <Icon className="ui-icon" aria-hidden="true" />
+              {tab.label}
+            </Button>
+          );
+        })}
       </div>
 
-      {/* Daily Streak & Reward Settings Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1rem' }}>
-        {/* Daily Streak Settings */}
-        <div className="ui-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Daily Streak Settings</h3>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', fontWeight: 600 }}>
-              <input
-                type="checkbox"
-                disabled={!canConfigure}
-                checked={form.streakEnabled}
-                onChange={(e) => handleField('streakEnabled', e.target.checked)}
-              />
-              Enable Streak Rewards
-            </label>
+      {error && <Alert type="danger" onClose={() => setError('')}>{error}</Alert>}
+      {success && <Alert type="success" onClose={() => setSuccess('')}>{success}</Alert>}
+      {bgSyncNotice && (
+        <Alert type="info">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', width: '100%' }}>
+            <span>{bgSyncNotice}</span>
+            <Button size="sm" variant="secondary" onClick={() => { setBgSyncNotice(''); loadSettings(); }}>
+              Reload Latest
+            </Button>
           </div>
+        </Alert>
+      )}
 
-          <div>
-            <label className="form-label" htmlFor="loyalty-streak-days">Required Qualifying Visits (2–365)</label>
-            <input
-              id="loyalty-streak-days"
-              type="number"
-              min="2"
-              max="365"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.requiredStreakDays}
-              onChange={(e) => handleField('requiredStreakDays', e.target.value === '' ? '' : Number(e.target.value))}
-            />
-            <div style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
-              Example: 4 qualifying visits unlock the reward for the 5th visit.
+      {/* Tab 1: Loyalty Settings */}
+      {activeTab === 'settings' && (
+        <div className="ui-page-stack">
+          <StampCardPreview form={form} products={products} />
+
+          <div className="ui-card" style={{ padding: '1.25rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', paddingBottom: '0.85rem', borderBottom: '1px solid #E2E8F0', marginBottom: '1rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0F172A' }}>Visit &amp; Stamp Card Rules</h3>
+                <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: '0.15rem' }}>{offerPreview.summary}</div>
+              </div>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.streakEnabled)}
+                  onChange={(e) => updateField('streakEnabled', e.target.checked)}
+                  disabled={!canConfigure}
+                />
+                <span>Enable Visit Rewards</span>
+              </label>
             </div>
-          </div>
 
-          <div>
-            <label className="form-label" htmlFor="loyalty-min-spend">Minimum Qualifying Spend (₹)</label>
-            <input
-              id="loyalty-min-spend"
-              type="number"
-              min="0"
-              step="0.01"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.minQualifyingSpend}
-              onChange={(e) => handleField('minQualifyingSpend', e.target.value)}
-            />
-            <div style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
-              0.00 means any valid paid purchase qualifies (unpaid or zero-value orders never qualify).
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.9rem' }}>
+              <div>
+                <label className="form-label">Required Visits</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  className="form-control"
+                  value={form.requiredStreakDays}
+                  onChange={(e) => updateField('requiredStreakDays', Number(e.target.value))}
+                  disabled={!canConfigure}
+                />
+              </div>
+
+              <div>
+                <label className="form-label">Free Reward Product</label>
+                <select
+                  className="form-control"
+                  value={form.rewardProductId}
+                  onChange={(e) => updateField('rewardProductId', e.target.value)}
+                  disabled={!canConfigure || form.rewardType !== 'FREE_PRODUCT'}
+                >
+                  <option value="">Select a product...</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (₹{Number(p.price || 0).toFixed(0)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="form-label">Reward Quantity</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  className="form-control"
+                  value={form.rewardQuantity}
+                  onChange={(e) => updateField('rewardQuantity', Number(e.target.value))}
+                  disabled={!canConfigure}
+                />
+              </div>
+
+              <div>
+                <label className="form-label">Minimum Purchase (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  className="form-control"
+                  value={form.minQualifyingSpend}
+                  onChange={(e) => updateField('minQualifyingSpend', e.target.value)}
+                  disabled={!canConfigure}
+                />
+              </div>
+
+              <div>
+                <label className="form-label">Reward Validity (Days)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  className="form-control"
+                  value={form.rewardValidityDays}
+                  onChange={(e) => updateField('rewardValidityDays', Number(e.target.value))}
+                  disabled={!canConfigure}
+                />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: '0.5rem', paddingBottom: '0.35rem' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', fontWeight: 500, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={form.missedDayPolicy === 'NEVER_RESET'}
+                    onChange={(e) =>
+                      updateField('missedDayPolicy', e.target.checked ? 'NEVER_RESET' : 'RESET_ON_MISSED_DAY')
+                    }
+                    disabled={!canConfigure}
+                  />
+                  <span>Non-Consecutive Visits</span>
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', fontWeight: 500, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.isRepeatable)}
+                    onChange={(e) => updateField('isRepeatable', e.target.checked)}
+                    disabled={!canConfigure}
+                  />
+                  <span>Repeatable Rewards</span>
+                </label>
+              </div>
             </div>
-          </div>
 
-          <div>
-            <label className="form-label" htmlFor="loyalty-spend-basis">Spending Evaluation Basis</label>
-            <select
-              id="loyalty-spend-basis"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.spendEvaluationBasis}
-              onChange={(e) => handleField('spendEvaluationBasis', e.target.value)}
-            >
-              <option value="PER_INVOICE">Per Qualifying Invoice</option>
-              <option value="DAILY_CUMULATIVE">Cumulative Daily Spend</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="form-label" htmlFor="loyalty-missed-policy">Missed-Day Policy</label>
-            <select
-              id="loyalty-missed-policy"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.missedDayPolicy}
-              onChange={(e) => handleField('missedDayPolicy', e.target.value)}
-            >
-              <option value="NEVER_RESET">Non-Consecutive Visits (Never Reset on Missed Days)</option>
-              <option value="RESET_STREAK">Reset Streak on Missed Day</option>
-              <option value="GRACE_1_DAY">Allow 1-Day Grace Window</option>
-            </select>
-          </div>
-
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem' }}>
-            <input
-              type="checkbox"
-              disabled={!canConfigure}
-              checked={form.isRepeatable}
-              onChange={(e) => handleField('isRepeatable', e.target.checked)}
-            />
-            Repeatable (customers can earn again after completing a streak)
-          </label>
-
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem' }}>
-            <input
-              id="loyalty-allow-qr-extension"
-              type="checkbox"
-              disabled={!canConfigure}
-              checked={Boolean(form.allowQrCheckinExtension)}
-              onChange={(e) => handleField('allowQrCheckinExtension', e.target.checked)}
-            />
-            Allow verified Bill QR check-ins to advance visit streak (allowQrCheckinExtension)
-          </label>
-        </div>
-
-        {/* Reward Configuration */}
-        <div className="ui-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Reward Configuration</h3>
-
-          <div>
-            <label className="form-label" htmlFor="loyalty-reward-type">Reward Type</label>
-            <select
-              id="loyalty-reward-type"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.rewardType}
-              onChange={(e) => handleField('rewardType', e.target.value)}
-            >
-              <option value="FREE_PRODUCT">Free Product</option>
-              <option value="PERCENT_DISCOUNT">Percentage Discount</option>
-              <option value="FIXED_DISCOUNT">Fixed Amount Discount</option>
-              <option value="BONUS_POINTS">Bonus Loyalty Points</option>
-            </select>
-          </div>
-
-          {form.rewardType === 'FREE_PRODUCT' && (
-            <div>
-              <label className="form-label" htmlFor="loyalty-reward-product">Reward Product</label>
-              <select
-                id="loyalty-reward-product"
-                className="form-control"
-                disabled={!canConfigure}
-                value={form.rewardProductId}
-                onChange={(e) => handleField('rewardProductId', e.target.value)}
+            <div style={{ borderTop: '1px solid #E2E8F0', marginTop: '1.15rem', paddingTop: '0.9rem' }}>
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                style={{ background: 'none', border: 'none', padding: 0, display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', fontWeight: 700, color: '#475569', cursor: 'pointer' }}
               >
-                <option value="">Select an active product...</option>
-                {form.rewardProductId && !products.some((p) => p.id === form.rewardProductId) && (
-                  <option value={form.rewardProductId}>
-                    {(draftVer?.reward_product_id === form.rewardProductId ? draftVer.reward_product_name : publishedVer?.reward_product_name) || 'Historical Product'} (Inactive)
-                  </option>
-                )}
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (₹{Number(p.base_price || 0).toFixed(2)})
-                  </option>
-                ))}
-              </select>
-              {form.rewardProductId && !products.some((p) => p.id === form.rewardProductId) && (
-                <div style={{ fontSize: '0.76rem', color: '#B45309', marginTop: '0.25rem' }}>
-                  The selected historical product is currently inactive. Choose an active catalog product before publishing updates.
+                {showAdvanced ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                <Sliders size={14} />
+                <span>Advanced Settings</span>
+              </button>
+
+              {showAdvanced && (
+                <div style={{ marginTop: '0.9rem', padding: '1rem', borderRadius: '10px', background: '#F8FAFC', border: '1px solid #E2E8F0', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.9rem' }}>
+                  <div>
+                    <label className="form-label">Program Name</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={form.programName}
+                      onChange={(e) => updateField('programName', e.target.value)}
+                      disabled={!canConfigure}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">Spend Evaluation Basis</label>
+                    <select
+                      className="form-control"
+                      value={form.spendEvaluationBasis}
+                      onChange={(e) => updateField('spendEvaluationBasis', e.target.value)}
+                      disabled={!canConfigure}
+                    >
+                      <option value="PER_INVOICE">Per Bill / Invoice</option>
+                      <option value="DAILY_CUMULATIVE">Daily Cumulative Spend</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label">Effective From (Optional Schedule)</label>
+                    <input
+                      type="datetime-local"
+                      className="form-control"
+                      value={form.effectiveFrom}
+                      onChange={(e) => updateField('effectiveFrom', e.target.value)}
+                      disabled={!canConfigure}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">Reward Type</label>
+                    <select
+                      className="form-control"
+                      value={form.rewardType}
+                      onChange={(e) => updateField('rewardType', e.target.value)}
+                      disabled={!canConfigure}
+                    >
+                      <option value="FREE_PRODUCT">Free Product</option>
+                      <option value="PERCENT_DISCOUNT">Percent Discount</option>
+                      <option value="FLAT_DISCOUNT">Flat Discount</option>
+                      <option value="BONUS_POINTS">Bonus Points</option>
+                    </select>
+                  </div>
+                  {form.rewardType === 'PERCENT_DISCOUNT' && (
+                    <div>
+                      <label className="form-label">Discount (%)</label>
+                      <input type="number" min={1} max={100} className="form-control" value={form.rewardDiscountPercent} onChange={(e) => updateField('rewardDiscountPercent', e.target.value)} disabled={!canConfigure} />
+                    </div>
+                  )}
+                  {form.rewardType === 'FLAT_DISCOUNT' && (
+                    <div>
+                      <label className="form-label">Discount Amount (₹)</label>
+                      <input type="number" min={1} className="form-control" value={form.rewardDiscountAmount} onChange={(e) => updateField('rewardDiscountAmount', e.target.value)} disabled={!canConfigure} />
+                    </div>
+                  )}
+                  {form.rewardType === 'BONUS_POINTS' && (
+                    <div>
+                      <label className="form-label">Bonus Points</label>
+                      <input type="number" min={1} className="form-control" value={form.rewardBonusPoints} onChange={(e) => updateField('rewardBonusPoints', e.target.value)} disabled={!canConfigure} />
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', paddingTop: '1.2rem' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', fontWeight: 500, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(form.allowQrCheckinExtension)}
+                        onChange={(e) => updateField('allowQrCheckinExtension', e.target.checked)}
+                        disabled={!canConfigure}
+                      />
+                      <span>Allow Bill QR Check-In Visits</span>
+                    </label>
+                  </div>
                 </div>
               )}
             </div>
-          )}
-
-          {form.rewardType === 'PERCENT_DISCOUNT' && (
-            <div>
-              <label className="form-label" htmlFor="loyalty-discount-pct">Discount Percentage (1–100%)</label>
-              <input
-                id="loyalty-discount-pct"
-                type="number"
-                min="0.01"
-                max="100"
-                step="0.01"
-                className="form-control"
-                disabled={!canConfigure}
-                value={form.rewardDiscountPercent}
-                onChange={(e) => handleField('rewardDiscountPercent', e.target.value)}
-              />
-            </div>
-          )}
-
-          {form.rewardType === 'FIXED_DISCOUNT' && (
-            <div>
-              <label className="form-label" htmlFor="loyalty-discount-amt">Fixed Discount Amount (₹)</label>
-              <input
-                id="loyalty-discount-amt"
-                type="number"
-                min="0.01"
-                step="0.01"
-                className="form-control"
-                disabled={!canConfigure}
-                value={form.rewardDiscountAmount}
-                onChange={(e) => handleField('rewardDiscountAmount', e.target.value)}
-              />
-            </div>
-          )}
-
-          {form.rewardType === 'BONUS_POINTS' && (
-            <div>
-              <label className="form-label" htmlFor="loyalty-bonus-pts">Bonus Points</label>
-              <input
-                id="loyalty-bonus-pts"
-                type="number"
-                min="1"
-                className="form-control"
-                disabled={!canConfigure}
-                value={form.rewardBonusPoints}
-                onChange={(e) => handleField('rewardBonusPoints', e.target.value)}
-              />
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-            <div>
-              <label className="form-label" htmlFor="loyalty-reward-qty">Reward Quantity</label>
-              <input
-                id="loyalty-reward-qty"
-                type="number"
-                min="1"
-                max="100"
-                className="form-control"
-                disabled={!canConfigure}
-                value={form.rewardQuantity}
-                onChange={(e) => handleField('rewardQuantity', e.target.value === '' ? '' : Number(e.target.value))}
-              />
-            </div>
-            <div>
-              <label className="form-label" htmlFor="loyalty-reward-validity">Validity (Days, 1–365)</label>
-              <input
-                id="loyalty-reward-validity"
-                type="number"
-                min="1"
-                max="365"
-                className="form-control"
-                disabled={!canConfigure}
-                value={form.rewardValidityDays}
-                onChange={(e) => handleField('rewardValidityDays', e.target.value === '' ? '' : Number(e.target.value))}
-              />
-            </div>
           </div>
-        </div>
-      </div>
-
-      {/* Purchase Points Settings */}
-      <div className="ui-card" style={{ padding: '1rem 1.25rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Purchase Points Settings</h3>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', fontWeight: 600 }}>
-            <input
-              type="checkbox"
-              disabled={!canConfigure}
-              checked={form.pointsEnabled}
-              onChange={(e) => handleField('pointsEnabled', e.target.checked)}
-            />
-            Enable Purchase Points
-          </label>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.85rem' }}>
-          <div>
-            <label className="form-label" htmlFor="loyalty-points-spend">Spend Amount Unit (₹)</label>
-            <input
-              id="loyalty-points-spend"
-              type="number"
-              min="0.01"
-              step="0.01"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.pointsSpendAmount}
-              onChange={(e) => handleField('pointsSpendAmount', e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="form-label" htmlFor="loyalty-points-earned">Points Earned Per Unit</label>
-            <input
-              id="loyalty-points-earned"
-              type="number"
-              min="1"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.pointsEarnedPerUnit}
-              onChange={(e) => handleField('pointsEarnedPerUnit', e.target.value === '' ? '' : Number(e.target.value))}
-            />
-          </div>
-          <div>
-            <label className="form-label" htmlFor="loyalty-points-rounding">Points Rounding Mode</label>
-            <select
-              id="loyalty-points-rounding"
-              className="form-control"
-              disabled={!canConfigure}
-              value={form.pointsRoundingMode}
-              onChange={(e) => handleField('pointsRoundingMode', e.target.value)}
-            >
-              <option value="FLOOR">Round Down (Floor)</option>
-              <option value="ROUND_HALF_UP">Round Half Up</option>
-              <option value="CEIL">Round Up (Ceil)</option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      {/* Draft vs Published Differences */}
-      {publishedDiffs.length > 0 && (
-        <div className="ui-card" style={{ padding: '1rem 1.25rem' }}>
-          <h3 style={{ margin: '0 0 0.65rem 0', fontSize: '0.95rem', fontWeight: 700 }}>
-            Pending Differences (Draft vs Published v{publishedVer?.version_number})
-          </h3>
-          <TableScrollContainer>
-            <table className="ui-table">
-              <thead>
-                <tr>
-                  <th>Setting</th>
-                  <th>Published</th>
-                  <th>Draft</th>
-                </tr>
-              </thead>
-              <tbody>
-                {publishedDiffs.map((d) => (
-                  <tr key={d.field}>
-                    <td style={{ fontWeight: 600 }}>{d.label}</td>
-                    <td>{d.publishedValue}</td>
-                    <td style={{ fontWeight: 600, color: '#0A3D29' }}>{d.draftValue}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableScrollContainer>
         </div>
       )}
 
-      {/* Configuration Version History */}
-      <div className="ui-card" style={{ padding: '1rem 1.25rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-          <History size={17} aria-hidden="true" />
-          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Configuration History</h3>
+      {/* Tab 2: Purchase Points */}
+      {activeTab === 'points' && (
+        <div className="ui-card" style={{ padding: '1.25rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', paddingBottom: '0.85rem', borderBottom: '1px solid #E2E8F0', marginBottom: '1rem' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0F172A' }}>Purchase Points</h3>
+              <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: '0.15rem' }}>
+                Award points based on bill spend, independent of visit stamp rewards.
+              </div>
+            </div>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={Boolean(form.pointsEnabled)}
+                onChange={(e) => updateField('pointsEnabled', e.target.checked)}
+                disabled={!canConfigure}
+              />
+              <span>Enable Purchase Points</span>
+            </label>
+          </div>
+
+          {!form.pointsEnabled ? (
+            <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '1rem', fontSize: '0.82rem', color: '#475569', display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+              <Coins size={18} color="#94A3B8" />
+              <span>Purchase points are disabled. Existing customer point balances and transaction history remain preserved.</span>
+            </div>
+          ) : (
+            <div className="ui-page-stack">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.9rem' }}>
+                <div>
+                  <label className="form-label">Spend Amount (₹)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    step="0.01"
+                    className="form-control"
+                    value={form.pointsSpendAmount}
+                    onChange={(e) => updateField('pointsSpendAmount', e.target.value)}
+                    disabled={!canConfigure}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Points Earned</label>
+                  <input
+                    type="number"
+                    min={1}
+                    className="form-control"
+                    value={form.pointsEarnedPerUnit}
+                    onChange={(e) => updateField('pointsEarnedPerUnit', Number(e.target.value))}
+                    disabled={!canConfigure}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Rounding Policy</label>
+                  <select
+                    className="form-control"
+                    value={form.pointsRoundingMode}
+                    onChange={(e) => updateField('pointsRoundingMode', e.target.value)}
+                    disabled={!canConfigure}
+                  >
+                    <option value="FLOOR">Round Down (Floor)</option>
+                    <option value="ROUND">Nearest Whole Point</option>
+                    <option value="CEIL">Round Up (Ceil)</option>
+                  </select>
+                </div>
+              </div>
+              <div style={{ background: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: '10px', padding: '0.85rem 1rem', fontSize: '0.82rem', color: '#064E3B', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Sparkles size={16} color="#065F46" />
+                <span>
+                  Preview: Spending <strong>₹{pointsSpend.toFixed(0)}</strong> earns{' '}
+                  <strong>{pointsEarned} pts</strong> ({form.pointsRoundingMode.toLowerCase()} rounding).
+                </span>
+              </div>
+            </div>
+          )}
         </div>
-        {versions.length === 0 ? (
-          <EmptyState
-            title="No loyalty configuration versions"
-            description="Save your first draft configuration above to create version 1."
-          />
-        ) : (
-          <TableScrollContainer>
-            <table className="ui-table">
-              <thead>
-                <tr>
-                  <th>Version</th>
-                  <th>Status</th>
-                  <th>Streak Days</th>
-                  <th>Min Spend</th>
-                  <th>Reward</th>
-                  <th>Validity</th>
-                  <th>Published At</th>
-                  <th>Published By</th>
-                </tr>
-              </thead>
-              <tbody>
-                {versions.map((v) => (
-                  <tr key={v.id}>
-                    <td className="mono">v{v.version_number}</td>
-                    <td>
-                      <Badge variant={v.status === 'PUBLISHED' ? 'success' : v.status === 'DRAFT' ? 'warning' : 'neutral'}>
-                        {v.status}
-                      </Badge>
-                    </td>
-                    <td>{v.streak_enabled ? `${v.required_streak_days} days` : 'Off'}</td>
-                    <td>₹{Number(v.min_qualifying_spend || 0).toFixed(2)}</td>
-                    <td>
-                      {v.reward_type === 'FREE_PRODUCT'
-                        ? `${v.reward_quantity} × ${v.reward_product_name || 'Product'}`
-                        : v.reward_type}
-                    </td>
-                    <td>{v.reward_validity_days} days</td>
-                    <td>{formatDateTime(v.published_at)}</td>
-                    <td>{v.published_by_name || v.created_by_name || '—'}</td>
+      )}
+
+      {/* Tab 3: Customer Rewards */}
+      {activeTab === 'rewards' && <LoyaltyRewardsMonitor />}
+
+      {/* Tab 4: Bill QR */}
+      {activeTab === 'bill_qr' && <GroupCheckinAdminSection />}
+
+      {/* Tab 5: Configuration History */}
+      {activeTab === 'history' && (
+        <div className="ui-card" style={{ padding: '1.25rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0F172A' }}>Configuration History</h3>
+              <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: '0.15rem' }}>
+                Published and draft loyalty rule versions. Historical versions remain immutable.
+              </div>
+            </div>
+            <Button size="sm" variant="secondary" onClick={() => loadVersions(settings?.active_program_id)} disabled={versionsLoading}>
+              <RefreshCw className="ui-icon" aria-hidden="true" />
+              Refresh
+            </Button>
+          </div>
+
+          {versionsLoading ? (
+            <div style={{ padding: '2rem', textAlign: 'center', fontSize: '0.85rem', color: '#64748B' }}>Loading version history...</div>
+          ) : versions.length === 0 ? (
+            <div style={{ padding: '2rem', textAlign: 'center', fontSize: '0.85rem', color: '#64748B' }}>No loyalty configuration versions created yet.</div>
+          ) : (
+            <TableScrollContainer>
+              <table className="ui-table">
+                <thead>
+                  <tr>
+                    <th>Version</th>
+                    <th>Status</th>
+                    <th>Visit Rule</th>
+                    <th>Points</th>
+                    <th>Effective / Published</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableScrollContainer>
-        )}
-      </div>
-
-      {/* Issued Customer Rewards Overview (Feature 07) */}
-      <LoyaltyRewardsMonitor />
-
-      {/* Group Bill Check-In Settings & Sessions (Feature 10) */}
-      <GroupCheckinAdminSection />
+                </thead>
+                <tbody>
+                  {versions.map((v) => (
+                    <tr key={v.id}>
+                      <td style={{ fontWeight: 700 }}>v{v.version_number}</td>
+                      <td>
+                        <Badge variant={v.status === 'PUBLISHED' ? 'success' : v.status === 'SCHEDULED' ? 'info' : 'secondary'}>
+                          {v.status}
+                        </Badge>
+                      </td>
+                      <td>
+                        {v.streak_enabled
+                          ? `${v.required_streak_days} visits (min ₹${Number(v.min_qualifying_spend || 0).toFixed(0)})`
+                          : 'Disabled'}
+                      </td>
+                      <td>
+                        {v.points_enabled
+                          ? `${v.points_earned_per_unit} pts / ₹${Number(v.points_spend_amount || 0).toFixed(0)}`
+                          : 'Disabled'}
+                      </td>
+                      <td style={{ color: '#64748B', whiteSpace: 'nowrap' }}>
+                        <Clock size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                        {formatDateTime(v.effective_from || v.published_at || v.updated_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableScrollContainer>
+          )}
+        </div>
+      )}
 
       {/* Publish Confirmation Modal */}
       {showPublishModal && (
-        <Modal
-          isOpen={showPublishModal}
-          onClose={() => !publishing && setShowPublishModal(false)}
-          title="Publish Loyalty Configuration"
-          footer={
-            <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', width: '100%' }}>
-              <Button variant="secondary" disabled={publishing} onClick={() => setShowPublishModal(false)}>
-                Cancel
-              </Button>
-              <Button variant="primary" disabled={publishing} onClick={handleConfirmPublish}>
-                {publishing ? 'Publishing...' : 'Confirm & Publish'}
-              </Button>
-            </div>
-          }
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.9rem' }}>
-            <p style={{ margin: 0 }}>
-              Publishing creates an immutable active configuration version for your shop.
-            </p>
-            <div style={{ padding: '0.75rem', borderRadius: '8px', background: '#EBF8EE', color: '#0A3D29', fontWeight: 500 }}>
-              {offerPreview}
-            </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.88rem', fontWeight: 600 }}>
+        <Modal isOpen onClose={() => setShowPublishModal(false)} title="Publish Loyalty Configuration">
+          <div className="ui-page-stack" style={{ fontSize: '0.85rem' }}>
+            {pendingDiffs.length > 0 ? (
+              <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '0.85rem', maxHeight: '220px', overflowY: 'auto' }}>
+                <div style={{ fontWeight: 700, marginBottom: '0.5rem', color: '#334155' }}>Pending Differences</div>
+                {pendingDiffs.map((diff, idx) => (
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', padding: '0.3rem 0', borderBottom: '1px solid #E2E8F0' }}>
+                    <span style={{ color: '#475569' }}>{diff.field || diff.label}</span>
+                    <span>
+                      {String(diff.from ?? '—')} → <strong style={{ color: '#065F46' }}>{String(diff.to ?? '—')}</strong>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p style={{ margin: 0, color: '#475569' }}>
+                Ready to publish your loyalty configuration as a new active version.
+              </p>
+            )}
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, cursor: 'pointer' }}>
               <input
                 type="checkbox"
-                disabled={publishing}
                 checked={enableOnPublish}
                 onChange={(e) => setEnableOnPublish(e.target.checked)}
               />
-              Enable loyalty program immediately upon publishing
+              <span>Enable loyalty program immediately upon publishing</span>
             </label>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <Button size="sm" variant="secondary" onClick={() => setShowPublishModal(false)} disabled={publishing}>
+                Cancel
+              </Button>
+              <Button size="sm" variant="primary" onClick={handleConfirmPublish} disabled={publishing}>
+                {publishing ? 'Publishing...' : 'Confirm Publish'}
+              </Button>
+            </div>
           </div>
         </Modal>
       )}
     </div>
   );
 }
+
+export default LoyaltyAdmin;

@@ -98,8 +98,18 @@ function buildGroupCheckinUrl(publicToken) {
 
 async function getOrInitGroupSettingsTx(client, companyId) {
   await client.query(
-    `INSERT INTO group_checkin_settings (company_id)
-     VALUES ($1)
+    `INSERT INTO group_checkin_settings (
+       company_id,
+       checkin_instructions,
+       privacy_notice,
+       privacy_notice_version
+     )
+     VALUES (
+       $1,
+       'Scan your bill QR to collect your loyalty rewards.',
+       'Your name and mobile number are used only to verify your identity and credit loyalty rewards for this bill. Promotional WhatsApp messages are optional.',
+       'v1.0'
+     )
      ON CONFLICT (company_id) DO NOTHING`,
     [companyId]
   );
@@ -298,6 +308,7 @@ async function updateGroupCheckinSettings(companyId, userId, payload = {}, dbPoo
     });
 
     await client.query('COMMIT');
+    publishStaffDomainEvent(companyId, 'loyalty', 'GROUP_CHECKIN_SETTINGS_UPDATED');
     return upd.rows[0];
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -994,8 +1005,8 @@ async function getPublicGroupCheckinConfig(rawToken, dbPool = pool) {
             (s.expires_at <= clock_timestamp()) AS is_db_expired,
             c.trade_name, c.legal_name, c.is_active AS company_active,
             COALESCE(gs.group_checkin_enabled, FALSE) AS group_checkin_enabled,
-            COALESCE(gs.privacy_notice, 'Your name and mobile number are used to record your participation on this HealthyCafe bill.') AS privacy_notice,
-            COALESCE(gs.privacy_notice_version, 'v1.0-dev') AS privacy_notice_version,
+            COALESCE(gs.privacy_notice, 'Your name and mobile number are used only to verify your identity and credit loyalty rewards for this bill. Promotional WhatsApp messages are optional.') AS privacy_notice,
+            COALESCE(gs.privacy_notice_version, 'v1.0') AS privacy_notice_version,
             i.customer_id AS primary_customer_id,
             i.payment_status, COALESCE(i.is_deleted, FALSE) AS is_deleted, COALESCE(i.is_active, TRUE) AS invoice_active,
             (SELECT COUNT(*)::int FROM invoice_customer_participants p
@@ -2276,7 +2287,25 @@ async function addManualGroupParticipant(companyId, userId, invoiceId, payload =
 }
 
 async function listAdminGroupCheckinSessions(companyId, query = {}, dbPool = pool) {
-  const limit = Math.min(50, Math.max(1, parseInt(query.limit, 10) || 20));
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.min(50, Math.max(1, parseInt(query.limit, 10) || 15));
+  const offset = (page - 1) * limit;
+  const rawFilter = String(query.status || 'ALL').trim().toUpperCase();
+  let statusClause = '';
+  if (rawFilter === 'ACTIVE') {
+    statusClause = ` AND s.status = 'OPEN' AND s.expires_at > clock_timestamp()`;
+  } else if (rawFilter === 'EXPIRED') {
+    statusClause = ` AND (s.status != 'OPEN' OR s.expires_at <= clock_timestamp())`;
+  }
+
+  const countRes = await dbPool.query(
+    `SELECT COUNT(*)::int AS total
+     FROM invoice_group_checkin_sessions s
+     WHERE s.company_id = $1${statusClause}`,
+    [companyId]
+  );
+  const total = Number(countRes.rows[0]?.total || 0);
+
   const sessRes = await dbPool.query(
     `SELECT s.*, i.invoice_number, i.grand_total,
             COUNT(p.id) FILTER (WHERE p.approval_status = 'APPROVED')::int AS approved_count,
@@ -2285,11 +2314,11 @@ async function listAdminGroupCheckinSessions(companyId, query = {}, dbPool = poo
      JOIN invoices i ON i.id = s.invoice_id AND i.company_id = s.company_id
      LEFT JOIN invoice_customer_participants p ON p.invoice_id = s.invoice_id AND p.company_id = s.company_id
      LEFT JOIN invoice_group_checkin_claims c ON c.session_id = s.id AND c.company_id = s.company_id
-     WHERE s.company_id = $1
+     WHERE s.company_id = $1${statusClause}
      GROUP BY s.id, i.invoice_number, i.grand_total
      ORDER BY s.created_at DESC
-     LIMIT $2`,
-    [companyId, limit]
+     LIMIT $2 OFFSET $3`,
+    [companyId, limit, offset]
   );
 
   const failedRes = await dbPool.query(
@@ -2330,6 +2359,12 @@ async function listAdminGroupCheckinSessions(companyId, query = {}, dbPool = poo
       approved_count: Number(r.approved_count || 0),
       pending_count: Number(r.pending_count || 0)
     })),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit))
+    },
     pending_claims: pendingClaimsRes.rows.map((c) => ({
       id: c.id,
       session_id: c.session_id,
