@@ -104,7 +104,7 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
   // CATALOG: 'brands', 'catalog', 'categories', 'tax'
   // MANAGEMENT: 'company_settings', 'users', 'roles'
   // FINANCE: 'payments', 'refunds'
-  const [activeTab, setActiveTab] = useState('orders');
+  const [activeTab, setActiveTab] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
 
   useEffect(() => {
