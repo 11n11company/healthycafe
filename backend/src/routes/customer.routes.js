@@ -11,7 +11,8 @@ const {
   getCustomerById,
   updateCustomer,
   updateCustomerStatus,
-  recordCustomerConsent
+  recordCustomerConsent,
+  auditCustomerLoyaltyReconciliation
 } = require('../services/customer.service');
 const {
   getCustomerSummary,
@@ -94,6 +95,25 @@ function createCustomerRouter(dependencies = {}) {
         return res.status(200).json({
           success: true,
           data: result,
+          meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /api/v1/customers/reconciliation-audit (read-only historical reconciliation audit)
+  router.get(
+    '/reconciliation-audit',
+    authenticate,
+    requirePermission('customer:read'),
+    async (req, res, next) => {
+      try {
+        const report = await auditCustomerLoyaltyReconciliation(req.tenant.companyId, dbPool);
+        return res.status(200).json({
+          success: true,
+          data: report,
           meta: { timestamp: new Date().toISOString(), requestId: req.id || null }
         });
       } catch (err) {

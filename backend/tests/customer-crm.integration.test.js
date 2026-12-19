@@ -104,4 +104,30 @@ describe('Feature 01 — Customer CRM Database Integration Tests', () => {
       await pool.query('DELETE FROM companies WHERE id = $1', [otherCompanyId]);
     }
   });
+
+  it('computes directory KPIs, net_spending, sorting, reward filters, published program metadata, and read-only reconciliation audit', async () => {
+    const {
+      listCustomers,
+      getCustomerById,
+      auditCustomerLoyaltyReconciliation
+    } = require('../src/services/customer.service');
+
+    const res = await listCustomers(companyId, { page: 1, limit: 10, sortBy: 'spending', rewardFilter: 'all' }, pool);
+    assert.ok(res.summary);
+    assert.strictEqual(typeof res.summary.total_customers, 'number');
+    assert.strictEqual(typeof res.summary.active_customers, 'number');
+    assert.strictEqual(typeof res.summary.total_attributed_spending, 'string');
+    if (res.items.length > 0) {
+      assert.ok('net_spending' in res.items[0]);
+      assert.ok('group_participations_count' in res.items[0]);
+      assert.ok('last_visit_at' in res.items[0]);
+      const detail = await getCustomerById(companyId, res.items[0].id, pool);
+      assert.ok('published_loyalty_program' in detail);
+    }
+
+    const audit = await auditCustomerLoyaltyReconciliation(companyId, pool);
+    assert.strictEqual(typeof audit.total_paid_customer_invoices, 'number');
+    assert.strictEqual(typeof audit.paid_invoices_missing_loyalty, 'number');
+    assert.strictEqual(typeof audit.is_clean, 'boolean');
+  });
 });

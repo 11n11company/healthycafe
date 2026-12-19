@@ -43,6 +43,39 @@ const STATUS_FILTERS = [
   { value: 'inactive', label: 'Inactive' }
 ];
 
+const REGISTRATION_SOURCE_LABELS = {
+  GROUP_CHECKIN: 'Bill QR Registration',
+  QR_REGISTRATION: 'QR Registration',
+  POS_CHECKOUT: 'POS Checkout',
+  CASHIER: 'Cashier',
+  ADMIN: 'Admin',
+  CUSTOMER_PORTAL: 'Customer Portal'
+};
+
+function formatRegistrationSource(source) {
+  if (!source) return '—';
+  return REGISTRATION_SOURCE_LABELS[String(source).toUpperCase()] || source;
+}
+
+function formatLoyaltyRewardDescription(prog) {
+  if (!prog) return 'Configured Loyalty Reward';
+  if (prog.reward_type === 'FREE_PRODUCT') {
+    const qty = Number(prog.reward_quantity || 1);
+    const name = prog.reward_product_name || 'Reward Item';
+    return `${qty} × ${name}`;
+  }
+  if (prog.reward_type === 'DISCOUNT_PERCENT' && prog.reward_discount_percent) {
+    return `${prog.reward_discount_percent}% Off`;
+  }
+  if (prog.reward_type === 'DISCOUNT_AMOUNT' && prog.reward_discount_amount) {
+    return `₹${prog.reward_discount_amount} Off`;
+  }
+  if (prog.reward_type === 'BONUS_POINTS' && prog.reward_bonus_points) {
+    return `${prog.reward_bonus_points} Bonus Points`;
+  }
+  return 'Loyalty Reward';
+}
+
 function formatDate(iso) {
   if (!iso) return '—';
   try {
@@ -72,6 +105,15 @@ export function CustomerAdmin() {
     hasPermission('whatsapp:manage_templates') || hasPermission('whatsapp:configure');
 
   const [customers, setCustomers] = useState([]);
+  const [directorySummary, setDirectorySummary] = useState({
+    total_customers: 0,
+    active_customers: 0,
+    customers_with_available_rewards: 0,
+    customers_near_next_reward: 0,
+    total_attributed_spending: '0.00'
+  });
+  const [rewardFilter, setRewardFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('newest');
   const [pendingGroupClaims, setPendingGroupClaims] = useState([]);
   const [groupClaimBusyId, setGroupClaimBusyId] = useState(null);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
@@ -157,6 +199,12 @@ export function CustomerAdmin() {
   const customersReqSeqRef = useRef(0);
   const fetchCustomersRef = useRef(null);
   const fetchPendingGroupClaimsRef = useRef(null);
+  const selectedCustomerIdRef = useRef(null);
+  const editingProfileRef = useRef(false);
+  const refreshOpenProfileRef = useRef(null);
+
+  selectedCustomerIdRef.current = selectedCustomer?.id || null;
+  editingProfileRef.current = editingProfile;
 
   const fetchPendingGroupClaims = useCallback(async () => {
     if (!canReadGroupCheckins) return;
@@ -179,6 +227,8 @@ export function CustomerAdmin() {
         search: search.trim(),
         status: statusFilter,
         ...(sourceFilter !== 'all' ? { registrationSource: sourceFilter } : {}),
+        ...(rewardFilter !== 'all' ? { rewardFilter } : {}),
+        ...(sortBy !== 'newest' ? { sortBy } : {}),
         page,
         limit: 20
       });
@@ -186,6 +236,7 @@ export function CustomerAdmin() {
       const payload = res?.data || res;
       hasLoadedCustomersRef.current = true;
       setCustomers(payload?.items || []);
+      if (payload?.summary) setDirectorySummary(payload.summary);
       setPagination(payload?.pagination || { page: 1, limit: 20, total: 0, totalPages: 1 });
     } catch (err) {
       if (reqId !== customersReqSeqRef.current) return;
@@ -193,7 +244,7 @@ export function CustomerAdmin() {
     } finally {
       if (reqId === customersReqSeqRef.current) setLoading(false);
     }
-  }, [search, statusFilter, sourceFilter, page]);
+  }, [search, statusFilter, sourceFilter, rewardFilter, sortBy, page]);
 
   fetchCustomersRef.current = fetchCustomers;
   fetchPendingGroupClaimsRef.current = fetchPendingGroupClaims;
@@ -208,10 +259,14 @@ export function CustomerAdmin() {
 
   useEffect(() => {
     return subscribeStaffRealtime({
-      domains: ['customer', 'loyalty'],
-      onEvent: () => {
+      domains: ['customer', 'loyalty', 'invoice'],
+      onEvent: (_evtName, payload) => {
         fetchCustomersRef.current?.({ silent: true });
         fetchPendingGroupClaimsRef.current?.();
+        const openId = selectedCustomerIdRef.current;
+        if (openId && (!payload?.customerId || payload.customerId === openId)) {
+          refreshOpenProfileRef.current?.(openId);
+        }
       }
     });
   }, []);
@@ -371,6 +426,44 @@ export function CustomerAdmin() {
     }
   }, []);
 
+  const [streakData, setStreakData] = useState(null);
+  const [loyaltySnapshot, setLoyaltySnapshot] = useState(null);
+
+  const loadLoyaltySnapshot = useCallback(async (customerId, seq) => {
+    try {
+      const [streakRes, loyRes] = await Promise.all([
+        api.customers.getLoyaltyStreak(customerId).catch(() => null),
+        api.customers.getLoyalty(customerId).catch(() => null)
+      ]);
+      if (seq !== profileSeqRef.current) return;
+      if (streakRes) setStreakData(streakRes?.data || streakRes || null);
+      if (loyRes) setLoyaltySnapshot(loyRes?.data || loyRes || null);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  refreshOpenProfileRef.current = async (customerId) => {
+    const seq = profileSeqRef.current;
+    try {
+      const detailRes = await api.customers.getById(customerId);
+      const detail = detailRes?.data || detailRes;
+      if (seq !== profileSeqRef.current || !detail) return;
+      setSelectedCustomer(detail);
+      if (!editingProfileRef.current) {
+        setEditForm({
+          fullName: detail.full_name || '',
+          phone: detail.phone_e164 || '',
+          email: detail.email || ''
+        });
+      }
+      loadSummary(customerId, seq);
+      loadLoyaltySnapshot(customerId, seq);
+    } catch {
+      // Silent background refresh
+    }
+  };
+
   const openProfile = async (customerId) => {
     const seq = ++profileSeqRef.current;
     setLoadingProfile(true);
@@ -379,6 +472,8 @@ export function CustomerAdmin() {
     setProfileTab('overview');
     setSummaryData(null);
     setSummaryError('');
+    setStreakData(null);
+    setLoyaltySnapshot(null);
     setPurchases([]);
     setPurchasesError('');
     setPurchasesPage(1);
@@ -399,6 +494,7 @@ export function CustomerAdmin() {
         email: detail.email || ''
       });
       loadSummary(customerId, seq);
+      loadLoyaltySnapshot(customerId, seq);
     } catch (err) {
       if (seq === profileSeqRef.current) {
         setFeedback({ type: 'danger', text: err.message || 'Failed to load customer profile.' });
@@ -415,7 +511,7 @@ export function CustomerAdmin() {
     const seq = profileSeqRef.current;
     if (profileTab === 'purchases') {
       loadPurchases(selectedCustomer.id, appliedDates, purchasesPage, seq);
-    } else if (profileTab === 'activity') {
+    } else if (profileTab === 'activity' || profileTab === 'group') {
       loadActivity(selectedCustomer.id, appliedDates, activityPage, seq);
     }
   }, [selectedCustomer?.id, profileTab, appliedDates, purchasesPage, activityPage, loadPurchases, loadActivity]);
@@ -672,6 +768,48 @@ export function CustomerAdmin() {
       {adminView === 'qr' && canViewQrReg ? (
         <CustomerRegistrationQrSection />
       ) : (
+      <>
+        {/* Compact CRM Directory KPI Cards */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+            gap: '0.75rem',
+            marginBottom: '0.85rem'
+          }}
+        >
+          <div className="ui-card" style={{ padding: '0.85rem 1rem', marginBottom: 0 }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Total Customers</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0F172A', marginTop: '0.15rem' }}>
+              {directorySummary.total_customers}
+            </div>
+          </div>
+          <div className="ui-card" style={{ padding: '0.85rem 1rem', marginBottom: 0 }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Active Customers</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#065F46', marginTop: '0.15rem' }}>
+              {directorySummary.active_customers}
+            </div>
+          </div>
+          <div className="ui-card" style={{ padding: '0.85rem 1rem', marginBottom: 0, background: '#F0FDF4', border: '1px solid #BBF7D0' }}>
+            <div style={{ fontSize: '0.75rem', color: '#166534', fontWeight: 600 }}>Available Rewards</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0A3D29', marginTop: '0.15rem' }}>
+              {directorySummary.customers_with_available_rewards}
+            </div>
+          </div>
+          <div className="ui-card" style={{ padding: '0.85rem 1rem', marginBottom: 0 }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Near Next Reward</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#B45309', marginTop: '0.15rem' }}>
+              {directorySummary.customers_near_next_reward}
+            </div>
+          </div>
+          <div className="ui-card" style={{ padding: '0.85rem 1rem', marginBottom: 0 }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Attributed Spending</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0A3D29', marginTop: '0.15rem' }}>
+              {formatINRCurrency(directorySummary.total_attributed_spending)}
+            </div>
+          </div>
+        </div>
+
       <div className="ui-card">
         {pendingGroupClaims.length > 0 && (
           <div style={{ marginBottom: '1rem', padding: '0.85rem', borderRadius: '8px', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A' }}>
@@ -714,13 +852,27 @@ export function CustomerAdmin() {
           </div>
         )}
 
-        <div className="ui-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', justifyContent: 'space-between', marginBottom: '1rem' }}>
+        <div className="ui-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', justifyContent: 'space-between', marginBottom: '1rem' }}>
           <SearchBar
             value={search}
             onChange={handleSearchChange}
             placeholder="Search by customer name or mobile number..."
           />
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <select
+              aria-label="Filter by reward eligibility"
+              className="form-control"
+              value={rewardFilter}
+              onChange={(e) => {
+                setRewardFilter(e.target.value);
+                setPage(1);
+              }}
+              style={{ width: 'auto' }}
+            >
+              <option value="all">All Rewards</option>
+              <option value="reward_ready">Reward Ready</option>
+              <option value="near_reward">Near Next Reward</option>
+            </select>
             <select
               aria-label="Filter by registration source"
               className="form-control"
@@ -733,10 +885,27 @@ export function CustomerAdmin() {
             >
               <option value="all">All Sources</option>
               <option value="QR_REGISTRATION">QR Registration</option>
-              <option value="GROUP_CHECKIN">Group Check-In</option>
-              <option value="ADMIN">Admin</option>
-              <option value="CASHIER">Cashier</option>
+              <option value="GROUP_CHECKIN">Bill QR Registration</option>
               <option value="POS_CHECKOUT">POS Checkout</option>
+              <option value="CASHIER">Cashier</option>
+              <option value="ADMIN">Admin</option>
+            </select>
+            <select
+              aria-label="Sort customers"
+              className="form-control"
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value);
+                setPage(1);
+              }}
+              style={{ width: 'auto' }}
+            >
+              <option value="newest">Sort: Newest</option>
+              <option value="spending">Sort: Top Spending</option>
+              <option value="purchases">Sort: Most Purchases</option>
+              <option value="points">Sort: Highest Points</option>
+              <option value="last_visit">Sort: Recent Visit</option>
+              <option value="name">Sort: Name A–Z</option>
             </select>
             <FilterGroup
               options={STATUS_FILTERS}
@@ -756,8 +925,8 @@ export function CustomerAdmin() {
           <EmptyState
             title="No customers found"
             description={
-              search || statusFilter !== 'all'
-                ? 'Try adjusting your search query or status filter.'
+              search || statusFilter !== 'all' || rewardFilter !== 'all' || sourceFilter !== 'all'
+                ? 'Try adjusting your search query or filters.'
                 : 'Register your first customer to build the HealthyCafe CRM directory.'
             }
           />
@@ -766,26 +935,40 @@ export function CustomerAdmin() {
             <table className="ui-table">
               <thead>
                 <tr>
-                  <th>Name</th>
+                  <th>Customer</th>
                   <th>Mobile &amp; Consents</th>
-                  <th>Loyalty &amp; Visits</th>
-                  <th>Source</th>
-                  <th>Registered</th>
+                  <th>Purchases</th>
+                  <th>Visit Progress</th>
+                  <th>Points</th>
+                  <th>Total Spending</th>
+                  <th>Rewards</th>
+                  <th>Last Visit</th>
                   <th>Status</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {customers.map((c) => (
+                {customers.map((c) => {
+                  const completedDays = Number(c.streak_completed_days || 0);
+                  const requiredDays = Number(c.streak_required_days || 0);
+                  const progressPct = requiredDays > 0 ? Math.min(100, Math.round((completedDays / requiredDays) * 100)) : 0;
+                  return (
                   <tr key={c.id}>
                     <td>
                       <div style={{ fontWeight: 600 }}>{c.full_name}</div>
-                      {c.email && (
-                        <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>{c.email}</div>
-                      )}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center', marginTop: '2px' }}>
+                        <span style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)' }}>
+                          {formatRegistrationSource(c.registration_source)}
+                        </span>
+                        {c.registration_qr_name && (
+                          <span style={{ fontSize: '0.72rem', color: '#065F46' }}>
+                            · {c.registration_qr_name}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td>
-                      <div className="mono">{c.phone_e164}</div>
+                      <div className="mono" style={{ fontSize: '0.86rem' }}>{c.phone_e164}</div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
                         <Badge variant={c.phone_verification_status === 'VERIFIED' ? 'success' : 'neutral'}>
                           {c.phone_verification_status === 'VERIFIED' ? 'Verified' : 'Unverified'}
@@ -796,37 +979,52 @@ export function CustomerAdmin() {
                       </div>
                     </td>
                     <td>
-                      <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>
-                        {Number(c.points_balance || 0)} pts
-                        {c.streak_required_days ? ` · ${Number(c.streak_completed_days || 0)}/${c.streak_required_days} visits` : ''}
-                      </div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '2px' }}>
-                        {Number(c.available_rewards_count || 0) > 0 ? (
-                          <span style={{ color: '#065F46', fontWeight: 600 }}>
-                            {c.available_rewards_count} reward{Number(c.available_rewards_count) > 1 ? 's' : ''} ready
-                          </span>
-                        ) : (
-                          '0 rewards'
-                        )}
-                        {` · ${Number(c.valid_purchases_count || 0)} orders`}
-                      </div>
-                    </td>
-                    <td>
-                      <Badge variant="neutral">{c.registration_source}</Badge>
-                      {c.registration_qr_name && (
-                        <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
-                          QR: {c.registration_qr_name}
+                      <div style={{ fontWeight: 600 }}>{Number(c.valid_purchases_count || 0)}</div>
+                      {Number(c.group_participations_count || 0) > 0 && (
+                        <div style={{ fontSize: '0.72rem', color: '#0369A1' }}>
+                          +{c.group_participations_count} group
                         </div>
                       )}
                     </td>
-                    <td>{formatDate(c.created_at)}</td>
+                    <td style={{ minWidth: '120px' }}>
+                      {requiredDays > 0 ? (
+                        <div>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                            {completedDays} / {requiredDays} visits
+                          </div>
+                          <div style={{ height: '6px', borderRadius: '999px', background: '#E2E8F0', overflow: 'hidden', marginTop: '4px' }}>
+                            <div style={{ width: `${progressPct}%`, height: '100%', background: '#0F6D45', borderRadius: '999px' }} />
+                          </div>
+                        </div>
+                      ) : (
+                        <span style={{ color: 'var(--color-text-muted)', fontSize: '0.8rem' }}>—</span>
+                      )}
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 700, color: '#0F172A' }}>{Number(c.points_balance || 0)} pts</div>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 700, color: '#0A3D29' }}>{formatINRCurrency(c.net_spending || 0)}</div>
+                    </td>
+                    <td>
+                      {Number(c.available_rewards_count || 0) > 0 ? (
+                        <Badge variant="success">
+                          {c.available_rewards_count} ready
+                        </Badge>
+                      ) : (
+                        <span style={{ color: 'var(--color-text-muted)', fontSize: '0.82rem' }}>0</span>
+                      )}
+                    </td>
+                    <td style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+                      {formatDate(c.last_visit_at || c.created_at)}
+                    </td>
                     <td>
                       <Badge variant={c.is_active ? 'success' : 'danger'}>
                         {c.is_active ? 'Active' : 'Inactive'}
                       </Badge>
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center' }}>
+                      <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
                         <Button
                           size="sm"
                           variant="outline"
@@ -860,7 +1058,8 @@ export function CustomerAdmin() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </TableScrollContainer>
@@ -892,6 +1091,7 @@ export function CustomerAdmin() {
           </div>
         )}
       </div>
+      </>
       )}
 
       {/* Add Customer Modal */}
@@ -983,16 +1183,132 @@ export function CustomerAdmin() {
             setSelectedCustomer(null);
             setSelectedInvoiceDetail(null);
           }}
-          maxWidth="820px"
+          maxWidth="920px"
           title={selectedCustomer ? `Customer Profile — ${selectedCustomer.full_name}` : 'Loading Profile...'}
         >
           {loadingProfile ? (
             <div style={{ padding: '1.5rem', textAlign: 'center' }}>Loading profile...</div>
           ) : selectedCustomer && (() => {
             const overview = mapCustomerOverview(summaryData);
+            const prog = selectedCustomer.published_loyalty_program || null;
+            const activeCycle = streakData?.active_cycle || null;
+            const requiredVisits = Number(activeCycle?.required_streak_days ?? prog?.required_streak_days ?? 0);
+            const completedVisits = Number(activeCycle?.completed_days ?? 0);
+            const remainingVisits = requiredVisits > 0 ? Math.max(0, requiredVisits - completedVisits) : 0;
+            const currentPoints = Number(loyaltySnapshot?.account?.points_balance ?? loyaltySnapshot?.points_balance ?? selectedCustomer.points_balance ?? 0);
+            const availableRewardsCount = Number(streakData?.available_rewards_count ?? selectedCustomer.available_rewards_count ?? 0);
+            const nextRewardLabel = formatLoyaltyRewardDescription(prog);
+
+            const profileTabs = [
+              ...CUSTOMER_PROFILE_TABS.map((t) => (t.id === 'activity' ? { ...t, label: 'Visit History' } : t)),
+              { id: 'points', label: 'Points Ledger' },
+              { id: 'rewards', label: 'Reward Wallet' },
+              { id: 'group', label: 'Group Participation' }
+            ];
+
             return (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 {profileError && <Alert type="danger">{profileError}</Alert>}
+
+                {/* Customer Profile Header */}
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '0.75rem',
+                  padding: '0.85rem 1rem',
+                  borderRadius: '10px',
+                  background: 'linear-gradient(135deg, #F0FDF4 0%, #FFFFFF 100%)',
+                  border: '1px solid #BBF7D0'
+                }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '1.15rem', fontWeight: 800, color: '#0A3D29' }}>{selectedCustomer.full_name}</span>
+                      <Badge variant={selectedCustomer.is_active ? 'success' : 'danger'}>
+                        {selectedCustomer.is_active ? 'Active' : 'Inactive'}
+                      </Badge>
+                      <Badge variant={selectedCustomer.phone_verification_status === 'VERIFIED' ? 'success' : 'neutral'}>
+                        {selectedCustomer.phone_verification_status === 'VERIFIED' ? 'Verified Mobile' : 'Unverified'}
+                      </Badge>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '0.25rem', fontSize: '0.82rem', color: '#475569' }}>
+                      <span className="mono">{selectedCustomer.phone_e164}</span>
+                      {selectedCustomer.email && <span>· {selectedCustomer.email}</span>}
+                      <span>· Registered {formatDate(selectedCustomer.created_at)}</span>
+                      <span>· {formatRegistrationSource(selectedCustomer.registration_source)}</span>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                    {canUpdate && !editingProfile && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setProfileTab('overview');
+                          setEditingProfile(true);
+                        }}
+                      >
+                        <Pencil className="ui-icon" aria-hidden="true" />
+                        Edit Details
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Dynamic Visual Loyalty Progress Card */}
+                {requiredVisits > 0 && (
+                  <div style={{
+                    padding: '0.85rem 1rem',
+                    borderRadius: '10px',
+                    background: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.5rem'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#0F172A' }}>
+                          {prog?.program_name || 'Loyalty Progress'}
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                          Next reward: <strong>{nextRewardLabel}</strong>
+                          {remainingVisits > 0 ? ` · ${remainingVisits} qualifying ${remainingVisits === 1 ? 'visit' : 'visits'} remaining` : ' · Ready to unlock on next qualifying cycle'}
+                        </div>
+                      </div>
+                      <Badge variant={completedVisits > 0 ? 'success' : 'neutral'}>
+                        {completedVisits} / {requiredVisits} visits
+                      </Badge>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                      {Array.from({ length: Math.min(requiredVisits, 20) }).map((_, idx) => {
+                        const filled = idx < completedVisits;
+                        return (
+                          <div
+                            key={idx}
+                            title={`Visit ${idx + 1}`}
+                            style={{
+                              width: '28px',
+                              height: '28px',
+                              borderRadius: '999px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              background: filled ? '#0F6D45' : '#FFFFFF',
+                              color: filled ? '#FFFFFF' : '#94A3B8',
+                              border: filled ? '1px solid #0F6D45' : '1px dashed #CBD5E1'
+                            }}
+                          >
+                            {filled ? '✓' : idx + 1}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Profile Section Tabs */}
                 <div
@@ -1000,13 +1316,13 @@ export function CustomerAdmin() {
                   aria-label="Customer profile sections"
                   style={{
                     display: 'flex',
-                    gap: '0.5rem',
+                    gap: '0.45rem',
                     borderBottom: '1px solid var(--color-border, #e2e8f0)',
                     paddingBottom: '0.6rem',
                     flexWrap: 'wrap'
                   }}
                 >
-                  {[...CUSTOMER_PROFILE_TABS, { id: 'points', label: 'Points Ledger' }, { id: 'rewards', label: 'Reward Wallet' }].map((tab) => (
+                  {profileTabs.map((tab) => (
                     <Button
                       key={tab.id}
                       type="button"
@@ -1166,6 +1482,14 @@ export function CustomerAdmin() {
                           <div style={{ padding: '0.65rem', borderRadius: '8px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
                             <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Last Purchase</div>
                             <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{formatDate(overview.lastPurchaseDate)}</div>
+                          </div>
+                          <div style={{ padding: '0.65rem', borderRadius: '8px', background: '#F0FDF4', border: '1px solid #BBF7D0' }}>
+                            <div style={{ fontSize: '0.72rem', color: '#166534' }}>Current Loyalty Points</div>
+                            <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#0A3D29' }}>{currentPoints} pts</div>
+                          </div>
+                          <div style={{ padding: '0.65rem', borderRadius: '8px', background: '#F0FDF4', border: '1px solid #BBF7D0' }}>
+                            <div style={{ fontSize: '0.72rem', color: '#166534' }}>Available Rewards</div>
+                            <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#0A3D29' }}>{availableRewardsCount}</div>
                           </div>
                           <div style={{ padding: '0.65rem', borderRadius: '8px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
                             <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Days Since Last Purchase</div>
@@ -1467,6 +1791,63 @@ export function CustomerAdmin() {
                         )}
                       </>
                     )}
+                  </div>
+                )}
+
+                {profileTab === 'group' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                    <div style={{ fontSize: '0.84rem', color: 'var(--color-text-muted)' }}>
+                      Approved group bill check-ins recorded for {selectedCustomer.full_name}. Group participation awards qualifying loyalty visits without attributing another payer&apos;s bill total as personal spending.
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.65rem' }}>
+                      <div style={{ padding: '0.65rem', borderRadius: '8px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Approved Group Bills</div>
+                        <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>{summaryData?.approved_group_participations ?? selectedCustomer.group_participations_count ?? 0}</div>
+                      </div>
+                      <div style={{ padding: '0.65rem', borderRadius: '8px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Distinct Group Days</div>
+                        <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>{summaryData?.distinct_group_participation_days ?? 0}</div>
+                      </div>
+                      <div style={{ padding: '0.65rem', borderRadius: '8px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>Last Group Check-In</div>
+                        <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{formatDate(summaryData?.most_recent_group_participation_at)}</div>
+                      </div>
+                    </div>
+                    {loadingActivity ? (
+                      <div style={{ padding: '1rem', textAlign: 'center' }}>Loading group participation...</div>
+                    ) : (() => {
+                      const grpRows = activityRows.filter((d) => d.activity_type === 'GROUP_PARTICIPATION');
+                      if (grpRows.length === 0) {
+                        return (
+                          <EmptyState
+                            title="No group check-ins"
+                            description="This customer has not participated in any group bill check-ins yet."
+                          />
+                        );
+                      }
+                      return (
+                        <TableScrollContainer>
+                          <table className="ui-table">
+                            <thead>
+                              <tr>
+                                <th>Business Date</th>
+                                <th>Type</th>
+                                <th>Participations</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {grpRows.map((day) => (
+                                <tr key={`grp-${day.activity_date}`}>
+                                  <td>{formatDate(day.activity_date)}</td>
+                                  <td><Badge variant="info">Bill QR Group Check-In</Badge></td>
+                                  <td>{day.group_participation_count || 1}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </TableScrollContainer>
+                      );
+                    })()}
                   </div>
                 )}
 

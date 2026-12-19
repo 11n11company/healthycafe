@@ -1132,6 +1132,7 @@ export const api = {
   // Customer CRM Foundation (Feature 01 & Feature 03)
   customers: {
     list: (params = {}) => request(`/customers?${qs(params)}`),
+    reconciliationAudit: () => request('/customers/reconciliation-audit'),
     lookup: (phone) => request(`/customers/lookup?phone=${encodeURIComponent(phone || '')}`),
     getById: (id) => request(`/customers/${encodeURIComponent(id)}`),
     getWhatsAppConnectLink: (id, sourceContext = 'ADMIN_CRM') =>

@@ -2765,5 +2765,20 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(custAdmin.includes('hasLoadedCustomersRef') && custAdmin.includes('customersReqSeqRef'));
       assert.ok(custAdmin.includes('fetchCustomersRef.current?.({ silent: true })'));
     });
+
+    it('CustomerAdmin CRM redesign includes KPI summary cards, sorting/reward filters, friendly source labels, dynamic loyalty card, 7 profile tabs, and live profile SSE sync', () => {
+      const custAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/CustomerAdmin.jsx'), 'utf8');
+      const custService = fs.readFileSync(path.join(__dirname, '../../backend/src/services/customer.service.js'), 'utf8');
+      const billingService = fs.readFileSync(path.join(__dirname, '../../backend/src/services/billing.service.js'), 'utf8');
+
+      assert.ok(custAdmin.includes('Total Customers') && custAdmin.includes('Active Customers') && custAdmin.includes('Available Rewards') && custAdmin.includes('Near Next Reward') && custAdmin.includes('Attributed Spending'));
+      assert.ok(custAdmin.includes('Bill QR Registration') && custAdmin.includes('formatRegistrationSource'));
+      assert.ok(custAdmin.includes('rewardFilter') && custAdmin.includes('sortBy'));
+      assert.ok(custAdmin.includes('published_loyalty_program') && custAdmin.includes('formatLoyaltyRewardDescription'));
+      assert.ok(custAdmin.includes('Visit History') && custAdmin.includes('Group Participation') && custAdmin.includes('Points Ledger') && custAdmin.includes('Reward Wallet'));
+      assert.ok(custAdmin.includes('refreshOpenProfileRef') && custAdmin.includes('CUSTOMER_ACTIVITY_UPDATED') === false);
+      assert.ok(custService.includes('auditCustomerLoyaltyReconciliation') && custService.includes('directorySummary'));
+      assert.ok(billingService.includes("publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_ACTIVITY_UPDATED'"));
+    });
   });
 });

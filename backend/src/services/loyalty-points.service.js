@@ -804,6 +804,7 @@ async function adjustCustomerPointsManually(
 
     await client.query('COMMIT');
     publishStaffDomainEvent(companyId, 'loyalty', 'LOYALTY_UPDATED', { customerId: validCustomerId });
+    publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_ACTIVITY_UPDATED', { customerId: validCustomerId });
     publishCustomerPortalEvent(companyId, validCustomerId, { type: 'LOYALTY_UPDATED' });
     return {
       transaction_id: entry.transactionId,

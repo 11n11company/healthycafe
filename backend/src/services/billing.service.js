@@ -60,6 +60,7 @@ function publishBillingPostCommitEvents(companyId, { invoiceId = null, customerI
   }
   if (customerId) {
     publishStaffDomainEvent(companyId, 'loyalty', 'LOYALTY_UPDATED', { customerId, invoiceId });
+    publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_ACTIVITY_UPDATED', { customerId, invoiceId });
     publishCustomerPortalEvent(companyId, customerId, { type: 'LOYALTY_UPDATED' });
   }
 }

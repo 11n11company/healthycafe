@@ -2039,6 +2039,7 @@ async function approveGroupCheckinClaim(companyId, userId, claimId, dbPool = poo
     await client.query('COMMIT');
     publishStaffDomainEvent(companyId, 'loyalty', 'GROUP_CHECKIN_UPDATED', { customerId: outcome?.customer_id || null, invoiceId: claim?.invoice_id || null });
     if (outcome?.customer_id) {
+      publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_ACTIVITY_UPDATED', { customerId: outcome.customer_id, invoiceId: claim?.invoice_id || null });
       publishCustomerPortalEvent(companyId, outcome.customer_id, { type: 'LOYALTY_UPDATED' });
     }
     return outcome;

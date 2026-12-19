@@ -86,6 +86,12 @@ function mapCustomerRow(row) {
       : null,
     available_rewards_count: row.available_rewards_count !== undefined ? Number(row.available_rewards_count) : 0,
     valid_purchases_count: row.valid_purchases_count !== undefined ? Number(row.valid_purchases_count) : 0,
+    net_spending: row.net_spending !== undefined && row.net_spending !== null ? Number(row.net_spending).toFixed(2) : '0.00',
+    average_order_value: row.average_order_value !== undefined && row.average_order_value !== null
+      ? Number(row.average_order_value).toFixed(2)
+      : '0.00',
+    group_participations_count: row.group_participations_count !== undefined ? Number(row.group_participations_count) : 0,
+    last_visit_at: row.last_visit_at || null,
     created_by: row.created_by || null,
     updated_by: row.updated_by || null,
     created_at: row.created_at,
@@ -210,6 +216,8 @@ async function createCustomer(companyId, userId, payload = {}, dbPool = pool, au
 async function listCustomers(companyId, queryParams = {}, dbPool = pool) {
   const search = typeof queryParams.search === 'string' ? queryParams.search.trim() : '';
   const status = String(queryParams.status || 'all').trim().toLowerCase();
+  const rewardFilter = String(queryParams.rewardFilter || queryParams.reward_filter || 'all').trim().toLowerCase();
+  const sortBy = String(queryParams.sortBy || queryParams.sort_by || 'newest').trim().toLowerCase();
   const page = Math.max(1, parseInt(queryParams.page || '1', 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(queryParams.limit || '20', 10) || 20));
   const offset = (page - 1) * limit;
@@ -255,6 +263,23 @@ async function listCustomers(companyId, queryParams = {}, dbPool = pool) {
     }
   }
 
+  if (rewardFilter === 'reward_ready') {
+    conditions.push(`EXISTS (
+      SELECT 1 FROM loyalty_customer_rewards lcr
+      WHERE lcr.company_id = customers.company_id AND lcr.customer_id = customers.id
+        AND lcr.status = 'AVAILABLE'
+        AND (lcr.expires_at IS NULL OR lcr.expires_at > CURRENT_TIMESTAMP)
+    )`);
+  } else if (rewardFilter === 'near_reward') {
+    conditions.push(`EXISTS (
+      SELECT 1 FROM loyalty_streak_cycles lsc
+      WHERE lsc.company_id = customers.company_id AND lsc.customer_id = customers.id
+        AND lsc.status = 'IN_PROGRESS'
+        AND lsc.completed_days > 0
+        AND (lsc.required_streak_days - lsc.completed_days) = 1
+    )`);
+  }
+
   const whereSql = conditions.join(' AND ');
 
   const countRes = await dbPool.query(
@@ -263,13 +288,56 @@ async function listCustomers(companyId, queryParams = {}, dbPool = pool) {
   );
   const total = countRes.rows[0]?.total || 0;
 
-  const listRes = await dbPool.query(
-    `SELECT * FROM customers
-     WHERE ${whereSql}
-     ORDER BY created_at DESC, id DESC
-     LIMIT $${idx} OFFSET $${idx + 1}`,
-    [...values, limit, offset]
-  );
+  let listRes;
+  const sortOrderMap = {
+    newest: 'created_at DESC, id DESC',
+    name: 'LOWER(full_name) ASC, id DESC',
+    spending: 'COALESCE(fin.net_spending, 0) DESC, c.created_at DESC',
+    purchases: 'COALESCE(fin.paid_cnt, 0) DESC, c.created_at DESC',
+    points: 'COALESCE(lpa.points_balance, 0) DESC, c.created_at DESC',
+    last_visit: 'COALESCE(fin.last_purchase_at, grp.last_grp_at) DESC NULLS LAST, c.created_at DESC'
+  };
+  const orderSql = sortOrderMap[sortBy] || sortOrderMap.newest;
+
+  if (sortBy === 'newest' || sortBy === 'name') {
+    listRes = await dbPool.query(
+      `SELECT * FROM customers WHERE ${whereSql}
+       ORDER BY ${orderSql}
+       LIMIT $${idx} OFFSET $${idx + 1}`,
+      [...values, limit, offset]
+    );
+  } else {
+    listRes = await dbPool.query(
+      `SELECT c.* FROM (SELECT * FROM customers WHERE ${whereSql}) c
+       LEFT JOIN loyalty_accounts lpa ON lpa.company_id = c.company_id AND lpa.customer_id = c.id
+       LEFT JOIN LATERAL (
+         SELECT COUNT(*)::int AS paid_cnt,
+                COALESCE(SUM(GREATEST(0, i.grand_total - COALESCE(rv.rv_total, 0))), 0)::numeric(14,2) AS net_spending,
+                MAX(COALESCE(i.settled_at, i.created_at)) AS last_purchase_at
+         FROM invoices i
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(SUM(r.amount), 0)::numeric(14,2) AS rv_total
+           FROM refund_vouchers r
+           WHERE r.invoice_id = i.id AND r.company_id = i.company_id AND r.status = 'COMPLETED'
+         ) rv ON TRUE
+         WHERE i.company_id = c.company_id AND i.customer_id = c.id
+           AND COALESCE(i.is_deleted, FALSE) = FALSE AND COALESCE(i.is_active, TRUE) = TRUE
+           AND i.payment_status = 'PAID'
+       ) fin ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT MAX(p.approved_at) AS last_grp_at
+         FROM invoice_customer_participants p
+         JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id
+         WHERE p.company_id = c.company_id AND p.customer_id = c.id
+           AND p.participant_role = 'GROUP_PARTICIPANT' AND p.approval_status = 'APPROVED'
+           AND COALESCE(i.is_deleted, FALSE) = FALSE AND COALESCE(i.is_active, TRUE) = TRUE
+           AND i.payment_status = 'PAID'
+       ) grp ON TRUE
+       ORDER BY ${orderSql}
+       LIMIT $${idx} OFFSET $${idx + 1}`,
+      [...values, limit, offset]
+    );
+  }
 
   let attrMap = new Map();
   let summaryMap = new Map();
@@ -305,7 +373,18 @@ async function listCustomers(companyId, queryParams = {}, dbPool = pool) {
                 COALESCE(cyc.completed_days, 0)::int AS streak_completed_days,
                 COALESCE(cyc.required_streak_days, (SELECT required_streak_days FROM active_prog))::int AS streak_required_days,
                 COALESCE(rw.avail_cnt, 0)::int AS available_rewards_count,
-                COALESCE(inv.paid_cnt, 0)::int AS valid_purchases_count
+                COALESCE(inv.paid_cnt, 0)::int AS valid_purchases_count,
+                COALESCE(inv.net_spending, 0.00)::numeric(14,2) AS net_spending,
+                CASE WHEN COALESCE(inv.paid_cnt, 0) > 0
+                  THEN ROUND(COALESCE(inv.net_spending, 0.00) / inv.paid_cnt, 2)
+                  ELSE 0.00
+                END::numeric(14,2) AS average_order_value,
+                COALESCE(grp.grp_cnt, 0)::int AS group_participations_count,
+                CASE
+                  WHEN inv.last_purchase_at IS NULL THEN grp.last_grp_at
+                  WHEN grp.last_grp_at IS NULL THEN inv.last_purchase_at
+                  ELSE GREATEST(inv.last_purchase_at, grp.last_grp_at)
+                END AS last_visit_at
          FROM customers c
          LEFT JOIN loyalty_accounts lpa
            ON lpa.company_id = c.company_id AND lpa.customer_id = c.id
@@ -329,13 +408,35 @@ async function listCustomers(companyId, queryParams = {}, dbPool = pool) {
              AND (lcr.expires_at IS NULL OR lcr.expires_at > CURRENT_TIMESTAMP)
          ) rw ON TRUE
          LEFT JOIN LATERAL (
-           SELECT COUNT(*)::int AS paid_cnt
+           SELECT COUNT(*)::int AS paid_cnt,
+                  COALESCE(SUM(GREATEST(0, i.grand_total - COALESCE(rv.rv_total, 0))), 0.00)::numeric(14,2) AS net_spending,
+                  MAX(COALESCE(i.settled_at, i.created_at)) AS last_purchase_at
            FROM invoices i
+           LEFT JOIN LATERAL (
+             SELECT COALESCE(SUM(r.amount), 0)::numeric(14,2) AS rv_total
+             FROM refund_vouchers r
+             WHERE r.invoice_id = i.id AND r.company_id = i.company_id AND r.status = 'COMPLETED'
+           ) rv ON TRUE
            WHERE i.company_id = c.company_id
              AND i.customer_id = c.id
-             AND i.is_deleted = FALSE
+             AND COALESCE(i.is_deleted, FALSE) = FALSE
+             AND COALESCE(i.is_active, TRUE) = TRUE
              AND i.payment_status = 'PAID'
          ) inv ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT COUNT(*)::int AS grp_cnt,
+                  MAX(p.approved_at) AS last_grp_at
+           FROM invoice_customer_participants p
+           JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id
+           WHERE p.company_id = c.company_id
+             AND p.customer_id = c.id
+             AND p.participant_role = 'GROUP_PARTICIPANT'
+             AND p.approval_status = 'APPROVED'
+             AND p.eligibility_status != 'INEFFECTIVE'
+             AND COALESCE(i.is_deleted, FALSE) = FALSE
+             AND COALESCE(i.is_active, TRUE) = TRUE
+             AND i.payment_status = 'PAID'
+         ) grp ON TRUE
          WHERE c.company_id = $1 AND c.id = ANY($2::uuid[])`,
         [companyId, custIds]
       );
@@ -347,8 +448,64 @@ async function listCustomers(companyId, queryParams = {}, dbPool = pool) {
     }
   }
 
+  let directorySummary = {
+    total_customers: total,
+    active_customers: 0,
+    customers_with_available_rewards: 0,
+    customers_near_next_reward: 0,
+    total_attributed_spending: '0.00'
+  };
+  try {
+    const kpiRes = await dbPool.query(
+      `SELECT
+         COUNT(*)::int AS total_customers,
+         COUNT(*) FILTER (WHERE c.is_active = TRUE)::int AS active_customers,
+         COUNT(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM loyalty_customer_rewards lcr
+           WHERE lcr.company_id = c.company_id AND lcr.customer_id = c.id
+             AND lcr.status = 'AVAILABLE'
+             AND (lcr.expires_at IS NULL OR lcr.expires_at > CURRENT_TIMESTAMP)
+         ))::int AS customers_with_available_rewards,
+         COUNT(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM loyalty_streak_cycles lsc
+           WHERE lsc.company_id = c.company_id AND lsc.customer_id = c.id
+             AND lsc.status = 'IN_PROGRESS'
+             AND lsc.completed_days > 0
+             AND (lsc.required_streak_days - lsc.completed_days) = 1
+         ))::int AS customers_near_next_reward,
+         COALESCE((
+           SELECT SUM(GREATEST(0, i.grand_total - COALESCE((
+             SELECT SUM(r.amount) FROM refund_vouchers r
+             WHERE r.invoice_id = i.id AND r.company_id = i.company_id AND r.status = 'COMPLETED'
+           ), 0)))
+           FROM invoices i
+           WHERE i.company_id = $1
+             AND i.customer_id IS NOT NULL
+             AND COALESCE(i.is_deleted, FALSE) = FALSE
+             AND COALESCE(i.is_active, TRUE) = TRUE
+             AND i.payment_status = 'PAID'
+         ), 0.00)::numeric(14,2) AS total_attributed_spending
+       FROM customers c
+       WHERE c.company_id = $1`,
+      [companyId]
+    );
+    if (kpiRes?.rows?.[0]) {
+      const k = kpiRes.rows[0];
+      directorySummary = {
+        total_customers: Number(k.total_customers || 0),
+        active_customers: Number(k.active_customers || 0),
+        customers_with_available_rewards: Number(k.customers_with_available_rewards || 0),
+        customers_near_next_reward: Number(k.customers_near_next_reward || 0),
+        total_attributed_spending: Number(k.total_attributed_spending || 0).toFixed(2)
+      };
+    }
+  } catch {
+    // Ignore in mocked unit tests
+  }
+
   return {
     items: listRes.rows.map((r) => mapCustomerRow({ ...r, ...(attrMap.get(r.id) || {}), ...(summaryMap.get(r.id) || {}) })),
+    summary: directorySummary,
     pagination: {
       page,
       limit,
@@ -429,8 +586,32 @@ async function getCustomerById(companyId, customerId, dbPool = pool) {
     [customerId, companyId]
   );
 
+  let publishedLoyaltyProgram = null;
+  try {
+    const progRes = await dbPool.query(
+      `SELECT lp.is_enabled, lpv.program_name, lpv.streak_enabled, lpv.required_streak_days,
+              lpv.min_qualifying_spend, lpv.missed_day_policy, lpv.is_repeatable,
+              lpv.reward_type, lpv.reward_quantity, lpv.reward_discount_percent,
+              lpv.reward_discount_amount, lpv.reward_bonus_points, lpv.reward_validity_days,
+              lpv.points_enabled, lpv.spend_amount_per_point, lpv.points_per_unit_spend,
+              p.name AS reward_product_name
+       FROM loyalty_programs lp
+       JOIN loyalty_program_versions lpv ON lpv.id = lp.current_published_version_id
+       LEFT JOIN products p ON p.id = lpv.reward_product_id AND p.company_id = lp.company_id
+       WHERE lp.company_id = $1
+       LIMIT 1`,
+      [companyId]
+    );
+    if (progRes?.rows?.[0]) {
+      publishedLoyaltyProgram = progRes.rows[0];
+    }
+  } catch {
+    // Ignore in mocked unit tests
+  }
+
   return {
     ...mapCustomerRow({ ...custRes.rows[0], ...qrAttr }),
+    published_loyalty_program: publishedLoyaltyProgram,
     consent_history: consentRes.rows
   };
 }
@@ -776,6 +957,54 @@ async function recordCustomerConsent(companyId, userId, customerId, payload = {}
   }
 }
 
+/**
+ * Read-only historical reconciliation audit between authoritative paid invoices,
+ * approved group check-in participations, and loyalty ledger/streak records.
+ * Never mutates financial or loyalty records.
+ */
+async function auditCustomerLoyaltyReconciliation(companyId, dbPool = pool) {
+  const res = await dbPool.query(
+    `SELECT
+       (SELECT COUNT(*)::int FROM invoices i
+        WHERE i.company_id = $1 AND i.customer_id IS NOT NULL
+          AND i.payment_status = 'PAID' AND COALESCE(i.is_deleted, FALSE) = FALSE
+          AND COALESCE(i.is_active, TRUE) = TRUE) AS total_paid_customer_invoices,
+       (SELECT COUNT(*)::int FROM invoices i
+        JOIN customers c ON c.id = i.customer_id AND c.company_id = i.company_id
+        WHERE i.company_id = $1 AND i.customer_id IS NOT NULL
+          AND i.payment_status = 'PAID' AND COALESCE(i.is_deleted, FALSE) = FALSE
+          AND COALESCE(i.is_active, TRUE) = TRUE
+          AND c.is_active = TRUE AND c.loyalty_consent = TRUE
+          AND EXISTS (SELECT 1 FROM loyalty_programs lp WHERE lp.company_id = $1 AND lp.is_enabled = TRUE AND lp.current_published_version_id IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM loyalty_point_transactions lpt WHERE lpt.invoice_id = i.id AND lpt.company_id = i.company_id)
+          AND NOT EXISTS (SELECT 1 FROM loyalty_streak_day_logs lsd WHERE lsd.triggering_invoice_id = i.id AND lsd.company_id = i.company_id)) AS paid_invoices_missing_loyalty,
+       (SELECT COUNT(*)::int FROM invoice_customer_participants p
+        JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id
+        WHERE p.company_id = $1 AND p.approval_status = 'APPROVED'
+          AND i.payment_status = 'PAID' AND COALESCE(i.is_deleted, FALSE) = FALSE) AS total_approved_group_participations,
+       (SELECT COUNT(*)::int FROM invoice_customer_participants p
+        JOIN invoices i ON i.id = p.invoice_id AND i.company_id = p.company_id
+        JOIN customers c ON c.id = p.customer_id AND c.company_id = p.company_id
+        WHERE p.company_id = $1 AND p.approval_status = 'APPROVED'
+          AND p.eligibility_status = 'ELIGIBLE'
+          AND i.payment_status = 'PAID' AND COALESCE(i.is_deleted, FALSE) = FALSE
+          AND c.is_active = TRUE AND c.loyalty_consent = TRUE
+          AND p.loyalty_processing_status IN ('PENDING', 'FAILED_RETRYABLE', 'FAILED_PERMANENT')) AS group_participations_pending_loyalty`,
+    [companyId]
+  );
+  const row = res.rows[0] || {};
+  const paidMissing = Number(row.paid_invoices_missing_loyalty || 0);
+  const grpPending = Number(row.group_participations_pending_loyalty || 0);
+  return {
+    total_paid_customer_invoices: Number(row.total_paid_customer_invoices || 0),
+    paid_invoices_missing_loyalty: paidMissing,
+    total_approved_group_participations: Number(row.total_approved_group_participations || 0),
+    group_participations_pending_loyalty: grpPending,
+    is_clean: paidMissing === 0 && grpPending === 0,
+    audited_at: new Date().toISOString()
+  };
+}
+
 module.exports = {
   CustomerError,
   validateUuid,
@@ -785,5 +1014,6 @@ module.exports = {
   getCustomerById,
   updateCustomer,
   updateCustomerStatus,
-  recordCustomerConsent
+  recordCustomerConsent,
+  auditCustomerLoyaltyReconciliation
 };

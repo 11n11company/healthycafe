@@ -1164,6 +1164,7 @@ async function checkoutTableSession(companyId, sessionId, cashierId, { tenders, 
     publishPublicMenuEvent(companyId, { type: 'STOCK_UPDATED' });
     if (resolvedCustomerId) {
       publishStaffDomainEvent(companyId, 'loyalty', 'LOYALTY_UPDATED', { customerId: resolvedCustomerId, invoiceId: settledInvoice.id });
+      publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_ACTIVITY_UPDATED', { customerId: resolvedCustomerId, invoiceId: settledInvoice.id });
       publishCustomerPortalEvent(companyId, resolvedCustomerId, { type: 'LOYALTY_UPDATED' });
     }
 
