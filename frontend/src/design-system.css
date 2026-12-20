@@ -1277,6 +1277,15 @@ html.app-pseudo-fullscreen .waiter-app-shell {
   min-width: 0;
 }
 
+.ui-page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .ui-page-heading-group {
   display: flex;
   flex-direction: column;
