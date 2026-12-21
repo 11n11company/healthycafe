@@ -537,7 +537,7 @@ export function LoyaltyAdmin() {
                   max={60}
                   className="form-control"
                   value={form.requiredStreakDays}
-                  onChange={(e) => updateField('requiredStreakDays', Number(e.target.value))}
+                  onChange={(e) => updateField('requiredStreakDays', e.target.value)}
                   disabled={!canConfigure}
                 />
               </div>
@@ -567,7 +567,7 @@ export function LoyaltyAdmin() {
                   max={20}
                   className="form-control"
                   value={form.rewardQuantity}
-                  onChange={(e) => updateField('rewardQuantity', Number(e.target.value))}
+                  onChange={(e) => updateField('rewardQuantity', e.target.value)}
                   disabled={!canConfigure}
                 />
               </div>
@@ -593,7 +593,7 @@ export function LoyaltyAdmin() {
                   max={365}
                   className="form-control"
                   value={form.rewardValidityDays}
-                  onChange={(e) => updateField('rewardValidityDays', Number(e.target.value))}
+                  onChange={(e) => updateField('rewardValidityDays', e.target.value)}
                   disabled={!canConfigure}
                 />
               </div>
@@ -765,7 +765,7 @@ export function LoyaltyAdmin() {
                     min={1}
                     className="form-control"
                     value={form.pointsEarnedPerUnit}
-                    onChange={(e) => updateField('pointsEarnedPerUnit', Number(e.target.value))}
+                    onChange={(e) => updateField('pointsEarnedPerUnit', e.target.value)}
                     disabled={!canConfigure}
                   />
                 </div>
