@@ -999,9 +999,10 @@ input[type="radio"] { accent-color: var(--color-primary); width: 18px; height: 1
 /* Hero banner — admin dashboard light cream header */
 .saas-hero {
   position: relative;
+  overflow: hidden;
   min-height: 98px;
   padding: 16px var(--page-padding);
-  background: radial-gradient(ellipse at 92% 15%, rgba(169, 198, 174, 0.28) 0%, transparent 55%), var(--hero-gradient);
+  background: var(--hero-gradient);
   border-bottom: 1px solid var(--color-border);
   color: var(--color-heading);
   display: grid;
@@ -1010,6 +1011,17 @@ input[type="radio"] { accent-color: var(--color-primary); width: 18px; height: 1
   gap: 16px;
   flex-shrink: 0;
 }
+.saas-hero::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 460px;
+  height: 100%;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 460 110' preserveAspectRatio='none'%3E%3Cpath d='M120,110 C220,75 300,15 460,0 L460,110 Z' fill='%23DCE9DE' opacity='0.55'/%3E%3Cpath d='M210,110 C300,85 370,38 460,24 L460,110 Z' fill='%23CEDFD1' opacity='0.45'/%3E%3C/svg%3E") no-repeat right center / cover;
+}
+.saas-hero > * { position: relative; z-index: 1; }
 .saas-hero__center { text-align: left; min-width: 0; }
 .saas-hero__greeting { font-family: var(--font-body); font-size: var(--fs-sm); font-weight: 500; color: var(--color-text-muted); }
 .saas-hero__name {
@@ -1049,7 +1061,7 @@ input[type="radio"] { accent-color: var(--color-primary); width: 18px; height: 1
   .saas-hero__center { text-align: left; }
 }
 
-/* Executive Dashboard KPI cards (1st card featured dark forest green, tinted icon pills & corner accents) */
+/* Executive Dashboard KPI cards (1st card featured dark forest green, tinted icon pills & corner waves) */
 .saas-dashboard-view .saas-page-title {
   display: block;
   font-size: 1.35rem;
@@ -1064,12 +1076,13 @@ input[type="radio"] { accent-color: var(--color-primary); width: 18px; height: 1
   flex-direction: column;
   gap: 8px;
 }
-.saas-dashboard-view .saas-kpi-card .kpi-head {
+.saas-dashboard-view .saas-kpi-card > * { position: relative; z-index: 1; }
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card .kpi-head {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.saas-dashboard-view .saas-kpi-card .kpi-icon {
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card .kpi-icon {
   width: 34px;
   height: 34px;
   border-radius: 10px;
@@ -1080,52 +1093,95 @@ input[type="radio"] { accent-color: var(--color-primary); width: 18px; height: 1
   color: #2C4C3F;
   flex-shrink: 0;
 }
-.saas-dashboard-view .saas-kpi-card:first-child {
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:first-child {
   background: linear-gradient(135deg, #2C4C3F 0%, #1F392E 100%);
   border-color: #2C4C3F;
   color: #FFFFFF;
 }
-.saas-dashboard-view .saas-kpi-card:first-child .saas-kpi-label {
-  color: rgba(255, 255, 255, 0.85);
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:first-child::after {
+  content: '';
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  width: 48px;
+  height: 44px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 44'%3E%3Crect x='2' y='26' width='10' height='18' rx='4' fill='rgba(255,255,255,0.16)'/%3E%3Crect x='19' y='15' width='10' height='29' rx='4' fill='rgba(255,255,255,0.16)'/%3E%3Crect x='36' y='2' width='10' height='42' rx='4' fill='rgba(255,255,255,0.16)'/%3E%3C/svg%3E") no-repeat center / contain;
 }
-.saas-dashboard-view .saas-kpi-card:first-child .saas-kpi-value,
-.saas-dashboard-view .saas-kpi-card:first-child .kpi-currency {
-  color: #FFFFFF;
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:first-child .saas-kpi-label {
+  color: rgba(255, 255, 255, 0.88);
 }
-.saas-dashboard-view .saas-kpi-card:first-child .saas-kpi-sub {
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:first-child .saas-kpi-value,
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:first-child .kpi-currency {
+  color: #FFFFFF !important;
+}
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:first-child .saas-kpi-sub {
   color: rgba(255, 255, 255, 0.78);
 }
-.saas-dashboard-view .saas-kpi-card:first-child .kpi-icon {
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:first-child .kpi-icon {
   background: rgba(255, 255, 255, 0.14);
   color: #FFFFFF;
 }
-.saas-dashboard-view .saas-kpi-card:nth-child(2) {
-  background: radial-gradient(circle at 96% 96%, rgba(220, 235, 224, 0.75) 0%, transparent 45%), #FFFFFF;
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:nth-child(2)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 110px;
+  height: 75px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 110 75'%3E%3Cpath d='M0,75 C40,70 55,20 110,10 L110,75 Z' fill='%23DCECE0' opacity='0.7'/%3E%3C/svg%3E") no-repeat right bottom / cover;
 }
-.saas-dashboard-view .saas-kpi-card:nth-child(2) .kpi-icon {
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:nth-child(2) .kpi-icon {
   background: #E8F2EB;
   color: #2C4C3F;
 }
-.saas-dashboard-view .saas-kpi-card:nth-child(3) {
-  background: radial-gradient(circle at 96% 96%, rgba(246, 232, 214, 0.75) 0%, transparent 45%), #FFFFFF;
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:nth-child(3)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 110px;
+  height: 75px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 110 75'%3E%3Cpath d='M0,75 C40,70 55,20 110,10 L110,75 Z' fill='%23F5E6D3' opacity='0.75'/%3E%3C/svg%3E") no-repeat right bottom / cover;
 }
-.saas-dashboard-view .saas-kpi-card:nth-child(3) .kpi-icon {
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:nth-child(3) .kpi-icon {
   background: #F7EBDC;
   color: #8C5A2B;
 }
-.saas-dashboard-view .saas-kpi-card:nth-child(4) {
-  background: radial-gradient(circle at 96% 96%, rgba(235, 230, 245, 0.8) 0%, transparent 45%), #FFFFFF;
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:nth-child(4)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 110px;
+  height: 75px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 110 75'%3E%3Cpath d='M0,75 C40,70 55,20 110,10 L110,75 Z' fill='%23EAE4F4' opacity='0.75'/%3E%3C/svg%3E") no-repeat right bottom / cover;
 }
-.saas-dashboard-view .saas-kpi-card:nth-child(4) .kpi-icon {
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:nth-child(4) .kpi-icon {
   background: #EEEAF6;
   color: #544675;
 }
-.saas-dashboard-view .saas-kpi-card:nth-child(5) {
-  background: radial-gradient(circle at 96% 96%, rgba(245, 228, 228, 0.75) 0%, transparent 45%), #FFFFFF;
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:nth-child(5)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 135px;
+  height: 85px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 135 85'%3E%3Cpath d='M0,85 C48,76 68,22 135,10 L135,85 Z' fill='%23F4E2E2' opacity='0.8'/%3E%3C/svg%3E") no-repeat right bottom / cover;
 }
-.saas-dashboard-view .saas-kpi-card:nth-child(5) .kpi-icon {
+.saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:nth-child(5) .kpi-icon {
   background: #F5E6E6;
   color: #7D3B3B;
+}
+@media (min-width: 1101px) {
+  .saas-dashboard-view .saas-kpi-grid > .saas-kpi-card:nth-child(5) {
+    grid-column: span 2;
+  }
 }
 
 /* Top bars (POS / waiter): nav pills with icons */
