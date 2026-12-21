@@ -424,17 +424,22 @@ export function buildReportPdfDocument({
   if (reportType === 'summary' || reportType === 'consolidated') {
     const d = dashboardData || {};
     const summary = d.summary || {};
+    const exp = d.expenses || {};
     const totalBills = Number(summary.totalInvoices || 0);
     const itemsSold = Number(summary.itemsSold || 0);
     const totalSales = summary.netSales || '0.00';
     const avgBillValue = summary.averageInvoiceValue || '0.00';
+    const totalExpensesStr = exp.totalAmount || '0.00';
+    const netAfterExpStr = (Number(totalSales || 0) - Number(totalExpensesStr || 0)).toFixed(2);
 
     drawSectionHeading('Business Overview');
     drawKpiGrid([
       { label: 'Total Sales', value: formatINR(totalSales), featured: true },
       { label: 'Total Bills', value: formatInt(totalBills) },
       { label: 'Items Sold', value: formatInt(itemsSold) },
-      { label: 'Average Bill Value', value: formatINR(avgBillValue) }
+      { label: 'Average Bill Value', value: formatINR(avgBillValue) },
+      { label: 'Total Expenses', value: formatINR(totalExpensesStr) },
+      { label: 'Net After Expenses', value: formatINR(netAfterExpStr) }
     ]);
 
     if (totalBills === 0) {
@@ -633,6 +638,7 @@ export function buildReportPdfDocument({
     let totalTaxablePaise = toPaiseNum(s.taxableAmount);
     let totalTaxPaise = toPaiseNum(s.totalTax);
     let totalNetPaise = toPaiseNum(s.netSales);
+    let totalExpPaise = toPaiseNum(s.totalExpenses);
 
     if (!seriesSummary && rows.length > 0) {
       totalBills = rows.reduce((a, r) => a + Number(r.invoiceCount || 0), 0);
@@ -640,16 +646,20 @@ export function buildReportPdfDocument({
       totalTaxablePaise = rows.reduce((a, r) => a + toPaiseNum(r.taxableAmount), 0);
       totalTaxPaise = rows.reduce((a, r) => a + toPaiseNum(r.totalTax), 0);
       totalNetPaise = rows.reduce((a, r) => a + toPaiseNum(r.netSales), 0);
+      totalExpPaise = rows.reduce((a, r) => a + toPaiseNum(r.totalExpenses), 0);
     }
 
     const avgStr = s.averageInvoiceValue || (totalBills > 0 ? paiseToStr(Math.round(totalNetPaise / totalBills)) : '0.00');
+    const netAfterExpStr = paiseToStr(totalNetPaise - totalExpPaise);
 
     drawSectionHeading('Business Overview');
     drawKpiGrid([
       { label: 'Total Sales', value: formatINR(paiseToStr(totalNetPaise)), featured: true },
       { label: 'Total Bills', value: formatInt(totalBills) },
       { label: 'Items Sold', value: formatInt(totalItems) },
-      { label: 'Average Bill Value', value: formatINR(avgStr) }
+      { label: 'Average Bill Value', value: formatINR(avgStr) },
+      { label: 'Total Expenses', value: formatINR(paiseToStr(totalExpPaise)) },
+      { label: 'Net After Expenses', value: formatINR(netAfterExpStr) }
     ]);
 
     const periodColTitle =
@@ -662,12 +672,13 @@ export function buildReportPdfDocument({
     } else {
       drawTable({
         columns: [
-          { header: periodColTitle, key: 'periodLabel', width: 44, align: 'left' },
-          { header: 'Bills', key: 'bills', width: 22, align: 'right' },
-          { header: 'Items Sold', key: 'items', width: 26, align: 'right' },
-          { header: 'Taxable', key: 'taxable', width: 30, align: 'right' },
-          { header: 'Total GST', key: 'tax', width: 28, align: 'right' },
-          { header: 'Total Sales', key: 'sales', width: 32, align: 'right' }
+          { header: periodColTitle, key: 'periodLabel', width: 36, align: 'left' },
+          { header: 'Bills', key: 'bills', width: 18, align: 'right' },
+          { header: 'Items', key: 'items', width: 22, align: 'right' },
+          { header: 'Taxable', key: 'taxable', width: 26, align: 'right' },
+          { header: 'Total GST', key: 'tax', width: 24, align: 'right' },
+          { header: 'Total Sales', key: 'sales', width: 28, align: 'right' },
+          { header: 'Expenses', key: 'expenses', width: 28, align: 'right' }
         ],
         rows: rows.map((r) => ({
           periodLabel: formatDisplayDate(r.date || r.weekStart || r.month || r.label),
@@ -675,7 +686,8 @@ export function buildReportPdfDocument({
           items: formatInt(r.itemsSold || 0),
           taxable: formatINR(r.taxableAmount || '0.00'),
           tax: formatINR(r.totalTax || '0.00'),
-          sales: formatINR(r.netSales || '0.00')
+          sales: formatINR(r.netSales || '0.00'),
+          expenses: formatINR(r.totalExpenses || '0.00')
         })),
         totalRow: {
           periodLabel: 'Total',
@@ -683,7 +695,8 @@ export function buildReportPdfDocument({
           items: formatInt(totalItems),
           taxable: formatINR(paiseToStr(totalTaxablePaise)),
           tax: formatINR(paiseToStr(totalTaxPaise)),
-          sales: formatINR(paiseToStr(totalNetPaise))
+          sales: formatINR(paiseToStr(totalNetPaise)),
+          expenses: formatINR(paiseToStr(totalExpPaise))
         }
       });
     }

@@ -379,13 +379,88 @@ async function getDashboardSummary(companyId, options = {}) {
     }
   }
 
-  // Fetch sales for Selected Preset, Today, Yesterday, Same Day Last Week, and MTD
-  const [summarySales, todaySales, yesterdaySales, sdlwSales, mtdSales] = await Promise.all([
+  // Helper to convert ISO range boundaries into inclusive IST YYYY-MM-DD bounds for DATE columns
+  function rangeToISTDateBounds(start, end) {
+    const startParts = getISTDateParts(new Date(Date.parse(start)));
+    const endParts = getISTDateParts(new Date(Date.parse(end) - 1));
+    const pad = (n) => String(n).padStart(2, '0');
+    return {
+      startDate: `${startParts.year}-${pad(startParts.month)}-${pad(startParts.day)}`,
+      endDate: `${endParts.year}-${pad(endParts.month)}-${pad(endParts.day)}`
+    };
+  }
+
+  async function fetchExpenseAggregates(start, end) {
+    const { startDate: expStart, endDate: expEnd } = rangeToISTDateBounds(start, end);
+    const empty = {
+      totalAmount: '0.00',
+      count: 0,
+      cashAmount: '0.00',
+      digitalAmount: '0.00',
+      byCategory: []
+    };
+    try {
+      const expParams = brandId
+        ? [companyId, expStart, expEnd, brandId]
+        : [companyId, expStart, expEnd];
+      const brandClause = brandId ? 'AND e.brand_id = $4' : '';
+      const sumRes = await pool.query(
+        `SELECT
+           COUNT(e.id)::int AS expense_count,
+           COALESCE(SUM(e.amount), 0.00)::numeric(14,2) AS total_amount,
+           COALESCE(SUM(CASE WHEN e.payment_mode = 'CASH' THEN e.amount ELSE 0 END), 0.00)::numeric(14,2) AS cash_amount,
+           COALESCE(SUM(CASE WHEN e.payment_mode <> 'CASH' THEN e.amount ELSE 0 END), 0.00)::numeric(14,2) AS digital_amount
+         FROM expenses e
+         WHERE e.company_id = $1
+           AND e.expense_date >= $2::date
+           AND e.expense_date <= $3::date
+           ${brandClause}`,
+        expParams
+      );
+      const catRes = await pool.query(
+        `SELECT
+           ec.id AS category_id,
+           ec.name AS category_name,
+           COUNT(e.id)::int AS count,
+           COALESCE(SUM(e.amount), 0.00)::numeric(14,2) AS total_amount
+         FROM expenses e
+         JOIN expense_categories ec ON ec.id = e.category_id
+         WHERE e.company_id = $1
+           AND e.expense_date >= $2::date
+           AND e.expense_date <= $3::date
+           ${brandClause}
+         GROUP BY ec.id, ec.name
+         ORDER BY total_amount DESC`,
+        expParams
+      );
+      const row = sumRes.rows[0] || {};
+      return {
+        totalAmount: Number(row.total_amount || 0).toFixed(2),
+        count: Number(row.expense_count || 0),
+        cashAmount: Number(row.cash_amount || 0).toFixed(2),
+        digitalAmount: Number(row.digital_amount || 0).toFixed(2),
+        byCategory: catRes.rows.map((c) => ({
+          categoryId: c.category_id,
+          categoryName: c.category_name,
+          count: Number(c.count || 0),
+          totalAmount: Number(c.total_amount || 0).toFixed(2)
+        }))
+      };
+    } catch (err) {
+      if (err.code === '42P01') return empty;
+      throw err;
+    }
+  }
+
+  // Fetch sales & expenses for Selected Preset, Today, Yesterday, Same Day Last Week, and MTD
+  const [summarySales, todaySales, yesterdaySales, sdlwSales, mtdSales, selectedExpenses, todayExpenses] = await Promise.all([
     fetchSalesAggregates(selectedRange.start, selectedRange.end),
     fetchSalesAggregates(todayRange.start, todayRange.end),
     fetchSalesAggregates(yesterdayRange.start, yesterdayRange.end),
     fetchSalesAggregates(sdlwStart, sdlwEnd),
-    fetchSalesAggregates(monthRange.start, monthRange.end)
+    fetchSalesAggregates(monthRange.start, monthRange.end),
+    fetchExpenseAggregates(selectedRange.start, selectedRange.end),
+    fetchExpenseAggregates(todayRange.start, todayRange.end)
   ]);
 
   // Payment Breakdown for Today
@@ -834,6 +909,8 @@ async function getDashboardSummary(companyId, options = {}) {
       wastedQuantity: Number(wastageRow.total_wasted_qty).toFixed(4),
       lossAmount: Number(wastageRow.total_wastage_loss).toFixed(2)
     },
+    expenses: selectedExpenses,
+    todayExpenses,
     recentInvoices,
     meta: {
       disclaimer: STATUTORY_DISCLAIMER
@@ -949,9 +1026,45 @@ async function getDailySalesReport(companyId, options = {}) {
     });
   }
 
+  // Query expenses grouped by day
+  const startIst = getISTDateParts(new Date(Date.parse(range.start)));
+  const endIst = getISTDateParts(new Date(Date.parse(range.end) - 1));
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const expStartStr = `${startIst.year}-${pad2(startIst.month)}-${pad2(startIst.day)}`;
+  const expEndStr = `${endIst.year}-${pad2(endIst.month)}-${pad2(endIst.day)}`;
+  const expenseMap = new Map();
+  let expenseRows = [];
+  try {
+    const expParams = brandId ? [companyId, expStartStr, expEndStr, brandId] : [companyId, expStartStr, expEndStr];
+    const expRes = await pool.query(
+      `SELECT
+         TO_CHAR(expense_date, 'YYYY-MM-DD') AS report_date,
+         COUNT(*)::int AS expense_count,
+         COALESCE(SUM(amount), 0.00)::numeric(14,2) AS expense_amount
+       FROM expenses
+       WHERE company_id = $1
+         AND expense_date >= $2::date
+         AND expense_date <= $3::date
+         ${brandId ? 'AND brand_id = $4' : ''}
+       GROUP BY report_date
+       ORDER BY report_date ASC`,
+      expParams
+    );
+    expenseRows = expRes.rows;
+    for (const r of expRes.rows) {
+      expenseMap.set(r.report_date, {
+        count: parseInt(r.expense_count, 10) || 0,
+        amount: Number(r.expense_amount) || 0
+      });
+    }
+  } catch (err) {
+    if (err.code !== '42P01') throw err;
+  }
+
   const dateSet = new Set([
     ...res.rows.map(r => r.report_date),
-    ...refundRes.rows.map(r => r.report_date)
+    ...refundRes.rows.map(r => r.report_date),
+    ...expenseRows.map(r => r.report_date)
   ]);
   const sortedDates = Array.from(dateSet).sort();
   const invoiceMap = new Map();
@@ -966,10 +1079,12 @@ async function getDailySalesReport(companyId, options = {}) {
   let totalRefunds = 0;
   let totalNet = 0;
   let totalInvoices = 0;
+  let totalExpenses = 0;
 
   const days = sortedDates.map(reportDate => {
     const inv = invoiceMap.get(reportDate) || {};
     const ref = refundMap.get(reportDate) || { count: 0, amount: 0 };
+    const exp = expenseMap.get(reportDate) || { count: 0, amount: 0 };
 
     const invCount = inv.invoice_count ? parseInt(inv.invoice_count, 10) : 0;
     const invGross = Number(inv.gross_sales || 0);
@@ -984,6 +1099,7 @@ async function getDailySalesReport(companyId, options = {}) {
     const invGrandTotal = Number(inv.net_sales || 0);
     const dayRefund = ref.amount;
     const dayNet = invGrandTotal - dayRefund;
+    const dayExpense = exp.amount;
 
     totalGross += invGross;
     totalDiscounts += disc;
@@ -992,6 +1108,7 @@ async function getDailySalesReport(companyId, options = {}) {
     totalRefunds += dayRefund;
     totalNet += dayNet;
     totalInvoices += invCount;
+    totalExpenses += dayExpense;
 
     return {
       date: reportDate,
@@ -1007,6 +1124,8 @@ async function getDailySalesReport(companyId, options = {}) {
       rounding: rounding.toFixed(2),
       refunds: dayRefund.toFixed(2),
       totalRefunds: dayRefund.toFixed(2),
+      totalExpenses: dayExpense.toFixed(2),
+      expenseCount: exp.count,
       netSales: dayNet.toFixed(2),
       averageInvoiceValue: invCount > 0 ? (dayNet / invCount).toFixed(2) : '0.00'
     };
@@ -1022,6 +1141,7 @@ async function getDailySalesReport(companyId, options = {}) {
       totalTax: totalTax.toFixed(2),
       refunds: totalRefunds.toFixed(2),
       totalRefunds: totalRefunds.toFixed(2),
+      totalExpenses: totalExpenses.toFixed(2),
       netSales: totalNet.toFixed(2),
       averageInvoiceValue: totalInvoices > 0 ? (totalNet / totalInvoices).toFixed(2) : '0.00'
     },
@@ -1077,17 +1197,79 @@ async function getWeeklySalesReport(companyId, options = {}) {
   const params = brandId ? [companyId, range.start, range.end, brandId] : [companyId, range.start, range.end];
   const res = await pool.query(query, params);
 
-  const weeks = res.rows.map(r => ({
-    weekStart: r.week_start,
-    invoiceCount: r.invoice_count,
-    grossSales: Number(r.gross_sales).toFixed(2),
-    taxableAmount: Number(r.taxable_amount).toFixed(2),
-    totalTax: Number(r.total_tax).toFixed(2),
-    netSales: Number(r.net_sales).toFixed(2),
-    averageInvoiceValue: r.invoice_count > 0 ? (Number(r.net_sales) / r.invoice_count).toFixed(2) : '0.00'
-  }));
+  const startIst = getISTDateParts(new Date(Date.parse(range.start)));
+  const endIst = getISTDateParts(new Date(Date.parse(range.end) - 1));
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const expStartStr = `${startIst.year}-${pad2(startIst.month)}-${pad2(startIst.day)}`;
+  const expEndStr = `${endIst.year}-${pad2(endIst.month)}-${pad2(endIst.day)}`;
+  const expMap = new Map();
+  try {
+    const expParams = brandId ? [companyId, expStartStr, expEndStr, brandId] : [companyId, expStartStr, expEndStr];
+    const expRes = await pool.query(
+      `SELECT
+         TO_CHAR(DATE_TRUNC('week', expense_date::timestamp), 'YYYY-MM-DD') AS period_key,
+         COALESCE(SUM(amount), 0.00)::numeric(14,2) AS expense_amount
+       FROM expenses
+       WHERE company_id = $1
+         AND expense_date >= $2::date
+         AND expense_date <= $3::date
+         ${brandId ? 'AND brand_id = $4' : ''}
+       GROUP BY period_key
+       ORDER BY period_key ASC`,
+      expParams
+    );
+    for (const r of expRes.rows) expMap.set(r.period_key, Number(r.expense_amount) || 0);
+  } catch (err) {
+    if (err.code !== '42P01') throw err;
+  }
 
-  return { period: range, weeks, meta: { disclaimer: STATUTORY_DISCLAIMER } };
+  const salesMap = new Map(res.rows.map(r => [r.week_start, r]));
+  const allWeekKeys = Array.from(new Set([...salesMap.keys(), ...expMap.keys()])).sort();
+  let totalInvoices = 0;
+  let totalTaxable = 0;
+  let totalTax = 0;
+  let totalNet = 0;
+  let totalExpenses = 0;
+
+  const weeks = allWeekKeys.map(weekKey => {
+    const r = salesMap.get(weekKey) || {};
+    const invCount = Number(r.invoice_count || 0);
+    const net = Number(r.net_sales || 0);
+    const taxable = Number(r.taxable_amount || 0);
+    const tax = Number(r.total_tax || 0);
+    const expAmt = expMap.get(weekKey) || 0;
+
+    totalInvoices += invCount;
+    totalTaxable += taxable;
+    totalTax += tax;
+    totalNet += net;
+    totalExpenses += expAmt;
+
+    return {
+      weekStart: weekKey,
+      invoiceCount: invCount,
+      grossSales: Number(r.gross_sales || 0).toFixed(2),
+      taxableAmount: taxable.toFixed(2),
+      totalTax: tax.toFixed(2),
+      netSales: net.toFixed(2),
+      totalExpenses: expAmt.toFixed(2),
+      averageInvoiceValue: invCount > 0 ? (net / invCount).toFixed(2) : '0.00'
+    };
+  });
+
+  return {
+    period: range,
+    summary: {
+      totalInvoices,
+      taxableAmount: totalTaxable.toFixed(2),
+      totalTax: totalTax.toFixed(2),
+      netSales: totalNet.toFixed(2),
+      totalExpenses: totalExpenses.toFixed(2),
+      averageInvoiceValue: totalInvoices > 0 ? (totalNet / totalInvoices).toFixed(2) : '0.00'
+    },
+    weeks,
+    meta: { disclaimer: STATUTORY_DISCLAIMER }
+  };
 }
 
 /**
@@ -1139,18 +1321,80 @@ async function getMonthlySalesReport(companyId, options = {}) {
   const params = brandId ? [companyId, range.start, range.end, brandId] : [companyId, range.start, range.end];
   const res = await pool.query(query, params);
 
-  const months = res.rows.map(r => ({
-    month: r.month,
-    invoiceCount: r.invoice_count,
-    grossSales: Number(r.gross_sales).toFixed(2),
-    discounts: Number(r.discounts).toFixed(2),
-    taxableAmount: Number(r.taxable_amount).toFixed(2),
-    totalTax: Number(r.total_tax).toFixed(2),
-    netSales: Number(r.net_sales).toFixed(2),
-    averageInvoiceValue: r.invoice_count > 0 ? (Number(r.net_sales) / r.invoice_count).toFixed(2) : '0.00'
-  }));
+  const startIst = getISTDateParts(new Date(Date.parse(range.start)));
+  const endIst = getISTDateParts(new Date(Date.parse(range.end) - 1));
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const expStartStr = `${startIst.year}-${pad2(startIst.month)}-${pad2(startIst.day)}`;
+  const expEndStr = `${endIst.year}-${pad2(endIst.month)}-${pad2(endIst.day)}`;
+  const expMap = new Map();
+  try {
+    const expParams = brandId ? [companyId, expStartStr, expEndStr, brandId] : [companyId, expStartStr, expEndStr];
+    const expRes = await pool.query(
+      `SELECT
+         TO_CHAR(expense_date, 'YYYY-MM') AS period_key,
+         COALESCE(SUM(amount), 0.00)::numeric(14,2) AS expense_amount
+       FROM expenses
+       WHERE company_id = $1
+         AND expense_date >= $2::date
+         AND expense_date <= $3::date
+         ${brandId ? 'AND brand_id = $4' : ''}
+       GROUP BY period_key
+       ORDER BY period_key ASC`,
+      expParams
+    );
+    for (const r of expRes.rows) expMap.set(r.period_key, Number(r.expense_amount) || 0);
+  } catch (err) {
+    if (err.code !== '42P01') throw err;
+  }
 
-  return { period: range, months, meta: { disclaimer: STATUTORY_DISCLAIMER } };
+  const salesMap = new Map(res.rows.map(r => [r.month, r]));
+  const allMonthKeys = Array.from(new Set([...salesMap.keys(), ...expMap.keys()])).sort();
+  let totalInvoices = 0;
+  let totalTaxable = 0;
+  let totalTax = 0;
+  let totalNet = 0;
+  let totalExpenses = 0;
+
+  const months = allMonthKeys.map(monthKey => {
+    const r = salesMap.get(monthKey) || {};
+    const invCount = Number(r.invoice_count || 0);
+    const net = Number(r.net_sales || 0);
+    const taxable = Number(r.taxable_amount || 0);
+    const tax = Number(r.total_tax || 0);
+    const expAmt = expMap.get(monthKey) || 0;
+
+    totalInvoices += invCount;
+    totalTaxable += taxable;
+    totalTax += tax;
+    totalNet += net;
+    totalExpenses += expAmt;
+
+    return {
+      month: monthKey,
+      invoiceCount: invCount,
+      grossSales: Number(r.gross_sales || 0).toFixed(2),
+      discounts: Number(r.discounts || 0).toFixed(2),
+      taxableAmount: taxable.toFixed(2),
+      totalTax: tax.toFixed(2),
+      netSales: net.toFixed(2),
+      totalExpenses: expAmt.toFixed(2),
+      averageInvoiceValue: invCount > 0 ? (net / invCount).toFixed(2) : '0.00'
+    };
+  });
+
+  return {
+    period: range,
+    summary: {
+      totalInvoices,
+      taxableAmount: totalTaxable.toFixed(2),
+      totalTax: totalTax.toFixed(2),
+      netSales: totalNet.toFixed(2),
+      totalExpenses: totalExpenses.toFixed(2),
+      averageInvoiceValue: totalInvoices > 0 ? (totalNet / totalInvoices).toFixed(2) : '0.00'
+    },
+    months,
+    meta: { disclaimer: STATUTORY_DISCLAIMER }
+  };
 }
 
 /**

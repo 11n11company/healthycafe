@@ -1254,6 +1254,22 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
                   </div>
                   <div className="saas-kpi-sub">Per transaction</div>
                 </div>
+
+                <div className="saas-kpi-card">
+                  <div className="kpi-head">
+                    <span className="kpi-icon"><ReceiptText className="ui-icon" aria-hidden="true" /></span>
+                    <div className="saas-kpi-label">Today's Expenses</div>
+                  </div>
+                  <div className="saas-kpi-value">
+                    <span className="kpi-currency">₹</span>{dashboardStats?.todayExpenses?.totalAmount || '0.00'}
+                  </div>
+                  <div className="saas-kpi-sub">
+                    Entries: {dashboardStats?.todayExpenses?.count ?? 0} · Net: ₹{(
+                      Number(dashboardStats?.today?.netSales || 0) -
+                      Number(dashboardStats?.todayExpenses?.totalAmount || 0)
+                    ).toFixed(2)}
+                  </div>
+                </div>
               </div>
 
               {/* Tender Collections & Brand Share */}
