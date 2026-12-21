@@ -67,79 +67,102 @@ function StampCardPreview({ form, products }) {
   return (
     <div
       style={{
-        background: 'linear-gradient(135deg, #2C4C3F 0%, #1D342E 100%)',
-        color: '#FFFFFF',
+        position: 'relative',
+        overflow: 'hidden',
+        background: 'radial-gradient(circle at 98% 100%, rgba(220, 236, 224, 0.7) 0%, transparent 38%), #FFFFFF',
+        border: '1px solid var(--color-border)',
+        borderLeft: '4px solid var(--color-primary)',
         borderRadius: '14px',
-        padding: '1.25rem',
-        boxShadow: '0 4px 16px rgba(29, 52, 46, 0.2)'
+        padding: '0.85rem 1.15rem',
+        boxShadow: 'var(--shadow-card)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '1rem',
+        flexWrap: 'wrap'
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.9rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-          <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(255,255,255,0.16)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Coffee size={18} color="#DCE9E0" />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#DCE9E0', fontWeight: 700 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+        <div
+          style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '10px',
+            background: 'var(--color-primary-tint)',
+            color: 'var(--color-primary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0
+          }}
+        >
+          <Coffee size={18} />
+        </div>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--color-primary)', fontWeight: 700 }}>
               Stamp Card Preview
-            </div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 700 }}>
-              {visits} {visits === 1 ? 'visit' : 'visits'} → {rewardSummary}
-            </div>
+            </span>
+            <span style={{ fontSize: '0.7rem', padding: '2px 8px', borderRadius: '999px', fontWeight: 600, background: form.streakEnabled ? 'var(--color-primary-soft)' : 'var(--color-surface-muted)', color: 'var(--color-heading)' }}>
+              {form.streakEnabled ? 'Active in Draft' : 'Paused in Draft'}
+            </span>
+          </div>
+          <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--color-heading)', marginTop: '2px' }}>
+            {visits} {visits === 1 ? 'visit' : 'visits'} → {rewardSummary}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', fontSize: '0.74rem', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+            <span>{minSpend > 0 ? `Min. ₹${minSpend.toFixed(0)}` : 'Any amount'}</span>
+            <span>·</span>
+            <span>{form.missedDayPolicy === 'NEVER_RESET' ? 'Non-consecutive' : 'Consecutive'}</span>
+            <span>·</span>
+            <span>{form.isRepeatable ? 'Repeatable' : 'One-time'}</span>
+            <span>·</span>
+            <span>{validity}d validity</span>
           </div>
         </div>
-        <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 600, background: 'rgba(255,255,255,0.16)', color: '#EBF3ED' }}>
-          {form.streakEnabled ? 'Active in Draft' : 'Paused in Draft'}
-        </span>
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem', margin: '0.9rem 0' }}>
-        {Array.from({ length: visits }).map((_, idx) => (
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+        {Array.from({ length: Math.min(visits, 8) }).map((_, idx) => (
           <div
             key={idx}
             title={`Qualifying Visit ${idx + 1}`}
             style={{
-              width: '38px',
-              height: '38px',
+              width: '28px',
+              height: '28px',
               borderRadius: '999px',
-              background: 'rgba(255,255,255,0.14)',
-              border: '1px solid rgba(220, 233, 224, 0.5)',
+              background: 'var(--color-primary-tint)',
+              border: '1px solid var(--color-border-strong)',
+              color: 'var(--color-primary)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center'
             }}
           >
-            <Coffee size={16} color="#EBF3ED" />
+            <Coffee size={13} />
           </div>
         ))}
-        <span style={{ color: '#DCE9E0', fontWeight: 700 }}>→</span>
+        {visits > 8 && (
+          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-text-muted)' }}>+{visits - 8}</span>
+        )}
+        <span style={{ color: 'var(--color-primary)', fontWeight: 700, fontSize: '0.85rem', margin: '0 2px' }}>→</span>
         <div
           style={{
-            padding: '0 12px',
-            height: '38px',
+            padding: '0 10px',
+            height: '28px',
             borderRadius: '999px',
-            background: '#FBBF24',
-            color: '#1D342E',
-            fontWeight: 800,
-            fontSize: '0.78rem',
+            background: 'var(--color-primary)',
+            color: '#FFFFFF',
+            fontWeight: 700,
+            fontSize: '0.74rem',
             display: 'flex',
             alignItems: 'center',
-            gap: '6px'
+            gap: '5px'
           }}
         >
-          <Gift size={15} />
+          <Gift size={13} />
           <span>Free Reward</span>
         </div>
-      </div>
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', fontSize: '0.75rem', color: '#DCE9E0', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: '0.75rem' }}>
-        <span>{minSpend > 0 ? `Min. ₹${minSpend.toFixed(0)} per visit` : 'Any purchase amount'}</span>
-        <span>•</span>
-        <span>{form.missedDayPolicy === 'NEVER_RESET' ? 'Non-consecutive visits' : 'Consecutive days'}</span>
-        <span>•</span>
-        <span>{form.isRepeatable ? 'Repeatable' : 'One-time'}</span>
-        <span>•</span>
-        <span>Valid {validity} days</span>
       </div>
     </div>
   );
