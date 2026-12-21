@@ -1193,14 +1193,37 @@ input[type="radio"] { accent-color: var(--color-primary); width: 18px; height: 1
 .cart-breakdown-row.grand-total .amount { font-family: var(--font-body); font-size: 1.75rem; font-weight: 700; color: var(--color-heading); }
 .btn-checkout, .btn-hold, .btn-collect-payment, .btn-send-kot, .btn-request-bill { min-height: 52px; }
 
-/* Login: centred white card */
+/* Login: centred white card with top-right sage wave */
 .cafe-login-form-container {
+  position: relative;
+  overflow: hidden;
   background: var(--color-surface);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-  padding: 32px;
+  border: 1px solid var(--color-border);
+  border-radius: 20px;
+  box-shadow: 0 12px 36px rgba(17, 29, 24, 0.08);
+  padding: 36px 32px 32px;
+  max-width: 410px;
 }
-.cafe-login-heading { font-size: 1.5rem; font-weight: 700; }
+.cafe-login-form-container::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 210px;
+  height: 115px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 210 115'%3E%3Cpath d='M0,0 C45,55 110,95 210,105 L210,0 Z' fill='%23C7DEC9' opacity='0.65'/%3E%3Cpath d='M75,0 C115,48 155,75 210,82 L210,0 Z' fill='%2399C19E' opacity='0.55'/%3E%3C/svg%3E") no-repeat right top / cover;
+}
+.cafe-login-form-container > * { position: relative; z-index: 1; }
+.cafe-brand-logo { align-items: flex-start; margin-bottom: 24px; }
+.cafe-login-heading { font-size: 1.55rem; font-weight: 800; margin: 0 0 4px; color: #111D18; }
+.cafe-login-subtitle { margin: 0 0 22px; font-size: 0.9rem; color: #5A6B62; font-weight: 400; }
+.cafe-input-wrapper { border-radius: 10px; border-color: #DCE2DD; }
+.cafe-checkbox-input { accent-color: #125C32; }
+.cafe-forgot-link { color: #125C32; }
+.cafe-forgot-link:hover { color: #0E4A28; }
+.cafe-btn-signin { background-color: #125C32; border-radius: 10px; height: 48px; }
+.cafe-btn-signin:hover:not(:disabled) { background-color: #0E4A28; }
 
 /* Skeleton loading blocks */
 .ui-skeleton {
