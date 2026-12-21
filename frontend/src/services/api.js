@@ -1500,5 +1500,39 @@ export const api = {
       }),
     cancelOutbox: (messageId) =>
       request(`/whatsapp-automation/outbox/${encodeURIComponent(messageId)}/cancel`, { method: 'POST', body: {} })
+  },
+  expenses: {
+    listCategories: (params = {}) => {
+      const qs = new URLSearchParams();
+      if (params.includeInactive) qs.set('includeInactive', 'true');
+      const qStr = qs.toString();
+      return request(`/expenses/categories${qStr ? `?${qStr}` : ''}`);
+    },
+    createCategory: (payload) =>
+      request('/expenses/categories', { method: 'POST', body: payload }),
+    updateCategory: (id, payload) =>
+      request(`/expenses/categories/${encodeURIComponent(id)}`, { method: 'PUT', body: payload }),
+    toggleCategoryStatus: (id, isActive) =>
+      request(`/expenses/categories/${encodeURIComponent(id)}/status`, {
+        method: 'PATCH',
+        body: { is_active: Boolean(isActive) }
+      }),
+    list: (params = {}) => {
+      const qs = new URLSearchParams();
+      if (params.startDate) qs.set('startDate', params.startDate);
+      if (params.endDate) qs.set('endDate', params.endDate);
+      if (params.categoryId) qs.set('categoryId', params.categoryId);
+      if (params.brandId) qs.set('brandId', params.brandId);
+      if (params.paymentMode) qs.set('paymentMode', params.paymentMode);
+      if (params.search) qs.set('search', params.search);
+      const qStr = qs.toString();
+      return request(`/expenses${qStr ? `?${qStr}` : ''}`);
+    },
+    create: (payload) =>
+      request('/expenses', { method: 'POST', body: payload }),
+    update: (id, payload) =>
+      request(`/expenses/${encodeURIComponent(id)}`, { method: 'PUT', body: payload }),
+    remove: (id) =>
+      request(`/expenses/${encodeURIComponent(id)}`, { method: 'DELETE' })
   }
 };

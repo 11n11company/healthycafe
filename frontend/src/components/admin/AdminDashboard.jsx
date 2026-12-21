@@ -17,6 +17,7 @@ const LoyaltyAdmin = React.lazy(() => import('./LoyaltyAdmin').then((m) => ({ de
 const DigitalMenuAdmin = React.lazy(() => import('./DigitalMenuAdmin').then((m) => ({ default: m.DigitalMenuAdmin })));
 const CustomerPortalAdmin = React.lazy(() => import('./CustomerPortalAdmin').then((m) => ({ default: m.CustomerPortalAdmin })));
 const WhatsAppAutomationAdmin = React.lazy(() => import('./WhatsAppAutomationAdmin').then((m) => ({ default: m.WhatsAppAutomationAdmin })));
+const ExpensesAdmin = React.lazy(() => import('./ExpensesAdmin').then((m) => ({ default: m.ExpensesAdmin })));
 const InventoryAdmin = React.lazy(() => import('./InventoryAdmin').then((m) => ({ default: m.InventoryAdmin })));
 const PrinterAgentAdmin = React.lazy(() => import('./PrinterAgentAdmin').then((m) => ({ default: m.PrinterAgentAdmin })));
 const ReportsScreen = React.lazy(() => import('../reports/ReportsScreen').then((m) => ({ default: m.ReportsScreen })));
@@ -84,6 +85,7 @@ const PAGE_META = {
   roles: { title: 'Roles & Permissions', desc: 'Role-based access permissions across modules.' },
   payments: { title: 'Payment History', desc: 'Settled payments by mode and cashier.' },
   refunds: { title: 'Refunds', desc: 'Refunded and voided invoices.' },
+  expenses: { title: 'Expenses', desc: 'Record operational expenses and configure custom expense types.' },
   customers: { title: 'Customers', desc: 'Customer CRM profiles, mobile identities, and consents.' },
   loyalty: { title: 'Loyalty & Rewards', desc: 'Configure streak duration, minimum spend, reward product, and points.' },
   digital_menu: { title: 'Digital Menu', desc: 'Configure public QR digital menu visibility, branding, and table QR codes.' },
@@ -865,6 +867,17 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
               <span className="saas-nav-icon"><Undo2 className="ui-icon" aria-hidden="true" /></span>
               <span className="saas-nav-text">Refunds</span>
             </button>
+
+            {hasPermission('expense:read') && (
+              <button
+                type="button"
+                className={`saas-nav-item ${activeTab === 'expenses' ? 'active' : ''}`}
+                onClick={() => handleSelectTab('expenses')}
+              >
+                <span className="saas-nav-icon"><Wallet className="ui-icon" aria-hidden="true" /></span>
+                <span className="saas-nav-text">Expenses</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -2146,6 +2159,7 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
             {activeTab === 'digital_menu' && hasPermission('digital_menu:read') && <DigitalMenuAdmin />}
             {activeTab === 'customer_portal' && hasPermission('customer_portal:read') && <CustomerPortalAdmin />}
             {activeTab === 'whatsapp_automation' && hasPermission('whatsapp:read') && <WhatsAppAutomationAdmin />}
+            {activeTab === 'expenses' && hasPermission('expense:read') && <ExpensesAdmin />}
             {activeTab === 'devices' && <PrinterAgentAdmin />}
             {activeTab === 'reports' && (
               <ReportsScreen
