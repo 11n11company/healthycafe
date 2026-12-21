@@ -44,7 +44,7 @@ export function CustomerPortalAdmin() {
     portal_enabled: false,
     portal_title: 'Loyalty & Rewards',
     welcome_message: 'Check your points, visit progress, and rewards.',
-    accent_color: '#512D38',
+    accent_color: '#2C4C3F',
     show_points: true,
     show_streak: true,
     show_rewards: true,
@@ -342,8 +342,8 @@ export function CustomerPortalAdmin() {
             <div>
               <label className="form-label">Accent Color</label>
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                <input type="color" value={settings.accent_color || '#512D38'} disabled={!canConfigure} onChange={(e) => updateSetting('accent_color', e.target.value)} style={{ width: '44px', height: '38px', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '2px' }} />
-                <input type="text" className="form-control" value={settings.accent_color || '#512D38'} disabled={!canConfigure} onChange={(e) => updateSetting('accent_color', e.target.value)} />
+                <input type="color" value={settings.accent_color || '#2C4C3F'} disabled={!canConfigure} onChange={(e) => updateSetting('accent_color', e.target.value)} style={{ width: '44px', height: '38px', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '2px' }} />
+                <input type="text" className="form-control" value={settings.accent_color || '#2C4C3F'} disabled={!canConfigure} onChange={(e) => updateSetting('accent_color', e.target.value)} />
               </div>
             </div>
 

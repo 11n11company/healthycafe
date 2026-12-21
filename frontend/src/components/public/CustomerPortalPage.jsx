@@ -277,10 +277,10 @@ export function CustomerPortalPage({ publicToken, previewEntry = null }) {
     }
   };
 
-  const accent = entry?.accent_color || dashboard?.portal?.accent_color || '#512D38';
+  const accent = entry?.accent_color || dashboard?.portal?.accent_color || '#2C4C3F';
 
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: '#F7F3F0', fontFamily: 'Inter, system-ui, sans-serif', color: '#2A161C', paddingBottom: '36px' }}>
+    <div style={{ minHeight: '100vh', backgroundColor: '#F7F6F4', fontFamily: 'Inter, system-ui, sans-serif', color: '#111D18', paddingBottom: '36px' }}>
       <div style={{ backgroundColor: accent, color: '#FFFFFF', padding: '18px 16px' }}>
         <div style={{ maxWidth: '640px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
           <div>

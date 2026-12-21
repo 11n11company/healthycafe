@@ -20,43 +20,43 @@
   --fs-xl: 1.6875rem;    /* 27px - page titles */
   --fs-2xl: 2rem;        /* 32px - KPI values */
 
-  /* ---- Colour palette (Burgundy & Warm Ivory — single source of truth) ---- */
-  --color-bg: #F7F3F0;
+  /* ---- Colour palette (Forest Green & Soft Cream — single source of truth) ---- */
+  --color-bg: #F7F6F4;
   --color-surface: #FFFFFF;
-  --color-surface-muted: #FBF8F6;
-  --color-surface-hover: #F2EAE7;
-  --color-border: #E9DFDC;
-  --color-border-strong: #D9C9C4;
+  --color-surface-muted: #F5F4F2;
+  --color-surface-hover: #ECEFE9;
+  --color-border: #E6EAE4;
+  --color-border-strong: #D5DDD4;
 
-  --color-heading: #2A161C;
-  --color-text: #382128;
-  --color-text-muted: #786268;
+  --color-heading: #111D18;
+  --color-text: #22302A;
+  --color-text-muted: #6E7B74;
   --color-on-primary: #FFFFFF;
-  --color-text-secondary: #4D333B;
-  --color-text-subtle: #9A848A;
-  --color-primary-icon: #512D38;
-  --color-icon: #593E46;
+  --color-text-secondary: #37463F;
+  --color-text-subtle: #8B9690;
+  --color-primary-icon: #2C4C3F;
+  --color-icon: #485850;
 
-  /* Hero banner (deep burgundy with subtle depth) */
-  --hero-gradient: linear-gradient(135deg, #3D2029 0%, #512D38 100%);
-  --hero-glass: rgba(255, 255, 255, 0.12);
-  --hero-glass-border: rgba(255, 255, 255, 0.18);
+  /* Hero banner (light cream with subtle sage tint) */
+  --hero-gradient: linear-gradient(135deg, #F7F6F2 0%, #EEF3EC 100%);
+  --hero-glass: #ECEEEB;
+  --hero-glass-border: #E2E6E0;
 
   /* Chart palette */
-  --chart-bar-top: #A65D65;
-  --chart-bar-bottom: #512D38;
+  --chart-bar-top: #4A7A65;
+  --chart-bar-bottom: #2C4C3F;
   --chart-green: #5CCF7E;
   --chart-orange: #F79A3E;
   --chart-blue: #5B9BF5;
-  --chart-grey: #D9C9C4;
-  --shadow-card: 0 1px 2px rgba(42, 22, 28, 0.04), 0 4px 16px rgba(42, 22, 28, 0.04);
-  --shadow-pop: 0 12px 32px rgba(42, 22, 28, 0.14);
+  --chart-grey: #C9D1CD;
+  --shadow-card: 0 1px 3px rgba(17, 29, 24, 0.04), 0 6px 18px rgba(17, 29, 24, 0.04);
+  --shadow-pop: 0 12px 32px rgba(17, 29, 24, 0.12);
 
-  --color-primary: #512D38;
-  --color-primary-hover: #3D2029;
-  --color-primary-soft: #EFE3E1;   /* selected navigation */
-  --color-primary-tint: #F7EFEF;   /* subtle burgundy/rose fills */
-  --color-focus-ring: rgba(81, 45, 56, 0.16);
+  --color-primary: #2C4C3F;
+  --color-primary-hover: #1D342E;
+  --color-primary-soft: #DCE9E0;   /* selected navigation */
+  --color-primary-tint: #EBF3ED;   /* subtle green fills */
+  --color-focus-ring: rgba(44, 76, 63, 0.16);
 
   --color-success: #16A34A;
   --color-success-soft: #E7F6EC;
@@ -67,9 +67,9 @@
   --color-danger-soft: #FDECEC;
   --color-info: #4F8EF7;
   --color-info-soft: #EAF1FE;
-  --color-accent: #A65D65;         /* muted rose secondary brand accent */
-  --color-accent-soft: #F6EAEC;
-  --color-overlay: rgba(42, 22, 28, 0.35);
+  --color-accent: #59746B;         /* sage secondary brand accent */
+  --color-accent-soft: #EEF3F0;
+  --color-overlay: rgba(17, 29, 24, 0.35);
 
   /* ---- Legacy aliases (older names resolve to the system) ---- */
   --bg-app: var(--color-bg);
