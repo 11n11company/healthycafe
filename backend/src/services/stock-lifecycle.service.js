@@ -430,7 +430,7 @@ async function consumeOrderForInvoiceTx(client, { companyId, invoiceId, userId, 
   }
 
   const invRes = await client.query(
-    `SELECT id, invoice_number, order_type, table_session_id,
+    `SELECT id, invoice_number, order_type, table_session_id, payment_status,
             subtotal_gross, total_discount_amount, total_taxable_amount, grand_total
      FROM invoices
      WHERE id = $1 AND company_id = $2`,
@@ -568,7 +568,7 @@ async function consumeOrderForInvoiceTx(client, { companyId, invoiceId, userId, 
       modifierIds: bound?.modifierIds || []
     });
 
-    if (resolved.recipeId && !invItem.recipe_id) {
+    if (resolved.recipeId && !invItem.recipe_id && !['PAID', 'VOIDED', 'REFUNDED'].includes(invoice.payment_status)) {
       await client.query(
         'UPDATE invoice_items SET recipe_id = $1, recipe_version = $2 WHERE id = $3',
         [resolved.recipeId, resolved.recipeVersion, invItem.id]

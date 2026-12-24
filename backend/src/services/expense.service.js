@@ -338,7 +338,7 @@ async function recordExpensePaymentTx(client, {
     `INSERT INTO expense_payments (
        company_id, expense_id, payment_date, amount, payment_method, payment_source,
        shift_id, reference_number, notes, idempotency_key, status, recorded_by
-     ) VALUES ($1, $2, COALESCE($3::date, CURRENT_DATE), $4, $5, $6, $7, $8, $9, $10, 'POSTED', $11)
+     ) VALUES ($1, $2, COALESCE($3::date, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date), $4, $5, $6, $7, $8, $9, $10, 'POSTED', $11)
      RETURNING *`,
     [
       companyId,
@@ -534,7 +534,7 @@ async function createExpense(companyId, userId, roleCode, payload, idempotencyKe
        ) VALUES (
          $1, $2, $3,
          $4, $5, $6, $7, $8,
-         $9, $10, 0.00, COALESCE($11::date, CURRENT_DATE), $12, $13, $14,
+         $9, $10, 0.00, COALESCE($11::date, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date), $12, $13, $14,
          $15, $16,
          $17, 'UNPAID', $18,
          $19, $20

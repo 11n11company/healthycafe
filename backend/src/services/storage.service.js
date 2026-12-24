@@ -239,10 +239,11 @@ async function savePrivateAttachment({
   const safeFile = path.basename(String(fileName));
   if (storageConfig?.driver === 'r2') {
     const client = r2Client || getR2Client(storageConfig.r2);
+    const bucket = storageConfig.r2.privateBucket || storageConfig.r2.mediaBucket;
     const key = `expense-attachments/${safeCompany}/${safeFile}`;
     await client.send(
       new PutObjectCommand({
-        Bucket: storageConfig.r2.mediaBucket,
+        Bucket: bucket,
         Key: key,
         Body: buffer,
         ContentType: contentType,
@@ -275,9 +276,10 @@ async function readPrivateAttachment({
 
   if (storageConfig?.driver === 'r2') {
     const client = r2Client || getR2Client(storageConfig.r2);
+    const bucket = storageConfig.r2.privateBucket || storageConfig.r2.mediaBucket;
     const key = `expense-attachments/${safeCompany}/${safeFile}`;
     try {
-      const obj = await client.send(new GetObjectCommand({ Bucket: storageConfig.r2.mediaBucket, Key: key }));
+      const obj = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
       const chunks = [];
       for await (const chunk of obj.Body) chunks.push(chunk);
       return { buffer: Buffer.concat(chunks), contentType: obj.ContentType || 'application/octet-stream' };

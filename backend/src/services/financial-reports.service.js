@@ -96,6 +96,21 @@ async function getProfitabilityReport(companyId, options = {}) {
     [companyId, range.start, range.end]
   );
 
+  // Refunds without an issued GST credit note must still reduce net sales without double-counting
+  const standaloneRefundQuery = pool.query(
+    `SELECT
+       COUNT(*)::int AS standalone_refund_count,
+       COALESCE(SUM(rv.amount), 0.00)::numeric(14,2) AS standalone_refund_total
+     FROM refund_vouchers rv
+     WHERE rv.company_id = $1 AND rv.status = 'COMPLETED'
+       AND rv.created_at >= $2 AND rv.created_at < $3
+       AND NOT EXISTS (
+         SELECT 1 FROM gst_credit_notes cn
+         WHERE cn.company_id = rv.company_id AND cn.refund_voucher_id = rv.id AND cn.status = 'ISSUED'
+       )`,
+    [companyId, range.start, range.end]
+  );
+
   const locParams = locationId ? [companyId, range.start, range.end, locationId] : [companyId, range.start, range.end];
   const locClause = locationId ? ' AND location_id = $4' : '';
 
@@ -245,6 +260,7 @@ async function getProfitabilityReport(companyId, options = {}) {
   const [
     salesRes,
     cnRes,
+    standaloneRefRes,
     ledgerRes,
     expSumRes,
     [outExpRes, outSupRes, invValRes],
@@ -255,6 +271,7 @@ async function getProfitabilityReport(companyId, options = {}) {
   ] = await Promise.all([
     salesQuery,
     creditNoteQuery,
+    standaloneRefundQuery,
     ledgerQuery,
     expenseSummaryQuery,
     outstandingSummaryQuery,
@@ -266,12 +283,14 @@ async function getProfitabilityReport(companyId, options = {}) {
 
   const s = salesRes.rows[0] || {};
   const cn = cnRes.rows[0] || {};
+  const sr = standaloneRefRes.rows[0] || {};
   const cw = ledgerRes.rows[0] || {};
   const es = expSumRes.rows[0] || {};
 
   const grossSales = round2(s.gross_sales);
   const totalDiscounts = round2(s.total_discounts);
-  const salesReturnsExclTax = round2(cn.cn_taxable);
+  const standaloneRefundTotal = round2(sr.standalone_refund_total);
+  const salesReturnsExclTax = round2(Number(cn.cn_taxable || 0) + standaloneRefundTotal);
   const netRevenueExclTax = round2(Number(s.net_sales_excl_tax || 0) - salesReturnsExclTax);
   const totalGstCollected = round2(Number(s.total_gst || 0) - Number(cn.cn_tax || 0));
   const netSalesInclTax = round2(Number(s.net_sales_incl_tax || 0) - Number(cn.cn_total || 0));
@@ -388,7 +407,7 @@ async function getProfitabilityReport(companyId, options = {}) {
       creditNoteCount: Number(cn.credit_note_count || 0),
       grossSales: toMoney(grossSales),
       totalDiscounts: toMoney(totalDiscounts),
-      salesReturnsAndRefunds: toMoney(cn.cn_total || 0),
+      salesReturnsAndRefunds: toMoney(Number(cn.cn_total || 0) + standaloneRefundTotal),
       salesReturnsExclTax: toMoney(salesReturnsExclTax),
       netRevenueExclTax: toMoney(netRevenueExclTax),
       totalGstCollected: toMoney(totalGstCollected),
@@ -716,7 +735,7 @@ async function getInventoryFinancialReport(companyId, options = {}) {
   const locClause = locationId ? ' AND location_id = $4' : '';
   const params = locationId ? [companyId, range.start, range.end, locationId] : [companyId, range.start, range.end];
 
-  const [movRes, balRes, resvRes] = await Promise.all([
+  const [movRes, histValRes, balRes, resvRes] = await Promise.all([
     pool.query(
       `SELECT
          COALESCE(SUM(CASE WHEN movement_type IN ('OPENING_STOCK', 'PURCHASE_IN') THEN ABS(total_cost) ELSE 0 END), 0.00)::numeric(14,2) AS stock_received_value,
@@ -728,6 +747,14 @@ async function getInventoryFinancialReport(companyId, options = {}) {
          COALESCE(SUM(CASE WHEN movement_type IN ('TRANSFER_IN', 'TRANSFER_OUT') THEN ABS(total_cost) ELSE 0 END), 0.00)::numeric(14,2) AS transfer_volume_value
        FROM stock_movement_ledger
        WHERE company_id = $1 AND created_at >= $2 AND created_at < $3${locClause}`,
+      params
+    ),
+    pool.query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN created_at < $2 THEN (CASE WHEN quantity < 0 THEN -ABS(total_cost) ELSE ABS(total_cost) END) ELSE 0 END), 0.00)::numeric(14,2) AS opening_valuation_at_start,
+         COALESCE(SUM(CASE WHEN created_at < $3 THEN (CASE WHEN quantity < 0 THEN -ABS(total_cost) ELSE ABS(total_cost) END) ELSE 0 END), 0.00)::numeric(14,2) AS closing_valuation_at_end
+       FROM stock_movement_ledger
+       WHERE company_id = $1 AND created_at < $3${locClause}`,
       params
     ),
     pool.query(
@@ -780,9 +807,12 @@ async function getInventoryFinancialReport(companyId, options = {}) {
   });
 
   const m = movRes.rows[0] || {};
+  const hv = histValRes.rows[0] || {};
   return {
     period: range,
     summary: {
+      openingValuationAtStart: toMoney(Math.max(0, Number(hv.opening_valuation_at_start || 0))),
+      closingValuationAtEnd: toMoney(Math.max(0, Number(hv.closing_valuation_at_end || 0))),
       stockReceivedValue: toMoney(m.stock_received_value),
       consumedSalesValue: toMoney(m.consumed_sales_value),
       batchInputValue: toMoney(m.batch_input_value),

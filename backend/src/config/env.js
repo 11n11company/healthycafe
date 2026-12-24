@@ -205,6 +205,7 @@ function validateEnv(customEnv = process.env) {
   const r2AccessKeyId = customEnv.R2_ACCESS_KEY_ID ? String(customEnv.R2_ACCESS_KEY_ID).trim() : null;
   const r2SecretAccessKey = customEnv.R2_SECRET_ACCESS_KEY ? String(customEnv.R2_SECRET_ACCESS_KEY).trim() : null;
   const r2MediaBucket = customEnv.R2_MEDIA_BUCKET ? String(customEnv.R2_MEDIA_BUCKET).trim() : null;
+  const r2PrivateBucket = customEnv.R2_PRIVATE_BUCKET ? String(customEnv.R2_PRIVATE_BUCKET).trim() : null;
   const r2MediaPublicUrl = customEnv.R2_MEDIA_PUBLIC_URL
     ? String(customEnv.R2_MEDIA_PUBLIC_URL).trim().replace(/\/+$/, '')
     : null;
@@ -261,6 +262,7 @@ function validateEnv(customEnv = process.env) {
         accessKeyId: r2AccessKeyId,
         secretAccessKey: r2SecretAccessKey,
         mediaBucket: r2MediaBucket,
+        privateBucket: r2PrivateBucket || r2MediaBucket,
         mediaPublicUrl: r2MediaPublicUrl
       }
     },
