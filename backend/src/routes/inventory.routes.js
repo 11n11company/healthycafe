@@ -6,6 +6,7 @@
 
 const express = require('express');
 const inventoryService = require('../services/inventory.service');
+const { publishStaffDomainEvent } = require('../services/realtime-events.service');
 const { authenticate } = require('../middleware/authenticate');
 const { requirePermission } = require('../middleware/authorize');
 
@@ -23,7 +24,7 @@ function createInventoryRouter() {
       const timestamp = new Date().toISOString();
       const requestId = req.id || null;
       try {
-        const uoms = await inventoryService.listUnitsOfMeasurement(req.tenant.companyId);
+        const uoms = await inventoryService.listUnitsOfMeasurement(req.tenant.companyId, req.query || {});
         return res.status(200).json({ success: true, data: uoms, meta: { timestamp, requestId } });
       } catch (err) {
         next(err);
@@ -40,11 +41,69 @@ function createInventoryRouter() {
       const requestId = req.id || null;
       try {
         const uom = await inventoryService.createUnitOfMeasurement(req.tenant.companyId, req.body);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { unitId: uom.id });
         return res.status(201).json({ success: true, data: uom, meta: { timestamp, requestId } });
       } catch (err) {
         if (err.statusCode) {
           return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
         }
+        next(err);
+      }
+    }
+  );
+
+  router.patch(
+    '/uom/:id',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const uom = await inventoryService.updateUnitOfMeasurement(req.tenant.companyId, req.params.id, req.body);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { unitId: uom.id });
+        return res.status(200).json({ success: true, data: uom, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.delete(
+    '/uom/:id',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const result = await inventoryService.deleteUnitOfMeasurement(req.tenant.companyId, req.params.id);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { unitId: req.params.id });
+        return res.status(200).json({ success: true, data: result, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/uom/seed-starter',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const uoms = await inventoryService.seedStarterUnitsOfMeasurement(req.tenant.companyId);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { seeded: 'uom' });
+        return res.status(200).json({ success: true, data: uoms, meta: { timestamp, requestId } });
+      } catch (err) {
         next(err);
       }
     }
@@ -61,7 +120,7 @@ function createInventoryRouter() {
       const timestamp = new Date().toISOString();
       const requestId = req.id || null;
       try {
-        const cats = await inventoryService.listInventoryCategories(req.tenant.companyId);
+        const cats = await inventoryService.listInventoryCategories(req.tenant.companyId, req.query || {});
         return res.status(200).json({ success: true, data: cats, meta: { timestamp, requestId } });
       } catch (err) {
         next(err);
@@ -78,7 +137,206 @@ function createInventoryRouter() {
       const requestId = req.id || null;
       try {
         const cat = await inventoryService.createInventoryCategory(req.tenant.companyId, req.body);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { categoryId: cat.id });
         return res.status(201).json({ success: true, data: cat, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.patch(
+    '/categories/:id',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const cat = await inventoryService.updateInventoryCategory(req.tenant.companyId, req.params.id, req.body);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { categoryId: cat.id });
+        return res.status(200).json({ success: true, data: cat, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.delete(
+    '/categories/:id',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const result = await inventoryService.deleteInventoryCategory(req.tenant.companyId, req.params.id);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { categoryId: req.params.id });
+        return res.status(200).json({ success: true, data: result, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/categories/seed-starter',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const cats = await inventoryService.seedStarterIngredientCategories(req.tenant.companyId);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { seeded: 'categories' });
+        return res.status(200).json({ success: true, data: cats, meta: { timestamp, requestId } });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // --------------------------------------------------------------------------
+  // Setup Wizard Status & Activation
+  // --------------------------------------------------------------------------
+  router.get(
+    '/setup-status',
+    authenticate,
+    requirePermission('inventory:read'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const status = await inventoryService.getInventorySetupStatus(req.tenant.companyId);
+        return res.status(200).json({ success: true, data: status, meta: { timestamp, requestId } });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/setup-activate',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const enabled = req.body?.enabled !== false;
+        const result = await inventoryService.activateInventoryTracking(req.tenant.companyId, req.user.id, enabled);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { trackingEnabled: enabled });
+        return res.status(200).json({ success: true, data: result, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  // --------------------------------------------------------------------------
+  // Ingredient-Specific Packaging & Kitchen Conversions
+  // --------------------------------------------------------------------------
+  router.get(
+    '/items/:id/conversions',
+    authenticate,
+    requirePermission('inventory:read'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const rows = await inventoryService.listIngredientConversions(req.tenant.companyId, req.params.id);
+        return res.status(200).json({ success: true, data: rows, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/items/:id/conversions',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const conv = await inventoryService.createIngredientConversion(req.tenant.companyId, req.user.id, req.params.id, req.body);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { itemId: req.params.id });
+        return res.status(201).json({ success: true, data: conv, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/items/:id/conversions/preview',
+    authenticate,
+    requirePermission('inventory:read'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const preview = await inventoryService.previewIngredientConversion(req.tenant.companyId, req.params.id, req.body);
+        return res.status(200).json({ success: true, data: preview, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.patch(
+    '/conversions/:conversionId',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const conv = await inventoryService.updateIngredientConversion(req.tenant.companyId, req.user.id, req.params.conversionId, req.body);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { conversionId: req.params.conversionId });
+        return res.status(200).json({ success: true, data: conv, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.delete(
+    '/conversions/:conversionId',
+    authenticate,
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const result = await inventoryService.deleteIngredientConversion(req.tenant.companyId, req.user.id, req.params.conversionId);
+        publishStaffDomainEvent(req.tenant.companyId, 'inventory', 'INVENTORY_UPDATED', { conversionId: req.params.conversionId });
+        return res.status(200).json({ success: true, data: result, meta: { timestamp, requestId } });
       } catch (err) {
         if (err.statusCode) {
           return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });

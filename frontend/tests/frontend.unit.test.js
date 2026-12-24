@@ -2780,5 +2780,17 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(custService.includes('auditCustomerLoyaltyReconciliation') && custService.includes('directorySummary'));
       assert.ok(billingService.includes("publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_ACTIVITY_UPDATED'"));
     });
+
+    it('Phase 1 Inventory Setup Wizard, Categories, Measurement Units, and Nested Conversions are wired', () => {
+      const setupAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/InventorySetupAndMasters.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(setupAdmin.includes('Inventory Setup Wizard') && setupAdmin.includes('Activate Inventory Tracking'));
+      assert.ok(setupAdmin.includes('Import Starter Categories') && setupAdmin.includes('Import Starter Units'));
+      assert.ok(setupAdmin.includes('Unit Conversions') && setupAdmin.includes('subscribeStaffRealtime'));
+      assert.ok(dashCode.includes('INVENTORY') && dashCode.includes('inv_setup') && dashCode.includes('inv_categories') && dashCode.includes('inv_units') && dashCode.includes('inv_items'));
+      assert.ok(apiCode.includes('getSetupStatus') && apiCode.includes('seedStarterUoms') && apiCode.includes('createConversion'));
+    });
   });
 });

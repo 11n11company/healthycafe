@@ -966,19 +966,55 @@ export const api = {
           name: data.name,
           description: data.description || null,
           uomId: data.uomId || data.uom_id,
+          purchaseUomId: data.purchaseUomId || data.purchase_uom_id || null,
+          recipeUomId: data.recipeUomId || data.recipe_uom_id || null,
+          defaultLocationId: data.defaultLocationId || data.default_location_id || null,
           itemType: data.itemType || data.item_type || 'RAW_MATERIAL',
           categoryId: data.categoryId || data.category_id || null,
           brandId: data.brandId || data.brand_id || null,
           currentCost: data.currentCost !== undefined ? data.currentCost : (data.cost_price || '0.00'),
           minimumStock: data.minimumStock !== undefined ? data.minimumStock : (data.minimum_stock_level || '0'),
-          reorderLevel: data.reorderLevel !== undefined ? data.reorderLevel : (data.reorder_level || '0')
+          reorderLevel: data.reorderLevel !== undefined ? data.reorderLevel : (data.reorder_level || '0'),
+          reorderQuantity: data.reorderQuantity !== undefined ? data.reorderQuantity : (data.reorder_quantity || '0'),
+          trackExpiry: Boolean(data.trackExpiry ?? data.track_expiry),
+          allowNegativeStock: Boolean(data.allowNegativeStock ?? data.allow_negative_stock)
         }
       }),
     updateItem: (id, data) => request(`/inventory/items/${id}`, { method: 'PATCH', body: data }),
     toggleItemActive: (id, isActive) =>
       request(`/inventory/items/${id}/active`, { method: 'PATCH', body: { isActive } }),
     listLocations: () => request('/inventory/locations'),
-    listUoms: () => request('/inventory/uom'),
+    createLocation: (data) => request('/inventory/locations', { method: 'POST', body: data }),
+    listUoms: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/uom${s ? `?${s}` : ''}`);
+    },
+    createUom: (data) => request('/inventory/uom', { method: 'POST', body: data }),
+    updateUom: (id, data) => request(`/inventory/uom/${id}`, { method: 'PATCH', body: data }),
+    deleteUom: (id) => request(`/inventory/uom/${id}`, { method: 'DELETE' }),
+    seedStarterUoms: () => request('/inventory/uom/seed-starter', { method: 'POST' }),
+    listCategories: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/categories${s ? `?${s}` : ''}`);
+    },
+    createCategory: (data) => request('/inventory/categories', { method: 'POST', body: data }),
+    updateCategory: (id, data) => request(`/inventory/categories/${id}`, { method: 'PATCH', body: data }),
+    deleteCategory: (id) => request(`/inventory/categories/${id}`, { method: 'DELETE' }),
+    seedStarterCategories: () => request('/inventory/categories/seed-starter', { method: 'POST' }),
+    getSetupStatus: () => request('/inventory/setup-status'),
+    activateTracking: (enabled = true) =>
+      request('/inventory/setup-activate', { method: 'POST', body: { enabled } }),
+    listConversions: (itemId) => request(`/inventory/items/${itemId}/conversions`),
+    createConversion: (itemId, data) =>
+      request(`/inventory/items/${itemId}/conversions`, { method: 'POST', body: data }),
+    updateConversion: (conversionId, data) =>
+      request(`/inventory/conversions/${conversionId}`, { method: 'PATCH', body: data }),
+    deleteConversion: (conversionId) =>
+      request(`/inventory/conversions/${conversionId}`, { method: 'DELETE' }),
+    previewConversion: (itemId, data) =>
+      request(`/inventory/items/${itemId}/conversions/preview`, { method: 'POST', body: data }),
     listAlerts: () => request('/inventory/reports/low-stock'),
     listHistory: (params = {}) => {
       const q = new URLSearchParams(params);
