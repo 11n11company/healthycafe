@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { BRAND_CONFIG, resolveBusinessName } from '../../config/branding';
 import { Badge } from '../common/Badge';
 import { useFullscreen } from '../../hooks/useFullscreen';
-import { BarChart3, Download, ExternalLink, LogOut, Maximize, Minimize, Package, ReceiptText, Settings, ShoppingCart, Users, UtensilsCrossed } from 'lucide-react';
+import { BarChart3, Download, ExternalLink, LogOut, Maximize, Minimize, Package, ReceiptText, Settings, ShoppingCart, Users, UtensilsCrossed, Wallet } from 'lucide-react';
 import { onInstallPromptAvailable, promptPwaInstall } from '../../registerServiceWorker';
 
 export function Header({ currentView, setView, onOpenSwitchCashier, onOpenInvoices, onOpenParcelOrders }) {
@@ -122,6 +122,17 @@ export function Header({ currentView, setView, onOpenSwitchCashier, onOpenInvoic
             >
               <Package className="ui-icon" aria-hidden="true" />
               <span>Stock</span>
+            </button>
+          )}
+
+          {(hasPermission('expense:create') || hasRole('CASHIER', 'STORE_MANAGER', 'ADMIN')) && (
+            <button
+              type="button"
+              className={`nav-tab-btn ${currentView === 'expenses' ? 'active' : ''}`}
+              onClick={() => setView('expenses')}
+            >
+              <Wallet className="ui-icon" aria-hidden="true" />
+              <span>Expenses</span>
             </button>
           )}
 

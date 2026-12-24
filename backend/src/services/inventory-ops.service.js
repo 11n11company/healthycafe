@@ -291,16 +291,45 @@ async function linkSupplierIngredient(companyId, supplierId, payload) {
 }
 
 async function recordSupplierPayment(companyId, userId, supplierId, payload) {
-  const { purchaseId, paymentDate, amount, paymentMethod = 'CASH', referenceNumber, notes } = payload || {};
+  const {
+    purchaseId,
+    paymentDate,
+    amount,
+    paymentMethod = 'CASH',
+    paymentSource = 'BUSINESS_BANK',
+    shiftId = null,
+    referenceNumber,
+    notes
+  } = payload || {};
   if (!amount || Number(amount) <= 0) {
     throw new InventoryError('Payment amount must be greater than zero.', 'VALIDATION_ERROR', 400);
   }
 
+  const normSource = String(paymentSource || 'BUSINESS_BANK').toUpperCase();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const supRes = await client.query('SELECT id FROM suppliers WHERE id = $1 AND company_id = $2', [supplierId, companyId]);
     if (supRes.rows.length === 0) throw new InventoryError('Supplier not found.', 'NOT_FOUND', 404);
+
+    let resolvedShiftId = null;
+    if (normSource === 'POS_CASH_DRAWER') {
+      const sRes = shiftId
+        ? await client.query('SELECT * FROM cashier_shifts WHERE id = $1 AND company_id = $2 FOR UPDATE', [shiftId, companyId])
+        : await client.query(
+            `SELECT * FROM cashier_shifts WHERE company_id = $1 AND cashier_id = $2 AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1 FOR UPDATE`,
+            [companyId, userId]
+          );
+      const shiftRow = sRes.rows[0] || null;
+      if (!shiftRow || shiftRow.status !== 'OPEN') {
+        throw new InventoryError(
+          'An active OPEN cashier shift is required for cash drawer supplier payments.',
+          'SHIFT_CLOSED_OR_MISSING',
+          409
+        );
+      }
+      resolvedShiftId = shiftRow.id;
+    }
 
     if (purchaseId) {
       const pRes = await client.query(
@@ -325,17 +354,37 @@ async function recordSupplierPayment(companyId, userId, supplierId, payload) {
       [companyId, supplierId, purchaseId || null, paymentDate || null, toDecimalString(amount, 4), paymentMethod, referenceNumber || null, notes || null, userId]
     );
 
+    if (normSource === 'POS_CASH_DRAWER' && resolvedShiftId) {
+      await client.query(
+        `INSERT INTO cash_drawer_movements (
+           company_id, shift_id, movement_type, amount, source_type, source_id, reference_number, notes, recorded_by
+         ) VALUES ($1, $2, 'SUPPLIER_OUTFLOW', $3, 'SUPPLIER_PAYMENT', $4, $5, $6, $7)`,
+        [
+          companyId,
+          resolvedShiftId,
+          toDecimalString(amount, 2),
+          payRes.rows[0].id,
+          referenceNumber || null,
+          notes || 'Drawer-funded supplier payment',
+          userId
+        ]
+      );
+    }
+
     await recordAuditEventTx(client, {
       companyId,
       userId,
       action: 'SUPPLIER_PAYMENT_RECORDED',
       entityType: 'SUPPLIER_PAYMENT',
       entityId: payRes.rows[0].id,
-      newValues: { supplierId, purchaseId, amount }
+      newValues: { supplierId, purchaseId, amount, paymentSource: normSource, shiftId: resolvedShiftId }
     });
 
     await client.query('COMMIT');
     publishStaffDomainEvent(companyId, 'inventory', 'INVENTORY_UPDATED', { supplierId });
+    if (resolvedShiftId) {
+      publishStaffDomainEvent(companyId, 'expense', 'CASH_DRAWER_UPDATED', { shiftId: resolvedShiftId });
+    }
     return payRes.rows[0];
   } catch (err) {
     await client.query('ROLLBACK');

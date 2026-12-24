@@ -1628,5 +1628,50 @@ export const api = {
       }),
     cancelOutbox: (messageId) =>
       request(`/whatsapp-automation/outbox/${encodeURIComponent(messageId)}/cancel`, { method: 'POST', body: {} })
+  },
+  expenses: {
+    listCategories: (params = {}) => request(`/expenses/categories${qs(params) ? `?${qs(params)}` : ''}`),
+    createCategory: (data) => request('/expenses/categories', { method: 'POST', body: data }),
+    updateCategory: (id, data) => request(`/expenses/categories/${encodeURIComponent(id)}`, { method: 'PATCH', body: data }),
+    seedStarterCategories: () => request('/expenses/categories/seed-starter', { method: 'POST' }),
+    getDashboard: (params = {}, reqOpts = {}) =>
+      request(`/expenses/dashboard${qs(params) ? `?${qs(params)}` : ''}`, reqOpts),
+    getDetail: (id) => request(`/expenses/${encodeURIComponent(id)}`),
+    listRecurring: () => request('/expenses/recurring'),
+    createRecurring: (data) => request('/expenses/recurring', { method: 'POST', body: data }),
+    updateRecurring: (id, data) => request(`/expenses/recurring/${encodeURIComponent(id)}`, { method: 'PATCH', body: data }),
+    generateDueRecurring: () => request('/expenses/recurring/generate-due', { method: 'POST' }),
+    create: (data, idempotencyKey = null) => {
+      const headers = {};
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      return request('/expenses', { method: 'POST', headers, body: data });
+    },
+    review: (id, data) => request(`/expenses/${encodeURIComponent(id)}/review`, { method: 'POST', body: data }),
+    correct: (id, data) => request(`/expenses/${encodeURIComponent(id)}`, { method: 'PATCH', body: data }),
+    recordPayment: (id, data, idempotencyKey = null) => {
+      const headers = {};
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      return request(`/expenses/${encodeURIComponent(id)}/payments`, { method: 'POST', headers, body: data });
+    },
+    reversePayment: (paymentId, data) =>
+      request(`/expenses/payments/${encodeURIComponent(paymentId)}/reverse`, { method: 'POST', body: data }),
+    uploadTempAttachment: (file) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      return request('/expenses/attachments/upload', { method: 'POST', body: fd });
+    },
+    uploadAttachment: (id, file) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      return request(`/expenses/${encodeURIComponent(id)}/attachment`, { method: 'POST', body: fd });
+    },
+    downloadAttachment: async (id) => {
+      const token = getToken();
+      const res = await fetch(`${API_BASE}/expenses/${encodeURIComponent(id)}/attachment`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (!res.ok) throw new Error('Failed to download attachment');
+      return res.blob();
+    }
   }
 };

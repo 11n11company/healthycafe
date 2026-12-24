@@ -2792,7 +2792,7 @@ async function recordPartialPayment({ companyId, userId, invoiceId, payment, ide
 /**
  * Retrieves daily cashier register summary, cash in drawer, and reconciliation metrics.
  */
-async function getCashierDailySummary({ companyId, cashierId, date = null }) {
+async function getCashierDailySummary({ companyId, cashierId, date = null, dbClient = pool }) {
   const targetDate = date ? new Date(date) : new Date();
   const startOfDay = new Date(targetDate);
   startOfDay.setHours(0, 0, 0, 0);
@@ -2800,7 +2800,7 @@ async function getCashierDailySummary({ companyId, cashierId, date = null }) {
   endOfDay.setHours(23, 59, 59, 999);
 
   // Check for active open shift
-  const shiftRes = await pool.query(
+  const shiftRes = await dbClient.query(
     `SELECT id, company_id, cashier_id, opening_float, actual_cash, expected_cash,
             variance, status, opened_at, closed_at, notes
      FROM cashier_shifts
@@ -2815,7 +2815,7 @@ async function getCashierDailySummary({ companyId, cashierId, date = null }) {
   const windowEnd = activeShift && activeShift.closed_at ? activeShift.closed_at : new Date();
 
   // Aggregate payments by method
-  const payRes = await pool.query(
+  const payRes = await dbClient.query(
     `SELECT
        payment_method,
        verification_status,
@@ -2833,7 +2833,7 @@ async function getCashierDailySummary({ companyId, cashierId, date = null }) {
   );
 
   // Aggregate refunds created by cashier
-  const refRes = await pool.query(
+  const refRes = await dbClient.query(
     `SELECT
        COALESCE(SUM(amount), 0.00)::numeric(12,2) as total_refunded,
        COUNT(*)::int as refund_count
@@ -2887,7 +2887,48 @@ async function getCashierDailySummary({ companyId, cashierId, date = null }) {
   const totalRefunded = parseFloat(refRes.rows[0]?.total_refunded) || 0;
   const refundCount = refRes.rows[0]?.refund_count || 0;
 
-  const expectedCashInDrawer = Math.max(0, openingFloat + cashAmount - totalRefunded);
+  // Aggregate immutable cash drawer movements (drawer-funded expenses, supplier outflows, reversals)
+  let drawerOutflow = 0;
+  let drawerOutflowCount = 0;
+  let drawerExpenseOutflow = 0;
+  let drawerSupplierOutflow = 0;
+  let drawerReversalInflow = 0;
+
+  try {
+    const drawerRes = activeShift
+      ? await dbClient.query(
+          `SELECT
+             COALESCE(SUM(CASE WHEN movement_type IN ('EXPENSE_OUTFLOW', 'SUPPLIER_OUTFLOW', 'PETTY_CASH_OUT') THEN amount WHEN movement_type = 'EXPENSE_REVERSAL_INFLOW' THEN -amount ELSE 0 END), 0.00)::numeric(12,2) AS net_outflow,
+             COALESCE(SUM(CASE WHEN movement_type = 'EXPENSE_OUTFLOW' THEN amount ELSE 0 END), 0.00)::numeric(12,2) AS expense_outflow,
+             COALESCE(SUM(CASE WHEN movement_type = 'SUPPLIER_OUTFLOW' THEN amount ELSE 0 END), 0.00)::numeric(12,2) AS supplier_outflow,
+             COALESCE(SUM(CASE WHEN movement_type = 'EXPENSE_REVERSAL_INFLOW' THEN amount ELSE 0 END), 0.00)::numeric(12,2) AS reversal_inflow,
+             COUNT(*) FILTER (WHERE movement_type IN ('EXPENSE_OUTFLOW', 'SUPPLIER_OUTFLOW', 'PETTY_CASH_OUT'))::int AS outflow_count
+           FROM cash_drawer_movements
+           WHERE company_id = $1 AND shift_id = $2`,
+          [companyId, activeShift.id]
+        )
+      : await dbClient.query(
+          `SELECT
+             COALESCE(SUM(CASE WHEN movement_type IN ('EXPENSE_OUTFLOW', 'SUPPLIER_OUTFLOW', 'PETTY_CASH_OUT') THEN amount WHEN movement_type = 'EXPENSE_REVERSAL_INFLOW' THEN -amount ELSE 0 END), 0.00)::numeric(12,2) AS net_outflow,
+             COALESCE(SUM(CASE WHEN movement_type = 'EXPENSE_OUTFLOW' THEN amount ELSE 0 END), 0.00)::numeric(12,2) AS expense_outflow,
+             COALESCE(SUM(CASE WHEN movement_type = 'SUPPLIER_OUTFLOW' THEN amount ELSE 0 END), 0.00)::numeric(12,2) AS supplier_outflow,
+             COALESCE(SUM(CASE WHEN movement_type = 'EXPENSE_REVERSAL_INFLOW' THEN amount ELSE 0 END), 0.00)::numeric(12,2) AS reversal_inflow,
+             COUNT(*) FILTER (WHERE movement_type IN ('EXPENSE_OUTFLOW', 'SUPPLIER_OUTFLOW', 'PETTY_CASH_OUT'))::int AS outflow_count
+           FROM cash_drawer_movements
+           WHERE company_id = $1 AND recorded_by = $2 AND created_at >= $3 AND created_at <= $4`,
+          [companyId, cashierId, windowStart, windowEnd]
+        );
+    drawerOutflow = parseFloat(drawerRes.rows[0]?.net_outflow) || 0;
+    drawerOutflowCount = drawerRes.rows[0]?.outflow_count || 0;
+    drawerExpenseOutflow = parseFloat(drawerRes.rows[0]?.expense_outflow) || 0;
+    drawerSupplierOutflow = parseFloat(drawerRes.rows[0]?.supplier_outflow) || 0;
+    drawerReversalInflow = parseFloat(drawerRes.rows[0]?.reversal_inflow) || 0;
+  } catch (err) {
+    // Fallback safely if cash_drawer_movements does not exist in isolated pre-068 tests
+    if (err.code !== '42P01') throw err;
+  }
+
+  const expectedCashInDrawer = Math.max(0, openingFloat + cashAmount - totalRefunded - drawerOutflow);
 
   return {
     cashier_id: cashierId,
@@ -2927,6 +2968,13 @@ async function getCashierDailySummary({ companyId, cashierId, date = null }) {
     },
     total_sales_collected: (cashAmount + upiAmount + cardAmount + otherAmount).toFixed(2),
     total_transactions: cashTxCount + upiTxCount + cardTxCount + otherTxCount,
+    cash_drawer_movements: {
+      expense_outflow: drawerExpenseOutflow.toFixed(2),
+      supplier_outflow: drawerSupplierOutflow.toFixed(2),
+      reversal_inflow: drawerReversalInflow.toFixed(2),
+      net_drawer_outflow: drawerOutflow.toFixed(2),
+      movement_count: drawerOutflowCount
+    },
     expected_cash_in_drawer: expectedCashInDrawer.toFixed(2)
   };
 }
@@ -3027,8 +3075,8 @@ async function closeCashierShift({ companyId, cashierId, shiftId = null, actualC
       throw new BillingError('This shift is already closed.', 'SHIFT_ALREADY_CLOSED', 400);
     }
 
-    // Calculate shift summary
-    const summary = await getCashierDailySummary({ companyId, cashierId });
+    // Calculate shift summary inside the same transaction
+    const summary = await getCashierDailySummary({ companyId, cashierId: shift.cashier_id, dbClient: client });
     const expectedCash = parseFloat(summary.expected_cash_in_drawer) || 0;
     const variance = actualCashNum - expectedCash;
 

@@ -196,6 +196,7 @@ function isStaffAuthorizedForEvent(subExtra, payload) {
   if (domain === 'dashboard') return perms.has('report:view');
   if (domain === 'settings') return perms.has('settings:read') || perms.has('order:read');
   if (domain === 'inventory') return perms.has('inventory:read') || perms.has('order:read') || perms.has('order:create');
+  if (domain === 'expense') return perms.has('expense:read') || perms.has('expense:create') || perms.has('order:create') || perms.has('report:view');
   return true;
 }
 
@@ -329,6 +330,7 @@ function inferDomainFromType(type) {
   const t = String(type || '').toUpperCase();
   if (t.startsWith('PRODUCT') || t.startsWith('CATEGORY') || t.startsWith('MENU')) return 'product';
   if (t.startsWith('INVENTORY') || t.startsWith('STOCK')) return 'inventory';
+  if (t.startsWith('EXPENSE') || t.startsWith('CASH_DRAWER')) return 'expense';
   if (t.startsWith('LOYALTY') || t.startsWith('REWARD') || t.startsWith('GROUP_CHECKIN')) return 'loyalty';
   if (t.startsWith('CUSTOMER')) return 'customer';
   if (t.startsWith('KOT') || t.startsWith('PRINT')) return 'kot';

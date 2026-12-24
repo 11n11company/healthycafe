@@ -21,6 +21,7 @@ const InventoryAdmin = React.lazy(() => import('./InventoryAdmin').then((m) => (
 const InventorySetupAndMasters = React.lazy(() => import('./InventorySetupAndMasters').then((m) => ({ default: m.InventorySetupAndMasters })));
 const InventoryStockOps = React.lazy(() => import('./InventoryStockOps').then((m) => ({ default: m.InventoryStockOps })));
 const ProductRecipeManager = React.lazy(() => import('./ProductRecipeManager').then((m) => ({ default: m.ProductRecipeManager })));
+const ExpenseAdmin = React.lazy(() => import('./ExpenseAdmin').then((m) => ({ default: m.ExpenseAdmin })));
 const PrinterAgentAdmin = React.lazy(() => import('./PrinterAgentAdmin').then((m) => ({ default: m.PrinterAgentAdmin })));
 const ReportsScreen = React.lazy(() => import('../reports/ReportsScreen').then((m) => ({ default: m.ReportsScreen })));
 const ReceiptModal = React.lazy(() => import('../pos/ReceiptModal').then((m) => ({ default: m.ReceiptModal })));
@@ -95,6 +96,12 @@ const PAGE_META = {
   roles: { title: 'Roles & Permissions', desc: 'Role-based access permissions across modules.' },
   payments: { title: 'Payment History', desc: 'Settled payments by mode and cashier.' },
   refunds: { title: 'Refunds', desc: 'Refunded and voided invoices.' },
+  exp_dashboard: { title: 'Expense Dashboard', desc: 'Daily, weekly and monthly expense overview and cash flow.' },
+  exp_records: { title: 'Expense Records', desc: 'Record, track, pay and correct outlet and company expenses.' },
+  exp_categories: { title: 'Expense Categories', desc: 'Configure dynamic expense categories, limits and receipt rules.' },
+  exp_approvals: { title: 'Pending Approvals', desc: 'Review and approve or reject cashier-submitted expenses.' },
+  exp_recurring: { title: 'Recurring Expenses', desc: 'Manage rent, salaries, utilities and recurring reminders.' },
+  exp_reports: { title: 'Expense Reports', desc: 'Category, payment-method, outlet and employee expense breakdowns.' },
   customers: { title: 'Customers', desc: 'Customer CRM profiles, mobile identities, and consents.' },
   loyalty: { title: 'Loyalty & Rewards', desc: 'Configure streak duration, minimum spend, reward product, and points.' },
   digital_menu: { title: 'Digital Menu', desc: 'Configure public QR digital menu visibility, branding, and table QR codes.' },
@@ -972,6 +979,60 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
             >
               <span className="saas-nav-icon"><Undo2 className="ui-icon" aria-hidden="true" /></span>
               <span className="saas-nav-text">Refunds</span>
+            </button>
+
+            <button
+              type="button"
+              className={`saas-nav-item ${activeTab === 'exp_dashboard' ? 'active' : ''}`}
+              onClick={() => handleSelectTab('exp_dashboard')}
+            >
+              <span className="saas-nav-icon"><Wallet className="ui-icon" aria-hidden="true" /></span>
+              <span className="saas-nav-text">Expense Dashboard</span>
+            </button>
+
+            <button
+              type="button"
+              className={`saas-nav-item ${activeTab === 'exp_records' ? 'active' : ''}`}
+              onClick={() => handleSelectTab('exp_records')}
+            >
+              <span className="saas-nav-icon"><ReceiptText className="ui-icon" aria-hidden="true" /></span>
+              <span className="saas-nav-text">Expense Records</span>
+            </button>
+
+            <button
+              type="button"
+              className={`saas-nav-item ${activeTab === 'exp_categories' ? 'active' : ''}`}
+              onClick={() => handleSelectTab('exp_categories')}
+            >
+              <span className="saas-nav-icon"><FolderTree className="ui-icon" aria-hidden="true" /></span>
+              <span className="saas-nav-text">Expense Categories</span>
+            </button>
+
+            <button
+              type="button"
+              className={`saas-nav-item ${activeTab === 'exp_approvals' ? 'active' : ''}`}
+              onClick={() => handleSelectTab('exp_approvals')}
+            >
+              <span className="saas-nav-icon"><CircleCheck className="ui-icon" aria-hidden="true" /></span>
+              <span className="saas-nav-text">Pending Approvals</span>
+            </button>
+
+            <button
+              type="button"
+              className={`saas-nav-item ${activeTab === 'exp_recurring' ? 'active' : ''}`}
+              onClick={() => handleSelectTab('exp_recurring')}
+            >
+              <span className="saas-nav-icon"><Clock3 className="ui-icon" aria-hidden="true" /></span>
+              <span className="saas-nav-text">Recurring Expenses</span>
+            </button>
+
+            <button
+              type="button"
+              className={`saas-nav-item ${activeTab === 'exp_reports' ? 'active' : ''}`}
+              onClick={() => handleSelectTab('exp_reports')}
+            >
+              <span className="saas-nav-icon"><BarChart3 className="ui-icon" aria-hidden="true" /></span>
+              <span className="saas-nav-text">Expense Reports</span>
             </button>
           </div>
         </div>
@@ -2251,6 +2312,12 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
             {activeTab === 'stock_movements' && <InventoryAdmin initialSubTab="adjustments" />}
             {activeTab === 'wastage' && <InventoryStockOps initialSection="wastage" />}
             {activeTab === 'inv_recipes' && <ProductRecipeManager />}
+            {activeTab === 'exp_dashboard' && <ExpenseAdmin initialSubTab="dashboard" />}
+            {activeTab === 'exp_records' && <ExpenseAdmin initialSubTab="records" />}
+            {activeTab === 'exp_categories' && <ExpenseAdmin initialSubTab="categories" />}
+            {activeTab === 'exp_approvals' && <ExpenseAdmin initialSubTab="approvals" />}
+            {activeTab === 'exp_recurring' && <ExpenseAdmin initialSubTab="recurring" />}
+            {activeTab === 'exp_reports' && <ExpenseAdmin initialSubTab="reports" />}
             {activeTab === 'brands' && <CompanyBrandAdmin />}
             {activeTab === 'catalog' && <ProductCategoryAdmin initialTab="products" />}
             {activeTab === 'categories' && <ProductCategoryAdmin initialTab="categories" />}

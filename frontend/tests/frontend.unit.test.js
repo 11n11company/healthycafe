@@ -2836,5 +2836,20 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(stockOps.includes('Reservations') && stockOps.includes('Batch Prod.') && stockOps.includes('Shortage Policy') && stockOps.includes('Record Batch Production'));
       assert.ok(apiCode.includes('listReservations') && apiCode.includes('recordBatchProduction') && apiCode.includes('updateShortagePolicy') && apiCode.includes('listAlerts'));
     });
+
+    it('Phase 5 Expense Management, Approvals, Recurring, Cash Drawer & Cashier Expenses are wired', () => {
+      const expAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/ExpenseAdmin.jsx'), 'utf8');
+      const cshExp = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierExpenses.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const headerCode = fs.readFileSync(path.join(__dirname, '../src/components/layout/Header.jsx'), 'utf8');
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(expAdmin.includes('Pending Approvals') && expAdmin.includes('Import Starter Categories') && expAdmin.includes('Recurring Expense Schedules') && expAdmin.includes('subscribeStaffRealtime'));
+      assert.ok(cshExp.includes('Cashier Expenses') && cshExp.includes('Cash Drawer Summary') && cshExp.includes('subscribeStaffRealtime'));
+      assert.ok(dashCode.includes('exp_dashboard') && dashCode.includes('exp_categories') && dashCode.includes('exp_approvals') && dashCode.includes('exp_recurring') && dashCode.includes('exp_reports'));
+      assert.ok(appCode.includes('CashierExpenses') && headerCode.includes('Expenses'));
+      assert.ok(apiCode.includes('expenses:') && apiCode.includes('seedStarterCategories') && apiCode.includes('generateDueRecurring') && apiCode.includes('reversePayment'));
+    });
   });
 });
