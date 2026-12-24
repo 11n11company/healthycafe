@@ -2805,5 +2805,16 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(dashCode.includes('inv_suppliers') && dashCode.includes('inv_purchases') && dashCode.includes('inv_counts'));
       assert.ok(appCode.includes('CashierStockManagement') && headerCode.includes('inventory:cashier_ops'));
     });
+
+    it('Phase 3 Product Recipes, SOPs, Batch Yields & Costing are wired', () => {
+      const recipeMgr = fs.readFileSync(path.join(__dirname, '../src/components/admin/ProductRecipeManager.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(recipeMgr.includes('Costing Preview') && recipeMgr.includes('Batch Preparation Recipe') && recipeMgr.includes('Recipe Version History'));
+      assert.ok(recipeMgr.includes('subscribeStaffRealtime'));
+      assert.ok(dashCode.includes('inv_recipes') && dashCode.includes('ProductRecipeManager'));
+      assert.ok(apiCode.includes('getRecipeDashboard') && apiCode.includes('getRecipeCosting') && apiCode.includes('saveRecipe'));
+    });
   });
 });

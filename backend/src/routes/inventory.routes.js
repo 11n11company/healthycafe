@@ -7,6 +7,7 @@
 const express = require('express');
 const inventoryService = require('../services/inventory.service');
 const inventoryOpsService = require('../services/inventory-ops.service');
+const recipeService = require('../services/recipe.service');
 const { publishStaffDomainEvent } = require('../services/realtime-events.service');
 const { authenticate } = require('../middleware/authenticate');
 const { requirePermission, authorizeRoles } = require('../middleware/authorize');
@@ -545,6 +546,22 @@ function createInventoryRouter() {
   );
 
   router.get(
+    '/recipes/dashboard',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const data = await recipeService.getRecipeDashboard(req.tenant.companyId, req.query);
+        return res.status(200).json({ success: true, data, meta: { timestamp, requestId } });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  router.get(
     '/recipes/:productId',
     authenticate,
     requirePermission('inventory:read'),
@@ -1022,6 +1039,140 @@ function createInventoryRouter() {
       next(err);
     }
   });
+
+  // ==========================================================================
+  // Phase 3: Product Recipes / SOP, Costing, Versions & Requirement Resolver
+  // ==========================================================================
+  router.get(
+    '/recipes/:productId/costing',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const modifierIds = req.query.modifierIds ? String(req.query.modifierIds).split(',').filter(Boolean) : [];
+        const data = await recipeService.getRecipeWithCosting(req.tenant.companyId, req.params.productId, {
+          version: req.query.version ? Number(req.query.version) : null,
+          locationId: req.query.locationId || null,
+          orderType: req.query.orderType || 'DINE_IN',
+          variantName: req.query.variantName || null,
+          quantity: req.query.quantity ? Number(req.query.quantity) : 1,
+          modifierIds
+        });
+        return res.status(200).json({ success: true, data, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.get(
+    '/recipes/:productId/versions',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const versions = await recipeService.listRecipeVersions(req.tenant.companyId, req.params.productId);
+        return res.status(200).json({ success: true, data: versions, meta: { timestamp, requestId } });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/recipes/save',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER'),
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const recipe = await recipeService.saveProductRecipe(req.tenant.companyId, req.user.id, req.body);
+        return res.status(201).json({ success: true, data: recipe, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/recipes/:recipeId/activate',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER'),
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const recipe = await recipeService.activateRecipeVersion(req.tenant.companyId, req.user.id, req.params.recipeId);
+        return res.status(200).json({ success: true, data: recipe, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/recipes/:recipeId/duplicate',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER'),
+    requirePermission('inventory:adjust'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const recipe = await recipeService.duplicateProductRecipe(
+          req.tenant.companyId,
+          req.user.id,
+          req.params.recipeId,
+          req.body?.targetProductId || null
+        );
+        return res.status(201).json({ success: true, data: recipe, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/recipes/:productId/resolve',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER'),
+    async (req, res, next) => {
+      const timestamp = new Date().toISOString();
+      const requestId = req.id || null;
+      try {
+        const resolved = await recipeService.resolveRecipeRequirements(null, {
+          companyId: req.tenant.companyId,
+          productId: req.params.productId,
+          ...(req.body || {})
+        });
+        return res.status(200).json({ success: true, data: resolved, meta: { timestamp, requestId } });
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message }, meta: { timestamp, requestId } });
+        }
+        next(err);
+      }
+    }
+  );
 
   return router;
 }

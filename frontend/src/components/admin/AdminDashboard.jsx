@@ -20,6 +20,7 @@ const WhatsAppAutomationAdmin = React.lazy(() => import('./WhatsAppAutomationAdm
 const InventoryAdmin = React.lazy(() => import('./InventoryAdmin').then((m) => ({ default: m.InventoryAdmin })));
 const InventorySetupAndMasters = React.lazy(() => import('./InventorySetupAndMasters').then((m) => ({ default: m.InventorySetupAndMasters })));
 const InventoryStockOps = React.lazy(() => import('./InventoryStockOps').then((m) => ({ default: m.InventoryStockOps })));
+const ProductRecipeManager = React.lazy(() => import('./ProductRecipeManager').then((m) => ({ default: m.ProductRecipeManager })));
 const PrinterAgentAdmin = React.lazy(() => import('./PrinterAgentAdmin').then((m) => ({ default: m.PrinterAgentAdmin })));
 const ReportsScreen = React.lazy(() => import('../reports/ReportsScreen').then((m) => ({ default: m.ReportsScreen })));
 const ReceiptModal = React.lazy(() => import('../pos/ReceiptModal').then((m) => ({ default: m.ReceiptModal })));
@@ -81,6 +82,7 @@ const PAGE_META = {
   inv_suppliers: { title: 'Suppliers', desc: 'Manage suppliers, supplied ingredients, purchases, and payments.' },
   inv_purchases: { title: 'Stock Purchases', desc: 'Record purchase orders, goods receipts, and opening stock.' },
   inv_counts: { title: 'Stock Count', desc: 'Review physical stock counts and approve discrepancies.' },
+  inv_recipes: { title: 'Product Recipes & SOPs', desc: 'Configure ingredients, packaging, batch yields, SOPs, and recipe costing.' },
   stock_movements: { title: 'Stock Movements', desc: 'Stock adjustments and transfers ledger.' },
   wastage: { title: 'Wastage & Adjustments', desc: 'Record and review wastage, spoilage, and stock adjustments.' },
   brands: { title: 'Brand Management', desc: 'Operating brands under your company.' },
@@ -827,6 +829,15 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
               >
                 <span className="saas-nav-icon"><Trash2 className="ui-icon" aria-hidden="true" /></span>
                 <span className="saas-nav-text">Wastage &amp; Adjustments</span>
+              </button>
+
+              <button
+                type="button"
+                className={`saas-nav-item ${activeTab === 'inv_recipes' ? 'active' : ''}`}
+                onClick={() => handleSelectTab('inv_recipes')}
+              >
+                <span className="saas-nav-icon"><ClipboardList className="ui-icon" aria-hidden="true" /></span>
+                <span className="saas-nav-text">Recipes &amp; SOPs</span>
               </button>
             </div>
           )}
@@ -2239,6 +2250,7 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
             {activeTab === 'inv_counts' && <InventoryStockOps initialSection="counts" />}
             {activeTab === 'stock_movements' && <InventoryAdmin initialSubTab="adjustments" />}
             {activeTab === 'wastage' && <InventoryStockOps initialSection="wastage" />}
+            {activeTab === 'inv_recipes' && <ProductRecipeManager />}
             {activeTab === 'brands' && <CompanyBrandAdmin />}
             {activeTab === 'catalog' && <ProductCategoryAdmin initialTab="products" />}
             {activeTab === 'categories' && <ProductCategoryAdmin initialTab="categories" />}

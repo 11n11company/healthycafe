@@ -1064,6 +1064,21 @@ export const api = {
     },
     submitWastageAdjustment: (data) => request('/inventory/wastage-adjustments', { method: 'POST', body: data }),
     reviewWastageAdjustment: (id, data) => request(`/inventory/wastage-adjustments/${id}/review`, { method: 'POST', body: data }),
+    getRecipeDashboard: (params = {}) => {
+      const q = new URLSearchParams(params);
+      return request(`/inventory/recipes/dashboard?${q.toString()}`);
+    },
+    getRecipeCosting: (productId, params = {}) => {
+      const q = new URLSearchParams(params);
+      return request(`/inventory/recipes/${productId}/costing?${q.toString()}`);
+    },
+    listRecipeVersions: (productId) => request(`/inventory/recipes/${productId}/versions`),
+    saveRecipe: (data) => request('/inventory/recipes/save', { method: 'POST', body: data }),
+    activateRecipeVersion: (recipeId) => request(`/inventory/recipes/${recipeId}/activate`, { method: 'POST', body: {} }),
+    duplicateRecipe: (recipeId, targetProductId = null) =>
+      request(`/inventory/recipes/${recipeId}/duplicate`, { method: 'POST', body: { targetProductId } }),
+    resolveRecipeRequirements: (productId, data) =>
+      request(`/inventory/recipes/${productId}/resolve`, { method: 'POST', body: data || {} }),
     listAlerts: () => request('/inventory/reports/low-stock'),
     listHistory: (params = {}) => {
       const q = new URLSearchParams(params);
