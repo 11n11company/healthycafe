@@ -2828,5 +2828,13 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(waiterView.includes('TableOpsModal') && waiterView.includes('Transfer / Merge Tables'));
       assert.ok(apiCode.includes('transferSession') && apiCode.includes('mergeSessions') && apiCode.includes('combinedCheckout'));
     });
+
+    it('Phase 4 Reservations, Batch Production, Shortage Policy & Alerts are wired', () => {
+      const stockOps = fs.readFileSync(path.join(__dirname, '../src/components/admin/InventoryStockOps.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(stockOps.includes('Reservations') && stockOps.includes('Batch Prod.') && stockOps.includes('Shortage Policy') && stockOps.includes('Record Batch Production'));
+      assert.ok(apiCode.includes('listReservations') && apiCode.includes('recordBatchProduction') && apiCode.includes('updateShortagePolicy') && apiCode.includes('listAlerts'));
+    });
   });
 });

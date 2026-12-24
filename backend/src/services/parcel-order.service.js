@@ -133,6 +133,7 @@ async function syncParcelOrderFromKot(client, {
     const itemKotStatus = 'SENT';
 
     if (itemRes.rows.length === 0) {
+      const poiId = crypto.randomUUID();
       await client.query(
         `INSERT INTO parcel_order_items (
            id, company_id, parcel_order_id, product_id, brand_id,
@@ -140,7 +141,7 @@ async function syncParcelOrderFromKot(client, {
            quantity, sent_quantity, is_kitchen_item, notes, kot_status
          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
-          crypto.randomUUID(),
+          poiId,
           companyId,
           parcelOrderId,
           prod.id,
@@ -155,6 +156,11 @@ async function syncParcelOrderFromKot(client, {
           itemKotStatus
         ]
       );
+      const { syncOrderLineReservationTx } = require('./stock-lifecycle.service');
+      await syncOrderLineReservationTx(client, {
+        companyId, sourceType: 'PARCEL_ORDER_ITEM', sourceId: poiId,
+        productId: prod.id, orderedQuantity: qty, orderType: 'PARCEL', userId: cashierId || null
+      });
     } else {
       const exItem = itemRes.rows[0];
       const finalQty = Math.max(exItem.quantity, qty);
@@ -169,6 +175,12 @@ async function syncParcelOrderFromKot(client, {
          WHERE id = $5`,
         [finalQty, finalSent, Boolean(prod.is_kitchen_item), raw.notes || null, exItem.id]
       );
+      const { syncOrderLineReservationTx } = require('./stock-lifecycle.service');
+      await syncOrderLineReservationTx(client, {
+        companyId, sourceType: 'PARCEL_ORDER_ITEM', sourceId: exItem.id,
+        productId: prod.id, orderedQuantity: finalQty, orderType: 'PARCEL', userId: cashierId || null,
+        boundRecipeVersion: exItem.recipe_version || null
+      });
     }
   }
 
@@ -258,6 +270,9 @@ async function syncParcelOrderFromInvoice(client, {
     );
 
     for (const it of items) {
+      const poiId = crypto.randomUUID();
+      const poiProdId = it.productId || it.product_id;
+      const poiQty = parseInt(it.quantity, 10) || 1;
       await client.query(
         `INSERT INTO parcel_order_items (
            id, company_id, parcel_order_id, product_id, brand_id,
@@ -265,21 +280,28 @@ async function syncParcelOrderFromInvoice(client, {
            quantity, sent_quantity, is_kitchen_item, notes, kot_status
          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
-          crypto.randomUUID(),
+          poiId,
           companyId,
           parcelOrderId,
-          it.productId || it.product_id,
+          poiProdId,
           it.brandId || it.brand_id,
           it.itemName || it.item_name_snapshot,
           it.brandName || it.brand_name_snapshot || DEFAULT_BUSINESS_NAME,
           Number(it.unitPrice || it.unit_price || 0).toFixed(2),
-          parseInt(it.quantity, 10) || 1,
-          it.isKitchenItem || it.is_kitchen_item_snapshot ? (parseInt(it.quantity, 10) || 1) : 0,
+          poiQty,
+          it.isKitchenItem || it.is_kitchen_item_snapshot ? poiQty : 0,
           Boolean(it.isKitchenItem || it.is_kitchen_item_snapshot),
           it.notes || null,
           (it.isKitchenItem || it.is_kitchen_item_snapshot) ? 'SENT' : 'PENDING'
         ]
       );
+      if (targetStatus !== 'PAID') {
+        const { syncOrderLineReservationTx } = require('./stock-lifecycle.service');
+        await syncOrderLineReservationTx(client, {
+          companyId, sourceType: 'PARCEL_ORDER_ITEM', sourceId: poiId,
+          productId: poiProdId, orderedQuantity: poiQty, orderType: 'PARCEL', userId: cashierId
+        });
+      }
     }
 
     await client.query(
@@ -1413,6 +1435,12 @@ async function updateReopenedParcelOrder(companyId, userId, parcelOrderId, {
            WHERE id = $5`,
           [requestedQty, nextSent, nextKotStatus, raw.notes || null, existingItem.id]
         );
+        const { syncOrderLineReservationTx } = require('./stock-lifecycle.service');
+        await syncOrderLineReservationTx(client, {
+          companyId, sourceType: 'PARCEL_ORDER_ITEM', sourceId: existingItem.id,
+          productId: prod.id, orderedQuantity: requestedQty, orderType: 'PARCEL', userId,
+          boundRecipeVersion: existingItem.recipe_version || null
+        });
 
         if (sendKot && unsentKitchenDelta > 0) {
           incrementalKotItems.push({
@@ -1430,6 +1458,7 @@ async function updateReopenedParcelOrder(companyId, userId, parcelOrderId, {
         const nextSent = sendKot ? requestedQty : 0;
         const itemKotStatus = sendKot ? 'SENT' : 'PENDING';
 
+        const poiId = crypto.randomUUID();
         await client.query(
           `INSERT INTO parcel_order_items (
              id, company_id, parcel_order_id, product_id, brand_id,
@@ -1437,7 +1466,7 @@ async function updateReopenedParcelOrder(companyId, userId, parcelOrderId, {
              quantity, sent_quantity, is_kitchen_item, notes, kot_status
            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
           [
-            crypto.randomUUID(),
+            poiId,
             companyId,
             parcelOrderId,
             prod.id,
@@ -1452,6 +1481,11 @@ async function updateReopenedParcelOrder(companyId, userId, parcelOrderId, {
             itemKotStatus
           ]
         );
+        const { syncOrderLineReservationTx } = require('./stock-lifecycle.service');
+        await syncOrderLineReservationTx(client, {
+          companyId, sourceType: 'PARCEL_ORDER_ITEM', sourceId: poiId,
+          productId: prod.id, orderedQuantity: requestedQty, orderType: 'PARCEL', userId
+        });
 
         if (sendKot) {
           incrementalKotItems.push({
@@ -1606,7 +1640,7 @@ async function updateReopenedParcelOrder(companyId, userId, parcelOrderId, {
  * Cancels an entire parcel order or selected parcel items, preserving history
  * and dispatching a KITCHEN_KOT cancellation ticket if any cancelled items were sent to kitchen.
  */
-async function cancelParcelOrder(companyId, userId, userRole, parcelOrderId, { reason, items = null, idempotencyKey = null } = {}, dbPool = pool) {
+async function cancelParcelOrder(companyId, userId, userRole, parcelOrderId, { reason, items = null, idempotencyKey = null, prepared = false } = {}, dbPool = pool) {
   if (!isUuid(parcelOrderId)) {
     throw new ParcelOrderError('Parcel order not found.', 'PARCEL_ORDER_NOT_FOUND', 404);
   }
@@ -1923,6 +1957,18 @@ async function cancelParcelOrder(companyId, userId, userRole, parcelOrderId, { r
          WHERE id = $5`,
         [newQty, newSent, newCancelledTotal, nextKotStatus, row.id]
       );
+
+      const { releaseOrderLineReservationTx } = require('./stock-lifecycle.service');
+      await releaseOrderLineReservationTx(client, {
+        companyId,
+        sourceType: 'PARCEL_ORDER_ITEM',
+        sourceId: row.id,
+        cancelledQty: cancelQty,
+        totalQtyBefore: row.quantity,
+        prepared: Boolean(prepared),
+        userId,
+        reason: cleanReason || 'Parcel item cancelled'
+      });
 
       allCancelledSummary.push({
         itemName: row.product_name_snapshot,

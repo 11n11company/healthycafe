@@ -1367,12 +1367,13 @@ async function getOutletInventoryDashboard(companyId, filters = {}) {
     return { ...r, stock_status };
   });
 
-  const [todayStatsRes, pendingCountsRes, pendingAdjRes, missingRecipeRes] = await Promise.all([
+  const [todayStatsRes, pendingCountsRes, pendingAdjRes, missingRecipeRes, activeResCountRes, activeAlertsRes] = await Promise.all([
     pool.query(
       `SELECT
          COALESCE(SUM(CASE WHEN movement_type = 'PURCHASE_RECEIPT' THEN total_cost ELSE 0 END), 0) AS received_today_value,
          COALESCE(SUM(CASE WHEN movement_type = 'SALE' THEN ABS(total_cost) ELSE 0 END), 0) AS consumed_today_value,
          COALESCE(SUM(CASE WHEN movement_type = 'WASTAGE' THEN ABS(total_cost) ELSE 0 END), 0) AS wastage_today_value,
+         COALESCE(SUM(CASE WHEN movement_type = 'BATCH_PRODUCTION_IN' THEN total_cost ELSE 0 END), 0) AS batch_today_value,
          COUNT(*) FILTER (WHERE cost_missing = TRUE)::int AS incomplete_cost_movements
        FROM stock_movement_ledger
        WHERE company_id = $1 AND effective_date = CURRENT_DATE`,
@@ -1385,6 +1386,17 @@ async function getOutletInventoryDashboard(companyId, filters = {}) {
        WHERE p.company_id = $1 AND p.is_active = TRUE
          AND NOT EXISTS (SELECT 1 FROM product_recipes pr WHERE pr.product_id = p.id AND pr.company_id = p.company_id AND pr.is_active = TRUE)
          AND NOT EXISTS (SELECT 1 FROM product_inventory_mappings pim WHERE pim.product_id = p.id AND pim.company_id = p.company_id AND pim.is_active = TRUE)`,
+      [companyId]
+    ),
+    pool.query(`SELECT COUNT(*)::int AS cnt FROM stock_reservations WHERE company_id = $1 AND status = 'ACTIVE'`, [companyId]),
+    pool.query(
+      `SELECT ia.*, ii.name AS ingredient_name, ii.sku, u.code AS uom_code, sl.name AS location_name
+       FROM inventory_alerts ia
+       JOIN inventory_items ii ON ia.inventory_item_id = ii.id
+       JOIN units_of_measurement u ON ii.uom_id = u.id
+       JOIN stock_locations sl ON ia.location_id = sl.id
+       WHERE ia.company_id = $1 AND ia.status = 'ACTIVE'
+       ORDER BY CASE WHEN ia.severity = 'CRITICAL' THEN 0 ELSE 1 END, ia.updated_at DESC`,
       [companyId]
     )
   ]);
@@ -1399,12 +1411,15 @@ async function getOutletInventoryDashboard(companyId, filters = {}) {
       receivedTodayValue: toDecimalString(ts.received_today_value || 0, 2),
       consumedTodayValue: toDecimalString(ts.consumed_today_value || 0, 2),
       wastageTodayValue: toDecimalString(ts.wastage_today_value || 0, 2),
+      batchTodayValue: toDecimalString(ts.batch_today_value || 0, 2),
+      activeReservationsCount: activeResCountRes.rows[0]?.cnt || 0,
       pendingCountApprovals: pendingCountsRes.rows[0]?.cnt || 0,
       pendingAdjustmentApprovals: pendingAdjRes.rows[0]?.cnt || 0,
       productsMissingRecipes: missingRecipeRes.rows[0]?.cnt || 0,
       incompleteCostMovements: ts.incomplete_cost_movements || 0
     },
     alerts: items.filter((i) => i.stock_status !== 'NORMAL'),
+    activeAlerts: activeAlertsRes.rows,
     items
   };
 }
@@ -1432,6 +1447,7 @@ async function getCashierStockContext(companyId, filters = {}) {
     },
     items: safeItems,
     alerts: safeAlerts,
+    activeAlerts: dash.activeAlerts || [],
     locations: locs.rows,
     suppliers: sups.rows,
     uoms: uoms.rows,

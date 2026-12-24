@@ -8,6 +8,7 @@ const express = require('express');
 const inventoryService = require('../services/inventory.service');
 const inventoryOpsService = require('../services/inventory-ops.service');
 const recipeService = require('../services/recipe.service');
+const stockLifecycleService = require('../services/stock-lifecycle.service');
 const { publishStaffDomainEvent } = require('../services/realtime-events.service');
 const { authenticate } = require('../middleware/authenticate');
 const { requirePermission, authorizeRoles } = require('../middleware/authorize');
@@ -1173,6 +1174,50 @@ function createInventoryRouter() {
       }
     }
   );
+
+  // ==========================================================================
+  // Phase 4: Reservations, Batch Production, Alerts & Shortage Policy
+  // ==========================================================================
+  router.get('/alerts', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER'), async (req, res, next) => {
+    try {
+      const data = await stockLifecycleService.listInventoryAlerts(req.tenant.companyId, req.query || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/reservations', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER'), async (req, res, next) => {
+    try {
+      const data = await stockLifecycleService.listActiveReservations(req.tenant.companyId, req.query || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/batch-productions', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER'), async (req, res, next) => {
+    try {
+      const data = await stockLifecycleService.listBatchProductions(req.tenant.companyId);
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) { next(err); }
+  });
+
+  router.post('/batch-productions', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER'), requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await stockLifecycleService.recordBatchProduction(req.tenant.companyId, req.user.id, req.body);
+      return res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.patch('/shortage-policy', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER'), requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await stockLifecycleService.updateStockShortagePolicy(req.tenant.companyId, req.user.id, req.body || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
 
   return router;
 }

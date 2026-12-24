@@ -269,6 +269,10 @@ async function transferTableSession(companyId, sessionId, targetTableId, userId,
          WHERE table_session_id = $2 AND company_id = $3`,
         [targetTableId, sessionId, companyId]
       );
+      await client.query(
+        'UPDATE stock_reservations SET billing_group_id = $1, updated_at = clock_timestamp() WHERE table_session_id = $2 AND company_id = $3 AND status = \'ACTIVE\'',
+        [destGroup.id, sessionId, companyId]
+      );
       await client.query('RELEASE SAVEPOINT sp_qr_transfer');
     } catch {
       await client.query('ROLLBACK TO SAVEPOINT sp_qr_transfer').catch(() => {});
@@ -344,6 +348,10 @@ async function mergeTableSessionsTx(client, companyId, targetSessionId, sourceSe
     await client.query(
       'UPDATE kots SET table_session_id = $1 WHERE table_session_id = $2 AND company_id = $3',
       [targetSessionId, srcId, companyId]
+    );
+    await client.query(
+      'UPDATE stock_reservations SET table_session_id = $1, billing_group_id = $2, updated_at = clock_timestamp() WHERE table_session_id = $3 AND company_id = $4 AND status = \'ACTIVE\'',
+      [targetSessionId, target.billing_group_id, srcId, companyId]
     );
     await client.query('SAVEPOINT sp_qr_merge');
     try {

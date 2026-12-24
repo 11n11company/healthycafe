@@ -149,10 +149,10 @@ describe('Feature 08 — POS Reward Redemption & Financial Integration Tests', (
 
     const gstinNum = String(Math.floor(1000 + Math.random() * 9000));
     await pool.query(
-      `INSERT INTO companies (id, legal_name, trade_name, gstin, phone, state_name, state_code, address_line1, city, pincode, is_active)
+      `INSERT INTO companies (id, legal_name, trade_name, gstin, phone, state_name, state_code, address_line1, city, pincode, is_active, inventory_tracking_enabled)
        VALUES
-         ($1, 'HealthyCafe F08 Pvt Ltd', 'HealthyCafe F08', $3, '9900000801', 'Karnataka', '29', '100 Main St', 'Bengaluru', '560001', TRUE),
-         ($2, 'Other F08 Pvt Ltd', 'Other F08', $4, '9900000802', 'Maharashtra', '27', '200 Other St', 'Mumbai', '400001', TRUE)`,
+         ($1, 'HealthyCafe F08 Pvt Ltd', 'HealthyCafe F08', $3, '9900000801', 'Karnataka', '29', '100 Main St', 'Bengaluru', '560001', TRUE, TRUE),
+         ($2, 'Other F08 Pvt Ltd', 'Other F08', $4, '9900000802', 'Maharashtra', '27', '200 Other St', 'Mumbai', '400001', TRUE, TRUE)`,
       [companyId, otherCompanyId, `29ABCDE${gstinNum}F1Z5`, `27ABCDE${gstinNum}F1Z5`]
     );
 

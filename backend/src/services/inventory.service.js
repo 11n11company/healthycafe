@@ -1125,6 +1125,9 @@ async function recordStockMovementTx(client, {
     ]
   );
 
+  const { syncAlertForBalanceTx } = require('./stock-lifecycle.service');
+  await syncAlertForBalanceTx(client, companyId, locationId, inventoryItemId);
+
   return ledRes.rows[0];
 }
 
@@ -1579,174 +1582,9 @@ async function createStockTransfer(companyId, userId, payload) {
  *   2. Prepared products (product_recipes & recipe_components)
  * Strict stock checking: rolls back transaction if any ingredient/item has insufficient stock.
  */
-async function consumeStockForInvoiceTx(client, { companyId, invoiceId, userId }) {
-  // Idempotency: verify if stock was already consumed for this invoice
-  const existingMov = await client.query(
-    `SELECT id FROM stock_movement_ledger
-     WHERE company_id = $1 AND source_type = 'INVOICE' AND source_id = $2
-     LIMIT 1`,
-    [companyId, invoiceId]
-  );
-  if (existingMov.rows.length > 0) {
-    // Already consumed (idempotent replay)
-    return { consumed: false, reason: 'ALREADY_CONSUMED' };
-  }
-
-  // Fetch invoice details and items
-  const invRes = await client.query(
-    'SELECT invoice_number FROM invoices WHERE id = $1 AND company_id = $2',
-    [invoiceId, companyId]
-  );
-  if (invRes.rows.length === 0) {
-    throw new InventoryError('Invoice not found.', 'NOT_FOUND', 404);
-  }
-  const invoiceNumber = invRes.rows[0].invoice_number;
-
-  const itemsRes = await client.query(
-    `SELECT id, product_id, quantity, item_name_snapshot, brand_name_snapshot
-     FROM invoice_items
-     WHERE invoice_id = $1 AND company_id = $2`,
-    [invoiceId, companyId]
-  );
-
-  const defaultLoc = await getDefaultStockLocation(client, companyId);
-
-  // Collect all stock requirements before deducting, aggregated by inventoryItemId
-  // so duplicate products (e.g. paid + reward item sharing the same inventory item)
-  // never collide on uq_stock_movement_source_item.
-  const deductionMap = new Map();
-  function addDeduction(entry) {
-    const existing = deductionMap.get(entry.inventoryItemId);
-    if (!existing) {
-      deductionMap.set(entry.inventoryItemId, {
-        ...entry,
-        reasons: [entry.reason]
-      });
-      return;
-    }
-    existing.quantity += entry.quantity;
-    existing.allowNegative = existing.allowNegative && entry.allowNegative;
-    if (entry.reason && !existing.reasons.includes(entry.reason)) {
-      existing.reasons.push(entry.reason);
-    }
-    existing.reason = existing.reasons.join('; ');
-    if (existing.recipeId !== entry.recipeId) {
-      existing.recipeId = existing.recipeId || entry.recipeId || null;
-      existing.recipeVersion = existing.recipeVersion || entry.recipeVersion || null;
-    }
-  }
-
-  for (const item of itemsRes.rows) {
-    const soldQty = Number(item.quantity);
-
-    // 1. Check direct product inventory mapping (packaged good)
-    const mapRes = await client.query(
-      `SELECT m.inventory_item_id, m.quantity_multiplier, i.sku, i.name, i.allow_negative_stock
-       FROM product_inventory_mappings m
-       JOIN inventory_items i ON m.inventory_item_id = i.id
-       WHERE m.product_id = $1 AND m.company_id = $2 AND m.is_active = TRUE`,
-      [item.product_id, companyId]
-    );
-
-    if (mapRes.rows.length > 0) {
-      const map = mapRes.rows[0];
-      const requiredQty = soldQty * Number(map.quantity_multiplier);
-      addDeduction({
-        inventoryItemId: map.inventory_item_id,
-        sku: map.sku,
-        name: map.name,
-        allowNegative: map.allow_negative_stock,
-        quantity: requiredQty,
-        sourceType: 'INVOICE',
-        sourceId: invoiceId,
-        sourceReference: invoiceNumber,
-        recipeId: null,
-        recipeVersion: null,
-        reason: `Sale of ${item.item_name_snapshot} (Qty: ${soldQty})`
-      });
-      continue;
-    }
-
-    // 2. Check recipe (prepared goods)
-    const recRes = await client.query(
-      `SELECT r.id AS recipe_id, r.version, r.yield_quantity,
-              rc.inventory_item_id, rc.quantity AS component_quantity,
-              i.sku, i.name, i.allow_negative_stock
-       FROM product_recipes r
-       JOIN recipe_components rc ON rc.recipe_id = r.id
-       JOIN inventory_items i ON rc.inventory_item_id = i.id
-       WHERE r.product_id = $1 AND r.company_id = $2 AND r.is_active = TRUE`,
-      [item.product_id, companyId]
-    );
-
-    if (recRes.rows.length > 0) {
-      for (const row of recRes.rows) {
-        const yieldQty = Number(row.yield_quantity || 1);
-        const compQty = Number(row.component_quantity);
-        const requiredQty = (soldQty * compQty) / yieldQty;
-
-        addDeduction({
-          inventoryItemId: row.inventory_item_id,
-          sku: row.sku,
-          name: row.name,
-          allowNegative: row.allow_negative_stock,
-          quantity: requiredQty,
-          sourceType: 'INVOICE',
-          sourceId: invoiceId,
-          sourceReference: invoiceNumber,
-          recipeId: row.recipe_id,
-          recipeVersion: row.version,
-          reason: `Recipe consumption for ${item.item_name_snapshot} (Qty: ${soldQty})`
-        });
-      }
-    }
-  }
-
-  const deductions = Array.from(deductionMap.values());
-
-  // Preflight check: verify all deductions have sufficient stock
-  for (const d of deductions) {
-    if (!d.allowNegative) {
-      const balRes = await client.query(
-        `SELECT COALESCE(quantity_on_hand, 0) AS on_hand
-         FROM stock_balances
-         WHERE company_id = $1 AND inventory_item_id = $2 AND location_id = $3
-         FOR UPDATE`,
-        [companyId, d.inventoryItemId, defaultLoc.id]
-      );
-
-      const onHand = balRes.rows.length > 0 ? Number(balRes.rows[0].on_hand) : 0;
-      if (onHand < d.quantity) {
-        throw new InventoryError(
-          `INSUFFICIENT_STOCK: Item "${d.name}" (SKU: ${d.sku}) has insufficient stock. Available: ${onHand.toFixed(2)}, Required: ${d.quantity.toFixed(2)}.`,
-          'INSUFFICIENT_STOCK',
-          400
-        );
-      }
-    }
-  }
-
-  // Execute all stock movements
-  const postedMovements = [];
-  for (const d of deductions) {
-    const mov = await recordStockMovementTx(client, {
-      companyId,
-      inventoryItemId: d.inventoryItemId,
-      locationId: defaultLoc.id,
-      movementType: 'SALE',
-      quantity: toDecimalString(-Math.abs(d.quantity), 4),
-      sourceType: d.sourceType,
-      sourceId: d.sourceId,
-      sourceReference: d.sourceReference,
-      recipeId: d.recipeId,
-      recipeVersion: d.recipeVersion,
-      userId,
-      reason: d.reason
-    });
-    postedMovements.push(mov);
-  }
-
-  return { consumed: true, count: postedMovements.length, movements: postedMovements };
+async function consumeStockForInvoiceTx(client, { companyId, invoiceId, userId, locationId = null, tableSessionId = null }) {
+  const { consumeOrderForInvoiceTx } = require('./stock-lifecycle.service');
+  return await consumeOrderForInvoiceTx(client, { companyId, invoiceId, userId, locationId, tableSessionId });
 }
 
 // ============================================================================
@@ -2449,7 +2287,7 @@ async function getInventorySetupStatus(companyId) {
     lowStockRes,
     supCheck
   ] = await Promise.all([
-    pool.query('SELECT inventory_tracking_enabled, inventory_activated_at FROM companies WHERE id = $1', [companyId]),
+    pool.query('SELECT inventory_tracking_enabled, inventory_activated_at, COALESCE(stock_shortage_policy, \'WARNING_ONLY\') AS stock_shortage_policy FROM companies WHERE id = $1', [companyId]),
     pool.query('SELECT COUNT(*)::int AS cnt FROM units_of_measurement WHERE company_id = $1 AND is_active = TRUE', [companyId]),
     pool.query('SELECT COUNT(*)::int AS cnt FROM inventory_categories WHERE company_id = $1 AND is_active = TRUE', [companyId]),
     pool.query('SELECT COUNT(*)::int AS cnt FROM stock_locations WHERE company_id = $1 AND is_active = TRUE', [companyId]),
@@ -2488,6 +2326,7 @@ async function getInventorySetupStatus(companyId) {
   return {
     inventoryTrackingEnabled: Boolean(company.inventory_tracking_enabled),
     inventoryActivatedAt: company.inventory_activated_at,
+    stockShortagePolicy: company.stock_shortage_policy || 'WARNING_ONLY',
     completedSteps: completedCount,
     totalSteps: steps.length,
     progressPercent: Math.round((completedCount / steps.length) * 100),

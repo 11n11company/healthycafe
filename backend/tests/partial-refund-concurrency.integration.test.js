@@ -100,8 +100,8 @@ describe('Phase 3.3 — Partial Refund & Concurrency Verification', () => {
     // 3. Provision Tenant Company & Brand
     companyId = crypto.randomUUID();
     await pool.query(
-      `INSERT INTO companies (id, legal_name, trade_name, gstin, phone, address_line1, city, state_name, pincode)
-       VALUES ($1, 'Refund Test Cafe Co', '8it Refund Cafe', $2, '9876543219', 'Beach Rd', 'Kozhikode', 'Kerala', '673001');`,
+      `INSERT INTO companies (id, legal_name, trade_name, gstin, phone, address_line1, city, state_name, pincode, inventory_tracking_enabled)
+       VALUES ($1, 'Refund Test Cafe Co', '8it Refund Cafe', $2, '9876543219', 'Beach Rd', 'Kozhikode', 'Kerala', '673001', TRUE);`,
       [companyId, `32REFUND${uid}1Z1`]
     );
 

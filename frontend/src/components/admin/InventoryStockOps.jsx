@@ -29,6 +29,12 @@ export function InventoryStockOps({ initialSection = 'dashboard' }) {
   const [purchases, setPurchases] = useState([]);
   const [counts, setCounts] = useState([]);
   const [wastages, setWastages] = useState([]);
+  const [reservations, setReservations] = useState([]);
+  const [batchProductions, setBatchProductions] = useState([]);
+  const [batchRecipes, setBatchRecipes] = useState([]);
+  const [shortagePolicy, setShortagePolicy] = useState('WARNING_ONLY');
+  const [showBatchModal, setShowBatchModal] = useState(false);
+  const [batchForm, setBatchForm] = useState({ recipeId: '', locationId: '', batchesCount: '1', actualUsableOutput: '', wastageQuantity: '0', notes: '' });
 
   // Filters
   const [locationFilter, setLocationFilter] = useState('');
@@ -64,7 +70,7 @@ export function InventoryStockOps({ initialSection = 'dashboard' }) {
     if (!silent && isInit) setLoading(true);
     if (!silent) setError('');
     try {
-      const [dashRes, locRes, catRes, uomRes, supRes, purchRes, cntRes, wstRes] = await Promise.all([
+      const [dashRes, locRes, catRes, uomRes, supRes, purchRes, cntRes, wstRes, resRes, bpRes, setupRes] = await Promise.all([
         api.inventory.getDashboard({ ...(locationFilter ? { locationId: locationFilter } : {}), ...(categoryFilter ? { categoryId: categoryFilter } : {}), ...(search.trim() ? { search: search.trim() } : {}) }),
         api.inventory.listLocations(),
         api.inventory.listCategories(),
@@ -72,7 +78,10 @@ export function InventoryStockOps({ initialSection = 'dashboard' }) {
         api.inventory.listSuppliers(),
         api.inventory.listPurchases(),
         api.inventory.listStockCounts(),
-        api.inventory.listWastageAdjustments()
+        api.inventory.listWastageAdjustments(),
+        api.inventory.listReservations(locationFilter ? { locationId: locationFilter } : {}).catch(() => ({ data: [] })),
+        api.inventory.listBatchProductions().catch(() => ({ data: [] })),
+        api.inventory.getSetupStatus().catch(() => ({ data: null }))
       ]);
       if (reqId !== reqSeqRef.current) return;
       hasLoadedRef.current = true;
@@ -84,6 +93,9 @@ export function InventoryStockOps({ initialSection = 'dashboard' }) {
       setPurchases(Array.isArray(purchRes?.data) ? purchRes.data : []);
       setCounts(Array.isArray(cntRes?.data) ? cntRes.data : []);
       setWastages(Array.isArray(wstRes?.data) ? wstRes.data : []);
+      setReservations(Array.isArray(resRes?.data) ? resRes.data : []);
+      setBatchProductions(Array.isArray(bpRes?.data) ? bpRes.data : []);
+      if (setupRes?.data?.stockShortagePolicy) setShortagePolicy(setupRes.data.stockShortagePolicy);
     } catch (err) {
       if (reqId !== reqSeqRef.current) return;
       if (!silent || isInit) setError(err?.message || 'Failed to load inventory operations.');
@@ -248,6 +260,37 @@ export function InventoryStockOps({ initialSection = 'dashboard' }) {
     }
   };
 
+  const handlePolicyChange = async (policy) => {
+    try {
+      await api.inventory.updateShortagePolicy({ policy, locationId: locationFilter || null });
+      setShortagePolicy(policy);
+      setFeedback({ type: 'success', text: `Shortage policy updated to ${policy}.` });
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err.message || 'Failed to update shortage policy.' });
+    }
+  };
+
+  const handleRecordBatch = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await api.inventory.recordBatchProduction({
+        recipeId: batchForm.recipeId,
+        locationId: batchForm.locationId || locations[0]?.id,
+        batchesCount: Number(batchForm.batchesCount || 1),
+        actualUsableOutput: Number(batchForm.actualUsableOutput),
+        wastageQuantity: Number(batchForm.wastageQuantity || 0),
+        notes: batchForm.notes || undefined
+      });
+      setShowBatchModal(false);
+      setBatchForm({ recipeId: '', locationId: '', batchesCount: '1', actualUsableOutput: '', wastageQuantity: '0', notes: '' });
+      await loadAll({ silent: true });
+      setFeedback({ type: 'success', text: 'Batch production recorded.' });
+    } catch (err) {
+      setFeedback({ type: 'danger', text: err.message || 'Failed to record batch production.' });
+    } finally { setSaving(false); }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <PageHeader
@@ -262,6 +305,8 @@ export function InventoryStockOps({ initialSection = 'dashboard' }) {
         actions={
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
             <Button size="sm" variant={section === 'dashboard' ? 'primary' : 'secondary'} onClick={() => setSection('dashboard')}>Dashboard</Button>
+            <Button size="sm" variant={section === 'reservations' ? 'primary' : 'secondary'} onClick={() => setSection('reservations')}>Reservations ({reservations.length})</Button>
+            <Button size="sm" variant={section === 'batch' ? 'primary' : 'secondary'} onClick={() => setSection('batch')}>Batch Prod. ({batchProductions.length})</Button>
             <Button size="sm" variant={section === 'suppliers' ? 'primary' : 'secondary'} onClick={() => setSection('suppliers')}>Suppliers ({suppliers.length})</Button>
             <Button size="sm" variant={section === 'purchases' ? 'primary' : 'secondary'} onClick={() => setSection('purchases')}>Purchases ({purchases.length})</Button>
             <Button size="sm" variant={section === 'counts' ? 'primary' : 'secondary'} onClick={() => setSection('counts')}>
@@ -302,8 +347,20 @@ export function InventoryStockOps({ initialSection = 'dashboard' }) {
                   <div style={{ fontSize: '1.35rem', fontWeight: 800 }}>₹{Number(summary.receivedTodayValue || 0).toFixed(2)}</div>
                 </div>
                 <div className="ui-card" style={{ marginBottom: 0 }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Wastage Today</div>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 800 }}>₹{Number(summary.wastageTodayValue || 0).toFixed(2)}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Sales Consumed Today</div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800 }}>₹{Number(summary.consumedTodayValue || 0).toFixed(2)}</div>
+                </div>
+                <div className="ui-card" style={{ marginBottom: 0 }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Batch / Wastage Today</div>
+                  <div style={{ fontSize: '1.15rem', fontWeight: 800 }}>₹{Number(summary.batchTodayValue || 0).toFixed(2)} / ₹{Number(summary.wastageTodayValue || 0).toFixed(2)}</div>
+                </div>
+                <div className="ui-card" style={{ marginBottom: 0 }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Active Reservations</div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800 }}>{summary.activeReservationsCount || 0}</div>
+                </div>
+                <div className="ui-card" style={{ marginBottom: 0 }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Missing Recipes</div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: (summary.productsMissingRecipes || 0) > 0 ? '#B45309' : '#0F6D45' }}>{summary.productsMissingRecipes || 0}</div>
                 </div>
               </div>
 
@@ -335,6 +392,16 @@ export function InventoryStockOps({ initialSection = 'dashboard' }) {
                       {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select>
                   </div>
+                  {canManage && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-muted)' }}>Shortage Policy:</span>
+                      <select className="form-control" value={shortagePolicy} onChange={(e) => handlePolicyChange(e.target.value)} style={{ width: 'auto' }}>
+                        <option value="WARNING_ONLY">Warning Only</option>
+                        <option value="BLOCK_ORDER">Block Insufficient Orders</option>
+                        <option value="DISABLED">Disabled</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 {itemsList.length === 0 ? (
@@ -608,7 +675,117 @@ export function InventoryStockOps({ initialSection = 'dashboard' }) {
               )}
             </div>
           )}
+
+          {/* ACTIVE STOCK RESERVATIONS */}
+          {section === 'reservations' && (
+            <div className="ui-card">
+              <div style={{ fontWeight: 700, marginBottom: '0.75rem' }}>Active Stock Reservations ({reservations.length})</div>
+              {reservations.length === 0 ? (
+                <EmptyState title="No active stock reservations" description="Accepted dine-in, QR, and parcel orders reserve required ingredients here until billed or cancelled." />
+              ) : (
+                <TableScrollContainer>
+                  <table className="ui-table">
+                    <thead>
+                      <tr>
+                        <th>Ingredient</th>
+                        <th>Product / Source</th>
+                        <th>Table / Location</th>
+                        <th>Reserved Qty</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {reservations.map((r) => (
+                        <tr key={r.id}>
+                          <td><strong>{r.ingredient_name}</strong> <span className="mono text-xs">({r.sku})</span></td>
+                          <td>{r.product_name || '—'} <span className="text-xs text-muted">({r.source_type})</span></td>
+                          <td>{r.table_label || r.location_name}</td>
+                          <td className="mono"><strong>{Number(r.reserved_quantity).toFixed(2)} {r.uom_code}</strong></td>
+                          <td><Badge variant="warning">{r.status}</Badge></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableScrollContainer>
+              )}
+            </div>
+          )}
+
+          {/* BATCH PRODUCTION */}
+          {section === 'batch' && (
+            <div className="ui-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                <div style={{ fontWeight: 700 }}>Batch Production Runs ({batchProductions.length})</div>
+                {canManage && (
+                  <Button size="sm" variant="primary" onClick={async () => {
+                    try {
+                      const dash = await api.inventory.getRecipeDashboard({});
+                      const prods = (dash?.data?.products || []).filter((p) => p.hasActiveRecipe);
+                      const details = await Promise.all(prods.slice(0, 30).map((p) => api.inventory.getRecipeCosting(p.id).catch(() => null)));
+                      setBatchRecipes(details.map((d) => d?.data?.recipe).filter((r) => r && r.is_batch_recipe && r.prepared_inventory_item_id));
+                    } catch { setBatchRecipes([]); }
+                    setShowBatchModal(true);
+                  }}><Plus size={14} /> Record Batch</Button>
+                )}
+              </div>
+              {batchProductions.length === 0 ? (
+                <EmptyState title="No batch productions recorded" description="Record batch runs for prepared intermediates (e.g. brownies, sauces) to deduct raw ingredients and stock finished portions." />
+              ) : (
+                <TableScrollContainer>
+                  <table className="ui-table">
+                    <thead>
+                      <tr>
+                        <th>Batch #</th>
+                        <th>Recipe / Prepared Item</th>
+                        <th>Usable Output</th>
+                        <th>Wastage</th>
+                        <th>Total Raw Cost</th>
+                        <th>Unit Cost</th>
+                        <th>By</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {batchProductions.map((bp) => (
+                        <tr key={bp.id}>
+                          <td className="mono"><strong>{bp.batch_number}</strong></td>
+                          <td>{bp.product_name} {bp.prepared_item_name ? `→ ${bp.prepared_item_name}` : ''}</td>
+                          <td className="mono">{Number(bp.actual_usable_output).toFixed(2)}</td>
+                          <td className="mono">{Number(bp.wastage_quantity || 0).toFixed(2)}</td>
+                          <td className="mono">₹{Number(bp.total_raw_cost).toFixed(2)}</td>
+                          <td className="mono">₹{Number(bp.unit_cost_produced).toFixed(2)}</td>
+                          <td>{bp.created_by_name}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableScrollContainer>
+              )}
+            </div>
+          )}
         </>
+      )}
+
+      {/* Batch Production Modal */}
+      {showBatchModal && (
+        <Modal isOpen={showBatchModal} onClose={() => setShowBatchModal(false)} title="Record Batch Production">
+          <form onSubmit={handleRecordBatch} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <select className="form-control" required value={batchForm.recipeId} onChange={(e) => setBatchForm({ ...batchForm, recipeId: e.target.value })}>
+              <option value="">Select Batch Recipe...</option>
+              {batchRecipes.map((r) => <option key={r.id} value={r.id}>{r.recipe_name || 'Batch Recipe'} (v{r.version})</option>)}
+            </select>
+            <select className="form-control" value={batchForm.locationId} onChange={(e) => setBatchForm({ ...batchForm, locationId: e.target.value })}>
+              <option value="">Default Location</option>
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem' }}>
+              <input className="form-control" type="number" step="0.01" placeholder="Batches" value={batchForm.batchesCount} onChange={(e) => setBatchForm({ ...batchForm, batchesCount: e.target.value })} />
+              <input className="form-control" type="number" step="0.01" required placeholder="Usable Output" value={batchForm.actualUsableOutput} onChange={(e) => setBatchForm({ ...batchForm, actualUsableOutput: e.target.value })} />
+              <input className="form-control" type="number" step="0.01" placeholder="Wastage" value={batchForm.wastageQuantity} onChange={(e) => setBatchForm({ ...batchForm, wastageQuantity: e.target.value })} />
+            </div>
+            <input className="form-control" placeholder="Notes (optional)" value={batchForm.notes} onChange={(e) => setBatchForm({ ...batchForm, notes: e.target.value })} />
+            <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Recording...' : 'Record Batch Production'}</Button>
+          </form>
+        </Modal>
       )}
 
       {/* Supplier Modal */}

@@ -129,8 +129,8 @@ describe('Inventory & Stock Management Integration Tests', () => {
 
     // 1. Setup Companies
     const compARes = await pool.query(`
-      INSERT INTO companies (legal_name, trade_name, gstin, phone, email, address_line1, city, state_name, state_code, pincode, currency_code, is_active)
-      VALUES ('Phase 18 Cafe Retail Ltd', '8it Cafe A', '29AABCP1801A1Z1', '+919876541801', 'invA@cafe.internal', 'MG Road 18', 'Bengaluru', 'Karnataka', '29', '560001', 'INR', TRUE)
+      INSERT INTO companies (legal_name, trade_name, gstin, phone, email, address_line1, city, state_name, state_code, pincode, currency_code, is_active, inventory_tracking_enabled)
+      VALUES ('Phase 18 Cafe Retail Ltd', '8it Cafe A', '29AABCP1801A1Z1', '+919876541801', 'invA@cafe.internal', 'MG Road 18', 'Bengaluru', 'Karnataka', '29', '560001', 'INR', TRUE, TRUE)
       RETURNING id;
     `);
     companyAId = compARes.rows[0].id;
