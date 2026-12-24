@@ -2928,7 +2928,7 @@ async function getCashierDailySummary({ companyId, cashierId, date = null, dbCli
     if (err.code !== '42P01') throw err;
   }
 
-  const expectedCashInDrawer = Math.max(0, openingFloat + cashAmount - totalRefunded - drawerOutflow);
+  const expectedCashInDrawer = openingFloat + cashAmount - totalRefunded - drawerOutflow;
 
   return {
     cashier_id: cashierId,

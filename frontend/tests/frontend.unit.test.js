@@ -2851,5 +2851,17 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(appCode.includes('CashierExpenses') && headerCode.includes('Expenses'));
       assert.ok(apiCode.includes('expenses:') && apiCode.includes('seedStarterCategories') && apiCode.includes('generateDueRecurring') && apiCode.includes('reversePayment'));
     });
+
+    it('Phase 6 Integrated Financial Reports, P&L, Product Profitability, Loyalty & Cash Movements are wired', () => {
+      const finPanel = fs.readFileSync(path.join(__dirname, '../src/components/reports/FinancialReportsPanel.jsx'), 'utf8');
+      const rptScreen = fs.readFileSync(path.join(__dirname, '../src/components/reports/ReportsScreen.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(finPanel.includes('Estimated Operating Profit') && finPanel.includes('Product Profitability') && finPanel.includes('Loyalty Performance') && finPanel.includes('Cash Movements') && finPanel.includes('subscribeStaffRealtime'));
+      assert.ok(rptScreen.includes('FinancialReportsPanel') && rptScreen.includes('financial_pnl'));
+      assert.ok(dashCode.includes('financial_pnl') && dashCode.includes('FinancialReportsPanel'));
+      assert.ok(apiCode.includes('getProfitability') && apiCode.includes('getProductProfitability') && apiCode.includes('getLoyaltyPerformance') && apiCode.includes('getCashMovements'));
+    });
   });
 });

@@ -269,8 +269,12 @@ function createExpenseRouter() {
       if (roleCode === 'CASHIER') {
         await expenseService.getExpenseDetail(req.tenant.companyId, req.params.id, { recordedByFilter: req.user.id });
       }
-      const { fullPath, fileName } = await expenseService.getExpenseAttachmentPath(req.tenant.companyId, req.params.id);
-      return res.download(fullPath, fileName);
+      const { buffer, contentType, fileName } = await expenseService.getExpenseAttachmentContent(req.tenant.companyId, req.params.id);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName.replace(/"/g, '')}"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.status(200).send(buffer);
     } catch (err) {
       return handleErr(res, err, next, req.id || null);
     }

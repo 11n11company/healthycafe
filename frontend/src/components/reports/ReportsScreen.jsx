@@ -22,6 +22,9 @@ const ReportPdfModal = React.lazy(() =>
 const CashierWiseReport = React.lazy(() =>
   import('./CashierWiseReport').then((m) => ({ default: m.CashierWiseReport }))
 );
+const FinancialReportsPanel = React.lazy(() =>
+  import('./FinancialReportsPanel').then((m) => ({ default: m.FinancialReportsPanel }))
+);
 import {
   ReportDocumentHeader,
   BusinessOverviewGrid,
@@ -254,7 +257,8 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
           <ResponsiveTabs
             tabs={[
               { id: 'overview', label: 'Business Overview' },
-              { id: 'cashier_wise', label: 'Cashier-wise Sales Report' }
+              { id: 'cashier_wise', label: 'Cashier-wise Sales Report' },
+              { id: 'financial_pnl', label: 'Financial & P&L Analytics' }
             ]}
             activeId={reportSection}
             onSelect={setReportSection}
@@ -262,7 +266,11 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
         </div>
       )}
 
-      {reportSection === 'cashier_wise' && canViewCashierWise ? (
+      {reportSection === 'financial_pnl' && canViewCashierWise ? (
+        <Suspense fallback={<div className="rpt-empty-cell">Loading financial analytics...</div>}>
+          <FinancialReportsPanel />
+        </Suspense>
+      ) : reportSection === 'cashier_wise' && canViewCashierWise ? (
         <Suspense fallback={<div className="rpt-empty-cell">Loading cashier-wise report...</div>}>
           <CashierWiseReport />
         </Suspense>

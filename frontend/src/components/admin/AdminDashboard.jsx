@@ -24,6 +24,7 @@ const ProductRecipeManager = React.lazy(() => import('./ProductRecipeManager').t
 const ExpenseAdmin = React.lazy(() => import('./ExpenseAdmin').then((m) => ({ default: m.ExpenseAdmin })));
 const PrinterAgentAdmin = React.lazy(() => import('./PrinterAgentAdmin').then((m) => ({ default: m.PrinterAgentAdmin })));
 const ReportsScreen = React.lazy(() => import('../reports/ReportsScreen').then((m) => ({ default: m.ReportsScreen })));
+const FinancialReportsPanel = React.lazy(() => import('../reports/FinancialReportsPanel').then((m) => ({ default: m.FinancialReportsPanel })));
 const ReceiptModal = React.lazy(() => import('../pos/ReceiptModal').then((m) => ({ default: m.ReceiptModal })));
 const EditInvoiceModal = React.lazy(() => import('./EditInvoiceModal').then((m) => ({ default: m.EditInvoiceModal })));
 import { useFullscreen } from '../../hooks/useFullscreen';
@@ -102,6 +103,7 @@ const PAGE_META = {
   exp_approvals: { title: 'Pending Approvals', desc: 'Review and approve or reject cashier-submitted expenses.' },
   exp_recurring: { title: 'Recurring Expenses', desc: 'Manage rent, salaries, utilities and recurring reminders.' },
   exp_reports: { title: 'Expense Reports', desc: 'Category, payment-method, outlet and employee expense breakdowns.' },
+  financial_pnl: { title: 'Financial & P&L Analytics', desc: 'Estimated operating profit, historical COGS, product profitability, and cash movements.' },
   customers: { title: 'Customers', desc: 'Customer CRM profiles, mobile identities, and consents.' },
   loyalty: { title: 'Loyalty & Rewards', desc: 'Configure streak duration, minimum spend, reward product, and points.' },
   digital_menu: { title: 'Digital Menu', desc: 'Configure public QR digital menu visibility, branding, and table QR codes.' },
@@ -1033,6 +1035,15 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
             >
               <span className="saas-nav-icon"><BarChart3 className="ui-icon" aria-hidden="true" /></span>
               <span className="saas-nav-text">Expense Reports</span>
+            </button>
+
+            <button
+              type="button"
+              className={`saas-nav-item ${activeTab === 'financial_pnl' ? 'active' : ''}`}
+              onClick={() => handleSelectTab('financial_pnl')}
+            >
+              <span className="saas-nav-icon"><TrendingUp className="ui-icon" aria-hidden="true" /></span>
+              <span className="saas-nav-text">Financial &amp; P&amp;L</span>
             </button>
           </div>
         </div>
@@ -2318,6 +2329,7 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
             {activeTab === 'exp_approvals' && <ExpenseAdmin initialSubTab="approvals" />}
             {activeTab === 'exp_recurring' && <ExpenseAdmin initialSubTab="recurring" />}
             {activeTab === 'exp_reports' && <ExpenseAdmin initialSubTab="reports" />}
+            {activeTab === 'financial_pnl' && <FinancialReportsPanel initialTab="overview" />}
             {activeTab === 'brands' && <CompanyBrandAdmin />}
             {activeTab === 'catalog' && <ProductCategoryAdmin initialTab="products" />}
             {activeTab === 'categories' && <ProductCategoryAdmin initialTab="categories" />}

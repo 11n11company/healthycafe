@@ -121,7 +121,18 @@ function resolveDateRange(preset = 'today', startDate = null, endDate = null) {
       };
     }
 
-    case 'last_month': {
+    case 'last_7_days': {
+      const sevenDaysAgo = new Date(Date.parse(`${ist.dateStr}T00:00:00+05:30`) - (6 * 86400000));
+      const sIst = getISTDateParts(sevenDaysAgo);
+      const start = makeISTBoundary(sIst.year, sIst.month, sIst.day, 0, 0, 0, 0);
+      const nextDay = new Date(Date.parse(`${ist.dateStr}T00:00:00+05:30`) + 86400000);
+      const nIst = getISTDateParts(nextDay);
+      const end = makeISTBoundary(nIst.year, nIst.month, nIst.day, 0, 0, 0, 0);
+      return { start, end, startDate: sIst.dateStr, endDate: ist.dateStr, preset: 'last_7_days', label: `Last 7 Days (${sIst.dateStr} to ${ist.dateStr})` };
+    }
+
+    case 'last_month':
+    case 'previous_month': {
       const lastMonthYear = ist.month === 1 ? ist.year - 1 : ist.year;
       const lastMonth = ist.month === 1 ? 12 : ist.month - 1;
       const start = makeISTBoundary(lastMonthYear, lastMonth, 1, 0, 0, 0, 0);
@@ -2641,6 +2652,8 @@ async function getWastageReport(companyId, options = {}) {
 module.exports = {
   ReportsError,
   STATUTORY_DISCLAIMER,
+  getISTDateParts,
+  makeISTBoundary,
   resolveDateRange,
   getDashboardSummary,
   getDailySalesReport,

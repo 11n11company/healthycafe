@@ -10,6 +10,7 @@ const sharp = require('sharp');
 const {
   S3Client,
   PutObjectCommand,
+  GetObjectCommand,
   ListObjectsV2Command,
   DeleteObjectCommand
 } = require('@aws-sdk/client-s3');
@@ -221,10 +222,81 @@ async function cleanupOrphanProductImages({
   return { scanned, referenced: referenced.size, deleted };
 }
 
+/**
+ * Saves a private tenant-scoped object (e.g. expense receipt) to R2 or local private disk.
+ * Never exposes a public URL.
+ */
+async function savePrivateAttachment({
+  buffer,
+  companyId,
+  fileName,
+  contentType = 'application/octet-stream',
+  localRoot,
+  storageConfig = config.storage,
+  r2Client = null
+}) {
+  const safeCompany = path.basename(String(companyId));
+  const safeFile = path.basename(String(fileName));
+  if (storageConfig?.driver === 'r2') {
+    const client = r2Client || getR2Client(storageConfig.r2);
+    const key = `expense-attachments/${safeCompany}/${safeFile}`;
+    await client.send(
+      new PutObjectCommand({
+        Bucket: storageConfig.r2.mediaBucket,
+        Key: key,
+        Body: buffer,
+        ContentType: contentType,
+        CacheControl: 'private, no-store'
+      })
+    );
+    return { driver: 'r2', key: safeFile, fullKey: key, bytes: buffer.length };
+  }
+
+  const dir = path.join(localRoot, safeCompany);
+  await fs.promises.mkdir(dir, { recursive: true });
+  const fullPath = path.join(dir, safeFile);
+  await fs.promises.writeFile(fullPath, buffer);
+  return { driver: 'local', key: safeFile, fullPath, bytes: buffer.length };
+}
+
+/**
+ * Retrieves a private tenant-scoped attachment buffer from R2 or local disk.
+ */
+async function readPrivateAttachment({
+  companyId,
+  fileName,
+  localRoot,
+  storageConfig = config.storage,
+  r2Client = null
+}) {
+  const safeCompany = path.basename(String(companyId));
+  const safeFile = path.basename(String(fileName));
+  const fullPath = path.join(localRoot, safeCompany, safeFile);
+
+  if (storageConfig?.driver === 'r2') {
+    const client = r2Client || getR2Client(storageConfig.r2);
+    const key = `expense-attachments/${safeCompany}/${safeFile}`;
+    try {
+      const obj = await client.send(new GetObjectCommand({ Bucket: storageConfig.r2.mediaBucket, Key: key }));
+      const chunks = [];
+      for await (const chunk of obj.Body) chunks.push(chunk);
+      return { buffer: Buffer.concat(chunks), contentType: obj.ContentType || 'application/octet-stream' };
+    } catch (err) {
+      if (!fs.existsSync(fullPath)) throw err;
+    }
+  }
+
+  if (!fs.existsSync(fullPath)) return null;
+  const buffer = await fs.promises.readFile(fullPath);
+  return { buffer, contentType: 'application/octet-stream' };
+}
+
 module.exports = {
   processProductImage,
   getR2Client,
   saveProductImage,
+  savePrivateAttachment,
+  readPrivateAttachment,
   getR2PublicImageUrl,
   extractReferencedFileNames,
   cleanupOrphanProductImages,

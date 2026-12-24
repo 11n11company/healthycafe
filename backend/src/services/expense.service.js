@@ -12,6 +12,7 @@ const crypto = require('node:crypto');
 const { pool } = require('../config/database');
 const { recordAuditEventTx } = require('./inventory.service');
 const { publishStaffDomainEvent } = require('./realtime-events.service');
+const { savePrivateAttachment, readPrivateAttachment } = require('./storage.service');
 
 class ExpenseError extends Error {
   constructor(message, code = 'EXPENSE_ERROR', statusCode = 400) {
@@ -1180,16 +1181,32 @@ async function generateDueRecurringDrafts(companyId, userId) {
 // 5. SECURE PRIVATE EXPENSE ATTACHMENTS
 // ============================================================================
 
-async function uploadTempExpenseAttachment(companyId, fileBuffer, originalName) {
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+const ALLOWED_ATTACHMENT_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.pdf', '.txt', '.bin']);
+
+function validateAttachment(fileBuffer, originalName) {
   if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
     throw new ExpenseError('Attachment file cannot be empty.', 'FILE_REQUIRED', 400);
   }
-  const dir = path.join(ATTACHMENTS_ROOT, companyId);
-  fs.mkdirSync(dir, { recursive: true });
-  const ext = path.extname(originalName || '').slice(0, 10) || '.bin';
+  if (fileBuffer.length > MAX_ATTACHMENT_BYTES) {
+    throw new ExpenseError('Attachment exceeds 5 MB limit.', 'FILE_TOO_LARGE', 400);
+  }
+  const ext = (path.extname(originalName || '') || '.bin').toLowerCase().slice(0, 10);
+  if (!ALLOWED_ATTACHMENT_EXTS.has(ext)) {
+    throw new ExpenseError('Unsupported attachment file type.', 'UNSUPPORTED_FILE_TYPE', 415);
+  }
+  return ext;
+}
+
+async function uploadTempExpenseAttachment(companyId, fileBuffer, originalName) {
+  const ext = validateAttachment(fileBuffer, originalName);
   const safeKey = `draft-${crypto.randomUUID()}${ext}`;
-  const fullPath = path.join(dir, safeKey);
-  fs.writeFileSync(fullPath, fileBuffer);
+  await savePrivateAttachment({
+    buffer: fileBuffer,
+    companyId,
+    fileName: safeKey,
+    localRoot: ATTACHMENTS_ROOT
+  });
   return {
     attachmentKey: safeKey,
     attachmentName: path.basename(originalName || 'receipt')
@@ -1197,16 +1214,18 @@ async function uploadTempExpenseAttachment(companyId, fileBuffer, originalName) 
 }
 
 async function saveExpenseAttachment(companyId, userId, expenseId, fileBuffer, originalName) {
+  const ext = validateAttachment(fileBuffer, originalName);
   const eRes = await pool.query('SELECT id FROM expenses WHERE id = $1 AND company_id = $2', [expenseId, companyId]);
   if (eRes.rows.length === 0) {
     throw new ExpenseError('Expense not found.', 'NOT_FOUND', 404);
   }
-  const dir = path.join(ATTACHMENTS_ROOT, companyId);
-  fs.mkdirSync(dir, { recursive: true });
-  const ext = path.extname(originalName || '').slice(0, 10) || '.bin';
   const safeKey = `${expenseId}-${crypto.randomUUID()}${ext}`;
-  const fullPath = path.join(dir, safeKey);
-  fs.writeFileSync(fullPath, fileBuffer);
+  await savePrivateAttachment({
+    buffer: fileBuffer,
+    companyId,
+    fileName: safeKey,
+    localRoot: ATTACHMENTS_ROOT
+  });
 
   const res = await pool.query(
     `UPDATE expenses
@@ -1216,6 +1235,30 @@ async function saveExpenseAttachment(companyId, userId, expenseId, fileBuffer, o
     [safeKey, path.basename(originalName || 'receipt'), expenseId, companyId]
   );
   return res.rows[0];
+}
+
+async function getExpenseAttachmentContent(companyId, expenseId) {
+  const res = await pool.query(
+    'SELECT attachment_key, attachment_name FROM expenses WHERE id = $1 AND company_id = $2',
+    [expenseId, companyId]
+  );
+  if (res.rows.length === 0 || !res.rows[0].attachment_key) {
+    throw new ExpenseError('Attachment not found.', 'NOT_FOUND', 404);
+  }
+  const safeKey = path.basename(res.rows[0].attachment_key);
+  const obj = await readPrivateAttachment({
+    companyId,
+    fileName: safeKey,
+    localRoot: ATTACHMENTS_ROOT
+  });
+  if (!obj) {
+    throw new ExpenseError('Attachment file missing on storage.', 'NOT_FOUND', 404);
+  }
+  return {
+    buffer: obj.buffer,
+    contentType: obj.contentType || 'application/octet-stream',
+    fileName: res.rows[0].attachment_name || safeKey
+  };
 }
 
 async function getExpenseAttachmentPath(companyId, expenseId) {
@@ -1416,6 +1459,7 @@ module.exports = {
   generateDueRecurringDrafts,
   uploadTempExpenseAttachment,
   saveExpenseAttachment,
+  getExpenseAttachmentContent,
   getExpenseAttachmentPath,
   getExpenseDashboardAndReport
 };

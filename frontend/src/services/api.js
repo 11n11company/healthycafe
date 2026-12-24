@@ -1240,7 +1240,15 @@ export const api = {
     getRefunds: (params = {}) => request(`/reports/refunds?${qs(params)}`),
     getTaxSummary: (params = {}) => request(`/reports/tax-summary?${qs(params)}`),
     getInventory: (locationId = '') => request(`/reports/inventory${locationId ? `?locationId=${locationId}` : ''}`),
-    getWastage: (params = {}) => request(`/reports/wastage?${qs(params)}`)
+    getWastage: (params = {}) => request(`/reports/wastage?${qs(params)}`),
+    getProfitability: (params = {}) => request(`/reports/profitability${qs(params) ? `?${qs(params)}` : ''}`),
+    getProductProfitability: (params = {}) => request(`/reports/product-profitability${qs(params) ? `?${qs(params)}` : ''}`),
+    getProductSalesDrilldown: (productId, params = {}) =>
+      request(`/reports/product-profitability/${encodeURIComponent(productId)}/sales${qs(params) ? `?${qs(params)}` : ''}`),
+    getLoyaltyPerformance: (params = {}) => request(`/reports/loyalty-performance${qs(params) ? `?${qs(params)}` : ''}`),
+    getSupplierFinancial: (params = {}) => request(`/reports/suppliers${qs(params) ? `?${qs(params)}` : ''}`),
+    getInventoryFinancial: (params = {}) => request(`/reports/inventory-financial${qs(params) ? `?${qs(params)}` : ''}`),
+    getCashMovements: (params = {}) => request(`/reports/cash-movements${qs(params) ? `?${qs(params)}` : ''}`)
   },
 
   // Audit Logs (Phase 13)
