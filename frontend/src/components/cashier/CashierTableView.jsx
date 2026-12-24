@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../../services/api';
 import { subscribeStaffRealtime } from '../../utils/realtimeClient';
 import { TableGrid } from '../tables/TableGrid';
+import { TableOpsModal } from '../tables/TableOpsModal';
 import { CheckoutModal } from '../pos/CheckoutModal';
 import { ReceiptModal } from '../pos/ReceiptModal';
 import { QrIncomingOrdersPanel } from './QrIncomingOrdersPanel';
@@ -22,6 +23,7 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
 
   // Modals state
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
+  const [tableOpsOpen, setTableOpsOpen] = useState(false);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [settledInvoice, setSettledInvoice] = useState(null);
   const [completedGroupSession, setCompletedGroupSession] = useState(null);
@@ -563,6 +565,23 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
                       )}
                       <button
                         type="button"
+                        onClick={() => setTableOpsOpen(true)}
+                        style={{
+                          marginTop: '8px',
+                          width: '100%',
+                          padding: '9px 14px',
+                          background: '#f0fdf4',
+                          border: '1px solid #86efac',
+                          borderRadius: '8px',
+                          color: '#166534',
+                          fontWeight: '600',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Transfer / Merge / Combine
+                      </button>
+                      <button
+                        type="button"
                         className="btn-back-to-tables"
                         onClick={() => setSelectedTable(null)}
                         style={{
@@ -610,6 +629,33 @@ export function CashierTableView({ company, onOpenPos = null, sharedQrState = nu
           )}
         </aside>
       </div>
+
+      {/* TABLE TRANSFER / MERGE / BILLING GROUPS / COMBINED BILL MODAL */}
+      <TableOpsModal
+        isOpen={tableOpsOpen}
+        onClose={() => setTableOpsOpen(false)}
+        selectedTable={selectedTable}
+        allTables={tables}
+        allowCombinedBilling={true}
+        onCompleted={async (msg) => {
+          setPrintNotification({ type: 'success', text: msg });
+          await fetchTables();
+          if (selectedTableRef.current) {
+            await loadTableDetails(selectedTableRef.current, true);
+          }
+        }}
+        onStartCombinedCheckout={async (combinedIds) => {
+          if (!selectedTable?.activeSession?.id) return;
+          const primaryId = selectedTable.activeSession.id;
+          const secondaryIds = combinedIds.filter((id) => id !== primaryId);
+          if (secondaryIds.length > 0) {
+            await api.tables.mergeSessions(primaryId, { sourceSessionIds: secondaryIds, reason: 'Combined multi-table billing' });
+            await fetchTables();
+            await loadTableDetails(selectedTable, true);
+          }
+          setCheckoutModalOpen(true);
+        }}
+      />
 
       {/* CHECKOUT MODAL CONNECTED DIRECTLY TO ACTIVE TABLE SESSION */}
       {checkoutModalOpen && sessionDetails && (

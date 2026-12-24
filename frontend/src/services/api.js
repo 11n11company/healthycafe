@@ -843,7 +843,24 @@ export const api = {
         body: payload
       });
     },
-    listKots: (sessionId) => request(`/tables/sessions/${sessionId}/kots`)
+    listKots: (sessionId) => request(`/tables/sessions/${sessionId}/kots`),
+    listBillingGroups: (tableId) => request(`/tables/${tableId}/billing-groups`),
+    createBillingGroup: (tableId, data = {}) => request(`/tables/${tableId}/billing-groups`, { method: 'POST', body: data }),
+    openBillingGroupSession: (tableId, groupId, data = {}) =>
+      request(`/tables/${tableId}/billing-groups/${groupId}/open`, { method: 'POST', body: data }),
+    transferSession: (sessionId, data) =>
+      request(`/tables/sessions/${sessionId}/transfer`, { method: 'POST', body: data }),
+    mergeSessions: (sessionId, data) =>
+      request(`/tables/sessions/${sessionId}/merge`, { method: 'POST', body: data }),
+    combinedCheckout: (sessionIds, checkoutData = {}, idempotencyKey = null) => {
+      const headers = {};
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      return request('/tables/sessions/combined-checkout', {
+        method: 'POST',
+        headers,
+        body: { sessionIds, ...checkoutData }
+      });
+    }
   },
 
   // Staff Users & Roles

@@ -2816,5 +2816,17 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(dashCode.includes('inv_recipes') && dashCode.includes('ProductRecipeManager'));
       assert.ok(apiCode.includes('getRecipeDashboard') && apiCode.includes('getRecipeCosting') && apiCode.includes('saveRecipe'));
     });
+
+    it('Phase 3A Advanced Table Management (Transfer, Merge, Billing Groups & Combined Billing) is wired', () => {
+      const tableOpsModal = fs.readFileSync(path.join(__dirname, '../src/components/tables/TableOpsModal.jsx'), 'utf8');
+      const cashierView = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierTableView.jsx'), 'utf8');
+      const waiterView = fs.readFileSync(path.join(__dirname, '../src/components/waiter/WaiterView.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(tableOpsModal.includes('Confirm Transfer') && tableOpsModal.includes('Merge Tables') && tableOpsModal.includes('Billing Groups') && tableOpsModal.includes('Combined Bill'));
+      assert.ok(cashierView.includes('TableOpsModal') && cashierView.includes('allowCombinedBilling={true}'));
+      assert.ok(waiterView.includes('TableOpsModal') && waiterView.includes('Transfer / Merge Tables'));
+      assert.ok(apiCode.includes('transferSession') && apiCode.includes('mergeSessions') && apiCode.includes('combinedCheckout'));
+    });
   });
 });
