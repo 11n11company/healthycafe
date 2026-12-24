@@ -2792,5 +2792,18 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(dashCode.includes('INVENTORY') && dashCode.includes('inv_setup') && dashCode.includes('inv_categories') && dashCode.includes('inv_units') && dashCode.includes('inv_items'));
       assert.ok(apiCode.includes('getSetupStatus') && apiCode.includes('seedStarterUoms') && apiCode.includes('createConversion'));
     });
+
+    it('Phase 2 Suppliers, Stock Purchases, Counts, Wastage & Cashier Stock Management are wired', () => {
+      const stockOps = fs.readFileSync(path.join(__dirname, '../src/components/admin/InventoryStockOps.jsx'), 'utf8');
+      const cashierStock = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierStockManagement.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const headerCode = fs.readFileSync(path.join(__dirname, '../src/components/layout/Header.jsx'), 'utf8');
+
+      assert.ok(stockOps.includes('Inventory Dashboard') && stockOps.includes('Suppliers') && stockOps.includes('subscribeStaffRealtime'));
+      assert.ok(cashierStock.includes('Cashier Stock Management') && cashierStock.includes('Receive Stock') && cashierStock.includes('Physical Count') && cashierStock.includes('Record Wastage'));
+      assert.ok(dashCode.includes('inv_suppliers') && dashCode.includes('inv_purchases') && dashCode.includes('inv_counts'));
+      assert.ok(appCode.includes('CashierStockManagement') && headerCode.includes('inventory:cashier_ops'));
+    });
   });
 });

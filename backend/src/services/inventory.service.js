@@ -1017,7 +1017,15 @@ async function recordStockMovementTx(client, {
   recipeVersion = null,
   userId = null,
   reason = null,
-  notes = null
+  notes = null,
+  inputQuantity = null,
+  inputUomId = null,
+  conversionFactorSnapshot = null,
+  conversionLabelSnapshot = null,
+  effectiveDate = null,
+  expiryDate = null,
+  batchNumber = null,
+  costMissing = false
 }) {
   const qtyNum = Number(quantity);
   const costNum = Number(unitCost);
@@ -1087,12 +1095,16 @@ async function recordStockMovementTx(client, {
        company_id, inventory_item_id, location_id, movement_type,
        quantity, balance_after, unit_cost, total_cost,
        source_type, source_id, source_reference,
-       recipe_id, recipe_version, created_by, reason, notes
+       recipe_id, recipe_version, created_by, reason, notes,
+       input_quantity, input_uom_id, conversion_factor_snapshot, conversion_label_snapshot,
+       effective_date, expiry_date, batch_number, cost_missing
      ) VALUES (
        $1, $2, $3, $4,
        $5, $6, $7, $8,
        $9, $10, $11,
-       $12, $13, $14, $15, $16
+       $12, $13, $14, $15, $16,
+       $17, $18, $19, $20,
+       COALESCE($21::date, CURRENT_DATE), $22::date, $23, $24
      ) RETURNING *`,
     [
       companyId, inventoryItemId, locationId, movementType,
@@ -1101,7 +1113,15 @@ async function recordStockMovementTx(client, {
       toDecimalString(costNum > 0 ? costNum : currentAvgCost, 4),
       toDecimalString(totalCost, 4),
       sourceType, sourceId, sourceReference,
-      recipeId, recipeVersion, userId, reason, notes
+      recipeId, recipeVersion, userId, reason, notes,
+      inputQuantity !== null && inputQuantity !== undefined ? toDecimalString(inputQuantity, 4) : null,
+      inputUomId || null,
+      conversionFactorSnapshot !== null && conversionFactorSnapshot !== undefined ? toDecimalString(conversionFactorSnapshot, 6) : null,
+      conversionLabelSnapshot || null,
+      effectiveDate || null,
+      expiryDate || null,
+      batchNumber || null,
+      Boolean(costMissing)
     ]
   );
 
@@ -2451,11 +2471,11 @@ async function getInventorySetupStatus(companyId) {
   const steps = [
     { key: 'measurement_units', step: 1, title: 'Measurement units', completed: uomRes.rows[0].cnt > 0, count: uomRes.rows[0].cnt, requiredForActivation: true },
     { key: 'ingredient_categories', step: 2, title: 'Ingredient categories', completed: catRes.rows[0].cnt > 0, count: catRes.rows[0].cnt, requiredForActivation: true },
-    { key: 'stock_locations', step: 3, title: 'Stock locations', completed: locRes.rows[0].cnt > 0, count: locRes.rows[0].cnt, requiredForActivation: false },
+    { key: 'stock_locations', step: 3, title: 'Stock locations', completed: locRes.rows[0].cnt > 0, count: locRes.rows[0].cnt, requiredForActivation: true },
     { key: 'ingredients', step: 4, title: 'Ingredient creation', completed: itemRes.rows[0].cnt > 0, count: itemRes.rows[0].cnt, requiredForActivation: true },
     { key: 'packaging_conversions', step: 5, title: 'Purchase & kitchen conversions', completed: convRes.rows[0].cnt > 0, count: convRes.rows[0].cnt, requiredForActivation: false },
     { key: 'suppliers', step: 6, title: 'Suppliers', completed: suppliersCount > 0, count: suppliersCount, requiredForActivation: false },
-    { key: 'opening_stock', step: 7, title: 'Opening stock', completed: openingRes.rows[0].cnt > 0, count: openingRes.rows[0].cnt, requiredForActivation: false },
+    { key: 'opening_stock', step: 7, title: 'Opening stock', completed: openingRes.rows[0].cnt > 0, count: openingRes.rows[0].cnt, requiredForActivation: true },
     { key: 'product_recipes', step: 8, title: 'Product recipes & SOPs', completed: recipeRes.rows[0].cnt > 0, count: recipeRes.rows[0].cnt, requiredForActivation: false },
     { key: 'low_stock_levels', step: 9, title: 'Low-stock thresholds', completed: lowStockRes.rows[0].cnt > 0, count: lowStockRes.rows[0].cnt, requiredForActivation: false },
     { key: 'activate_tracking', step: 10, title: 'Inventory activation', completed: Boolean(company.inventory_tracking_enabled), count: company.inventory_tracking_enabled ? 1 : 0, requiredForActivation: false }
@@ -2485,7 +2505,7 @@ async function activateInventoryTracking(companyId, userId, enabled = true) {
       const status = await getInventorySetupStatus(companyId);
       if (!status.readyToActivate) {
         throw new InventoryError(
-          'Cannot activate automatic inventory tracking until measurement units, ingredient categories, and at least one ingredient are configured.',
+          'Cannot activate automatic inventory tracking until measurement units, ingredient categories, stock locations, at least one ingredient, and opening stock are configured.',
           'SETUP_INCOMPLETE',
           400
         );

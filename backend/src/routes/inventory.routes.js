@@ -6,9 +6,10 @@
 
 const express = require('express');
 const inventoryService = require('../services/inventory.service');
+const inventoryOpsService = require('../services/inventory-ops.service');
 const { publishStaffDomainEvent } = require('../services/realtime-events.service');
 const { authenticate } = require('../middleware/authenticate');
-const { requirePermission } = require('../middleware/authorize');
+const { requirePermission, authorizeRoles } = require('../middleware/authorize');
 
 function createInventoryRouter() {
   const router = express.Router();
@@ -835,6 +836,192 @@ function createInventoryRouter() {
       }
     }
   );
+
+  // ==========================================================================
+  // Phase 2: Opening Stock, Suppliers, Purchases, Counts, Wastage & Cashier
+  // ==========================================================================
+  router.get('/dashboard', authenticate, requirePermission('inventory:read'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.getOutletInventoryDashboard(req.tenant.companyId, req.query || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/cashier/context', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.getCashierStockContext(req.tenant.companyId, req.query || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) { next(err); }
+  });
+
+  router.post('/opening-stock/initialize', authenticate, requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.initializeOpeningStock(req.tenant.companyId, req.user.id, req.body);
+      return res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.get('/suppliers', authenticate, requirePermission('inventory:read'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.listSuppliers(req.tenant.companyId, req.query || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/suppliers/:id', authenticate, requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.getSupplierById(req.tenant.companyId, req.params.id);
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.post('/suppliers', authenticate, requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.createSupplier(req.tenant.companyId, req.user.id, req.body);
+      return res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.patch('/suppliers/:id', authenticate, requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.updateSupplier(req.tenant.companyId, req.params.id, req.body);
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.post('/suppliers/:id/ingredients', authenticate, requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.linkSupplierIngredient(req.tenant.companyId, req.params.id, req.body);
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.post('/suppliers/:id/payments', authenticate, requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.recordSupplierPayment(req.tenant.companyId, req.user.id, req.params.id, req.body);
+      return res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.get('/purchases', authenticate, requirePermission('inventory:read'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.listStockPurchases(req.tenant.companyId, req.query || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/purchases/:id', authenticate, requirePermission('inventory:read'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.getStockPurchaseById(req.tenant.companyId, req.params.id);
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.post('/purchases', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER'), async (req, res, next) => {
+    try {
+      const idempotencyKey = req.body?.idempotencyKey || req.get('X-Idempotency-Key') || req.get('Idempotency-Key') || null;
+      const data = await inventoryOpsService.createStockPurchase(req.tenant.companyId, req.user.id, req.user.role, { ...req.body, idempotencyKey });
+      return res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.post('/purchases/:id/receive', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.receivePurchaseOrder(req.tenant.companyId, req.user.id, req.params.id, req.body || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.post('/purchases/:id/complete-costing', authenticate, requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.completePurchaseCosting(req.tenant.companyId, req.user.id, req.params.id, req.body?.items || []);
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.get('/stock-counts', authenticate, requirePermission('inventory:read'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.listStockCountSessions(req.tenant.companyId, req.query || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) { next(err); }
+  });
+
+  router.post('/stock-counts', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.submitStockCount(req.tenant.companyId, req.user.id, req.user.role, req.body);
+      return res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.post('/stock-counts/:id/review', authenticate, requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.reviewStockCountSession(req.tenant.companyId, req.user.id, req.params.id, req.body || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.get('/wastage-adjustments', authenticate, requirePermission('inventory:read'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.listWastageAndAdjustments(req.tenant.companyId, req.query || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) { next(err); }
+  });
+
+  router.post('/wastage-adjustments', authenticate, authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.submitWastageOrAdjustment(req.tenant.companyId, req.user.id, req.user.role, req.body);
+      return res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
+
+  router.post('/wastage-adjustments/:id/review', authenticate, requirePermission('inventory:adjust'), async (req, res, next) => {
+    try {
+      const data = await inventoryOpsService.reviewStockAdjustment(req.tenant.companyId, req.user.id, req.params.id, req.body || {});
+      return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: { code: err.code, message: err.message } });
+      next(err);
+    }
+  });
 
   return router;
 }

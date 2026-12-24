@@ -19,6 +19,7 @@ const CustomerPortalAdmin = React.lazy(() => import('./CustomerPortalAdmin').the
 const WhatsAppAutomationAdmin = React.lazy(() => import('./WhatsAppAutomationAdmin').then((m) => ({ default: m.WhatsAppAutomationAdmin })));
 const InventoryAdmin = React.lazy(() => import('./InventoryAdmin').then((m) => ({ default: m.InventoryAdmin })));
 const InventorySetupAndMasters = React.lazy(() => import('./InventorySetupAndMasters').then((m) => ({ default: m.InventorySetupAndMasters })));
+const InventoryStockOps = React.lazy(() => import('./InventoryStockOps').then((m) => ({ default: m.InventoryStockOps })));
 const PrinterAgentAdmin = React.lazy(() => import('./PrinterAgentAdmin').then((m) => ({ default: m.PrinterAgentAdmin })));
 const ReportsScreen = React.lazy(() => import('../reports/ReportsScreen').then((m) => ({ default: m.ReportsScreen })));
 const ReceiptModal = React.lazy(() => import('../pos/ReceiptModal').then((m) => ({ default: m.ReceiptModal })));
@@ -77,6 +78,9 @@ const PAGE_META = {
   inv_categories: { title: 'Ingredient Categories', desc: 'Organize raw materials, packaging, and prepared intermediates.' },
   inv_units: { title: 'Measurement Units', desc: 'Configure weight, volume, quantity, packaging, and kitchen units.' },
   inv_items: { title: 'Ingredients & Conversions', desc: 'Manage ingredient masters and nested unit conversions.' },
+  inv_suppliers: { title: 'Suppliers', desc: 'Manage suppliers, supplied ingredients, purchases, and payments.' },
+  inv_purchases: { title: 'Stock Purchases', desc: 'Record purchase orders, goods receipts, and opening stock.' },
+  inv_counts: { title: 'Stock Count', desc: 'Review physical stock counts and approve discrepancies.' },
   stock_movements: { title: 'Stock Movements', desc: 'Stock adjustments and transfers ledger.' },
   wastage: { title: 'Wastage & Adjustments', desc: 'Record and review wastage, spoilage, and stock adjustments.' },
   brands: { title: 'Brand Management', desc: 'Operating brands under your company.' },
@@ -787,6 +791,33 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
               >
                 <span className="saas-nav-icon"><Package className="ui-icon" aria-hidden="true" /></span>
                 <span className="saas-nav-text">Ingredients</span>
+              </button>
+
+              <button
+                type="button"
+                className={`saas-nav-item ${activeTab === 'inv_suppliers' ? 'active' : ''}`}
+                onClick={() => handleSelectTab('inv_suppliers')}
+              >
+                <span className="saas-nav-icon"><Users className="ui-icon" aria-hidden="true" /></span>
+                <span className="saas-nav-text">Suppliers</span>
+              </button>
+
+              <button
+                type="button"
+                className={`saas-nav-item ${activeTab === 'inv_purchases' ? 'active' : ''}`}
+                onClick={() => handleSelectTab('inv_purchases')}
+              >
+                <span className="saas-nav-icon"><ReceiptText className="ui-icon" aria-hidden="true" /></span>
+                <span className="saas-nav-text">Stock Purchases</span>
+              </button>
+
+              <button
+                type="button"
+                className={`saas-nav-item ${activeTab === 'inv_counts' ? 'active' : ''}`}
+                onClick={() => handleSelectTab('inv_counts')}
+              >
+                <span className="saas-nav-icon"><ClipboardList className="ui-icon" aria-hidden="true" /></span>
+                <span className="saas-nav-text">Stock Count</span>
               </button>
 
               <button
@@ -2198,13 +2229,16 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
               EMBEDDED MODULES (Reusable & Seamless, Code-Split via Suspense)
               =============================================================== */}
           <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-muted)' }}>Loading module...</div>}>
-            {activeTab === 'inventory' && <InventoryAdmin initialSubTab="overview" />}
+            {activeTab === 'inventory' && <InventoryStockOps initialSection="dashboard" />}
             {activeTab === 'inv_setup' && <InventorySetupAndMasters initialSection="setup" onNavigateTab={handleSelectTab} />}
             {activeTab === 'inv_categories' && <InventorySetupAndMasters initialSection="categories" onNavigateTab={handleSelectTab} />}
             {activeTab === 'inv_units' && <InventorySetupAndMasters initialSection="units" onNavigateTab={handleSelectTab} />}
             {activeTab === 'inv_items' && <InventorySetupAndMasters initialSection="items" onNavigateTab={handleSelectTab} />}
+            {activeTab === 'inv_suppliers' && <InventoryStockOps initialSection="suppliers" />}
+            {activeTab === 'inv_purchases' && <InventoryStockOps initialSection="purchases" />}
+            {activeTab === 'inv_counts' && <InventoryStockOps initialSection="counts" />}
             {activeTab === 'stock_movements' && <InventoryAdmin initialSubTab="adjustments" />}
-            {activeTab === 'wastage' && <InventoryAdmin initialSubTab="wastage" />}
+            {activeTab === 'wastage' && <InventoryStockOps initialSection="wastage" />}
             {activeTab === 'brands' && <CompanyBrandAdmin />}
             {activeTab === 'catalog' && <ProductCategoryAdmin initialTab="products" />}
             {activeTab === 'categories' && <ProductCategoryAdmin initialTab="categories" />}

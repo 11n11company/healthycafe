@@ -421,6 +421,7 @@ function createApp(options = {}) {
     '/checkout',
     '/waiter/tables',
     '/cashier/tables',
+    '/cashier/stock',
     '/tables',
     '/register',
     '/register/:token',

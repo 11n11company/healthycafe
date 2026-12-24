@@ -1015,6 +1015,55 @@ export const api = {
       request(`/inventory/conversions/${conversionId}`, { method: 'DELETE' }),
     previewConversion: (itemId, data) =>
       request(`/inventory/items/${itemId}/conversions/preview`, { method: 'POST', body: data }),
+    getDashboard: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/dashboard${s ? `?${s}` : ''}`);
+    },
+    getCashierContext: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/cashier/context${s ? `?${s}` : ''}`);
+    },
+    initializeOpeningStock: (data) =>
+      request('/inventory/opening-stock/initialize', { method: 'POST', body: data }),
+    listSuppliers: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/suppliers${s ? `?${s}` : ''}`);
+    },
+    getSupplier: (id) => request(`/inventory/suppliers/${id}`),
+    createSupplier: (data) => request('/inventory/suppliers', { method: 'POST', body: data }),
+    updateSupplier: (id, data) => request(`/inventory/suppliers/${id}`, { method: 'PATCH', body: data }),
+    linkSupplierIngredient: (id, data) => request(`/inventory/suppliers/${id}/ingredients`, { method: 'POST', body: data }),
+    recordSupplierPayment: (id, data) => request(`/inventory/suppliers/${id}/payments`, { method: 'POST', body: data }),
+    listPurchases: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/purchases${s ? `?${s}` : ''}`);
+    },
+    getPurchase: (id) => request(`/inventory/purchases/${id}`),
+    createPurchase: (data, idempotencyKey = null) => {
+      const headers = {};
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      return request('/inventory/purchases', { method: 'POST', headers, body: data });
+    },
+    receivePurchase: (id, data = {}) => request(`/inventory/purchases/${id}/receive`, { method: 'POST', body: data }),
+    completePurchaseCosting: (id, items) => request(`/inventory/purchases/${id}/complete-costing`, { method: 'POST', body: { items } }),
+    listStockCounts: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/stock-counts${s ? `?${s}` : ''}`);
+    },
+    submitStockCount: (data) => request('/inventory/stock-counts', { method: 'POST', body: data }),
+    reviewStockCount: (id, data) => request(`/inventory/stock-counts/${id}/review`, { method: 'POST', body: data }),
+    listWastageAdjustments: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/wastage-adjustments${s ? `?${s}` : ''}`);
+    },
+    submitWastageAdjustment: (data) => request('/inventory/wastage-adjustments', { method: 'POST', body: data }),
+    reviewWastageAdjustment: (id, data) => request(`/inventory/wastage-adjustments/${id}/review`, { method: 'POST', body: data }),
     listAlerts: () => request('/inventory/reports/low-stock'),
     listHistory: (params = {}) => {
       const q = new URLSearchParams(params);

@@ -114,6 +114,17 @@ export function Header({ currentView, setView, onOpenSwitchCashier, onOpenInvoic
             </button>
           )}
 
+          {(hasPermission('inventory:cashier_ops') || hasRole('CASHIER', 'STORE_MANAGER', 'ADMIN')) && (
+            <button
+              type="button"
+              className={`nav-tab-btn ${currentView === 'stock' ? 'active' : ''}`}
+              onClick={() => setView('stock')}
+            >
+              <Package className="ui-icon" aria-hidden="true" />
+              <span>Stock</span>
+            </button>
+          )}
+
           {canAccessAdmin && (
             <button
               type="button"

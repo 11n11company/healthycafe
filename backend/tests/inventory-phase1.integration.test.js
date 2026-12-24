@@ -15,7 +15,7 @@ describe('Phase 1 — Inventory Foundation, Categories, Units, Nested Conversion
 
     await pool.query(
       `INSERT INTO companies (id, legal_name, trade_name, gstin, phone, email, address_line1, city, state_name, state_code, pincode)
-       VALUES ($1, 'Inv Phase1 Pvt Ltd', 'InvPhase1', $2, '+919900001111', 'inv1@healthycafe.internal', '123 Main', 'Bengaluru', 'Karnataka', '29', '560001')`,
+       VALUES ($1, 'Inv Phase1 Test Pvt Ltd', 'InvPhase1', $2, '+919900001111', 'inv1@healthycafe.internal', '123 Main', 'Bengaluru', 'Karnataka', '29', '560001')`,
       [companyId, `29INVP${tag.slice(0, 4)}1Z5`]
     );
 
@@ -28,6 +28,8 @@ describe('Phase 1 — Inventory Foundation, Categories, Units, Nested Conversion
   });
 
   after(async () => {
+    await pool.query('DELETE FROM stock_movement_ledger WHERE company_id = $1', [companyId]);
+    await pool.query('DELETE FROM stock_balances WHERE company_id = $1', [companyId]);
     await pool.query('DELETE FROM ingredient_unit_conversions WHERE company_id = $1', [companyId]);
     await pool.query('DELETE FROM inventory_items WHERE company_id = $1', [companyId]);
     await pool.query('DELETE FROM inventory_categories WHERE company_id = $1', [companyId]);
@@ -147,6 +149,15 @@ describe('Phase 1 — Inventory Foundation, Categories, Units, Nested Conversion
   });
 
   it('activates inventory tracking once required setup steps are completed', async () => {
+    const itemsRes = await inventoryService.listInventoryItems(companyId);
+    const milk = itemsRes.items.find((i) => i.sku === 'MILK-001');
+    await inventoryService.setOpeningStock(companyId, userId, {
+      inventoryItemId: milk.id,
+      quantity: 5000,
+      unitCost: 0.06,
+      notes: 'Phase 1 opening stock for activation gate'
+    });
+
     const status = await inventoryService.getInventorySetupStatus(companyId);
     assert.strictEqual(status.readyToActivate, true);
 
