@@ -390,3 +390,47 @@ export function TopSellingProductsSection({ products = [], limit = 5 }) {
     </ReportLedgerCard>
   );
 }
+
+/**
+ * Expense Summary by Category for the selected reporting period.
+ */
+export function ExpenseSummarySection({ expenses }) {
+  const exp = expenses || {};
+  const byCat = Array.isArray(exp.byCategory) ? exp.byCategory : [];
+  const totalAmt = Number(exp.totalAmount || 0);
+  const count = Number(exp.count || 0);
+
+  return (
+    <ReportLedgerCard title="Expense Summary" rightHint={`${formatInt(count)} entries`}>
+      {byCat.length === 0 ? (
+        <div className="rpt-empty-cell">No expenses recorded in this reporting period.</div>
+      ) : (
+        <table className="rpt-table">
+          <thead>
+            <tr>
+              <th>Expense Type</th>
+              <th className="rpt-num">Entries</th>
+              <th className="rpt-num">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {byCat.map((cat, idx) => (
+              <tr key={cat.categoryId || idx}>
+                <td className="rpt-cell-strong">{safeText(cat.categoryName, 'Other')}</td>
+                <td className="rpt-num">{formatInt(cat.count || 0)}</td>
+                <td className="rpt-num rpt-cell-strong">{formatINR(cat.totalAmount || '0.00')}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td>Total Expenses</td>
+              <td className="rpt-num">{formatInt(count)}</td>
+              <td className="rpt-num">{formatINR(totalAmt.toFixed(2))}</td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </ReportLedgerCard>
+  );
+}

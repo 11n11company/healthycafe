@@ -6,93 +6,42 @@ import { BRAND_CONFIG } from '../../config/branding';
 function CafeBrandLogo() {
   return (
     <div className="cafe-brand-logo">
-      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-        {/* Coffee Cup Symbol */}
-        <div style={{ marginBottom: '2px', display: 'flex', justifyContent: 'center' }}>
-          <svg width="48" height="34" viewBox="0 0 52 38" fill="none">
-            {/* Steam */}
-            <path d="M 20 10 C 18 6, 24 4, 22 1" stroke="#70452D" strokeWidth="1.8" strokeLinecap="round" />
-            <path d="M 26 9 C 24 5, 30 3, 28 0.5" stroke="#70452D" strokeWidth="2" strokeLinecap="round" />
-            <path d="M 32 10 C 30 6, 36 4, 34 1" stroke="#70452D" strokeWidth="1.8" strokeLinecap="round" />
-            {/* Cup */}
-            <path
-              d="M 15 15 C 15 26, 20 30, 26 30 C 32 30, 37 26, 37 15 Z"
-              stroke="#70452D"
-              strokeWidth="2.4"
-              fill="#70452D"
-            />
-            {/* Saucer */}
-            <ellipse cx="26" cy="33" rx="16" ry="2.5" stroke="#70452D" strokeWidth="2.2" />
-            {/* Handle */}
-            <path
-              d="M 36 17 C 43 17, 44 25, 36 26"
-              stroke="#70452D"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-            />
-          </svg>
-        </div>
-
-        {/* HealthyCafe Title with Leaves */}
-        <div className="cafe-brand-title-wrap" style={{ display: 'flex', alignItems: 'baseline', position: 'relative' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <svg width="38" height="44" viewBox="0 0 40 46" fill="none" aria-hidden="true">
+          <path d="M9 10h22l1.5 4H7.5L9 10Z" stroke="#125C32" strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M12 6h16l1.2 4H10.8L12 6Z" stroke="#125C32" strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M9.5 14h21l-2.6 24a2.5 2.5 0 0 1-2.5 2.2H14.6a2.5 2.5 0 0 1-2.5-2.2L9.5 14Z" stroke="#125C32" strokeWidth="2.4" strokeLinejoin="round" />
+          <ellipse cx="20" cy="26.5" rx="5.2" ry="6.4" transform="rotate(-24 20 26.5)" fill="#125C32" />
+          <path d="M17.5 21.8c2 2.4 3 5.2 4.8 9.2" stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
           <span
             className="cafe-brand-title-text"
             style={{
-              fontFamily: "'Plus Jakarta Sans', serif",
-              fontSize: '2.5rem',
+              fontFamily: 'var(--font-ui)',
+              fontSize: '1.5rem',
               fontWeight: 800,
-              color: '#174D38',
-              letterSpacing: '-0.04em',
-              lineHeight: 1
+              color: '#111D18',
+              letterSpacing: '-0.025em',
+              lineHeight: 1.1
             }}
           >
             {BRAND_CONFIG.appName}
           </span>
-
-          {/* Leaf Accents */}
-          <svg
-            className="cafe-brand-leaf-accent"
-            width="26"
-            height="22"
-            viewBox="0 0 28 24"
-            fill="none"
-            style={{ position: 'absolute', right: '-18px', top: '-6px' }}
+          <span
+            className="cafe-brand-sub-text"
+            style={{
+              fontFamily: 'var(--font-body)',
+              fontSize: '0.88rem',
+              fontWeight: 500,
+              color: '#5A6B62',
+              marginTop: '2px',
+              lineHeight: 1.2
+            }}
           >
-            <path
-              d="M 4 20 C 6 10, 18 8, 26 6 C 24 16, 14 18, 4 20 Z"
-              fill="#28664A"
-            />
-            <path d="M 4 20 Q 14 14 26 6" stroke="#8BA78A" strokeWidth="1" />
-            <path
-              d="M 12 18 C 18 14, 25 15, 27 18 C 23 22, 16 21, 12 18 Z"
-              fill="#174D38"
-            />
-          </svg>
+            Cloud POS
+          </span>
         </div>
-
-        {/* Subtitle */}
-        <div
-          className="cafe-brand-sub-text"
-          style={{
-            fontFamily: "'Plus Jakarta Sans', sans-serif",
-            fontSize: '1.1rem',
-            fontWeight: 700,
-            color: '#174D38',
-            letterSpacing: '-0.02em',
-            marginTop: '4px',
-            textAlign: 'center'
-          }}
-        >
-          Cloud POS
-        </div>
-
-        {/* Subtle Green Underline Swoosh */}
-        <svg width="150" height="12" viewBox="0 0 150 12" fill="none" style={{ marginTop: '3px' }}>
-          <path
-            d="M 5 6 C 45 11, 105 11, 145 4 C 115 8, 55 9, 5 6 Z"
-            fill="#28664A"
-          />
-        </svg>
       </div>
     </div>
   );
@@ -146,7 +95,8 @@ export function LoginScreen() {
         <CafeBrandLogo />
 
         {/* Heading */}
-        <h2 className="cafe-login-heading">Sign In to your account</h2>
+        <h2 className="cafe-login-heading">Sign In</h2>
+        <p className="cafe-login-subtitle">Access your store management system</p>
 
         {/* Error Alert */}
         {error && (

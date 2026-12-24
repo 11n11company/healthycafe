@@ -1,29 +1,26 @@
--- Migration 068: Expense Categories, Expenses, Partial Payments, Cash Drawer Movements,
--- Recurring Expense Schedules, and Expense Approval/Correction History (Phase 5)
+-- Migration 069: Extend Expense Categories & Expenses (from 063_create_expenses),
+-- Add Recurring Expense Schedules, Partial Payments, Cash Drawer Movements & History
 
 BEGIN;
 
--- 1. Dynamic Expense Categories & Subcategories
-CREATE TABLE IF NOT EXISTS expense_categories (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  company_id UUID NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-  location_id UUID REFERENCES stock_locations(id) ON DELETE SET NULL,
-  parent_id UUID REFERENCES expense_categories(id) ON DELETE RESTRICT,
-  name VARCHAR(120) NOT NULL,
-  code VARCHAR(50) NOT NULL,
-  description TEXT,
-  expense_class VARCHAR(30) NOT NULL DEFAULT 'OPERATING'
-    CHECK (expense_class IN ('OPERATING', 'UTILITY', 'PAYROLL', 'RENT', 'MAINTENANCE', 'MARKETING', 'CAPITAL', 'OTHER')),
-  cashier_allowed BOOLEAN NOT NULL DEFAULT TRUE,
-  requires_approval BOOLEAN NOT NULL DEFAULT FALSE,
-  auto_approve_limit NUMERIC(14,2),
-  requires_receipt BOOLEAN NOT NULL DEFAULT FALSE,
-  allowed_payment_methods JSONB NOT NULL DEFAULT '["CASH","UPI","CARD","BANK_TRANSFER","CHEQUE","CREDIT"]'::jsonb,
-  is_active BOOLEAN NOT NULL DEFAULT TRUE,
-  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
-);
+-- 1. Extend expense_categories (created in 063_create_expenses)
+ALTER TABLE expense_categories
+  ADD COLUMN IF NOT EXISTS location_id UUID REFERENCES stock_locations(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS parent_id UUID REFERENCES expense_categories(id) ON DELETE RESTRICT,
+  ADD COLUMN IF NOT EXISTS code VARCHAR(50),
+  ADD COLUMN IF NOT EXISTS expense_class VARCHAR(30) NOT NULL DEFAULT 'OPERATING',
+  ADD COLUMN IF NOT EXISTS cashier_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS auto_approve_limit NUMERIC(14,2),
+  ADD COLUMN IF NOT EXISTS requires_receipt BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS allowed_payment_methods JSONB NOT NULL DEFAULT '["CASH","UPI","CARD","BANK_TRANSFER","CHEQUE","CREDIT"]'::jsonb;
+
+-- Backfill code for any pre-existing 063 expense_categories rows
+UPDATE expense_categories
+SET code = UPPER(REGEXP_REPLACE(name, '[^a-zA-Z0-9]+', '_', 'g')) || '_' || SUBSTRING(id::text, 1, 4)
+WHERE code IS NULL;
+
+ALTER TABLE expense_categories ALTER COLUMN code SET NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_expense_cat_company_code
   ON expense_categories(company_id, UPPER(code));
@@ -56,47 +53,48 @@ CREATE TABLE IF NOT EXISTS recurring_expense_schedules (
 CREATE INDEX IF NOT EXISTS idx_recurring_exp_company
   ON recurring_expense_schedules(company_id, is_active, next_due_date);
 
--- 3. Expenses Ledger (independent approval_status and payment_status)
-CREATE TABLE IF NOT EXISTS expenses (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  company_id UUID NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-  location_id UUID REFERENCES stock_locations(id) ON DELETE RESTRICT,
-  expense_number VARCHAR(60) NOT NULL,
-  category_id UUID NOT NULL REFERENCES expense_categories(id) ON DELETE RESTRICT,
-  category_name_snapshot VARCHAR(120) NOT NULL,
-  subcategory_id UUID REFERENCES expense_categories(id) ON DELETE SET NULL,
-  subcategory_name_snapshot VARCHAR(120),
-  expense_class_snapshot VARCHAR(30) NOT NULL DEFAULT 'OPERATING',
-  description TEXT NOT NULL,
-  amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
-  paid_amount NUMERIC(14,2) NOT NULL DEFAULT 0.00 CHECK (paid_amount >= 0),
-  incurred_date DATE NOT NULL DEFAULT CURRENT_DATE,
-  vendor_payee VARCHAR(150),
-  reference_number VARCHAR(100),
-  notes TEXT,
-  attachment_key TEXT,
-  attachment_name VARCHAR(255),
-  approval_status VARCHAR(20) NOT NULL DEFAULT 'APPROVED'
-    CHECK (approval_status IN ('DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'CANCELLED')),
-  payment_status VARCHAR(20) NOT NULL DEFAULT 'UNPAID'
-    CHECK (payment_status IN ('UNPAID', 'PARTIALLY_PAID', 'PAID')),
-  recurring_schedule_id UUID REFERENCES recurring_expense_schedules(id) ON DELETE SET NULL,
-  recurrence_period_key VARCHAR(40),
-  recorded_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-  approved_by UUID REFERENCES users(id) ON DELETE SET NULL,
-  approved_at TIMESTAMPTZ,
-  rejection_reason TEXT,
-  correction_reason TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT uq_expenses_company_number UNIQUE (company_id, expense_number)
-);
+-- 3. Extend expenses (created in 063_create_expenses)
+ALTER TABLE expenses
+  ADD COLUMN IF NOT EXISTS location_id UUID REFERENCES stock_locations(id) ON DELETE RESTRICT,
+  ADD COLUMN IF NOT EXISTS expense_number VARCHAR(60),
+  ADD COLUMN IF NOT EXISTS category_name_snapshot VARCHAR(120),
+  ADD COLUMN IF NOT EXISTS subcategory_id UUID REFERENCES expense_categories(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS subcategory_name_snapshot VARCHAR(120),
+  ADD COLUMN IF NOT EXISTS expense_class_snapshot VARCHAR(30) NOT NULL DEFAULT 'OPERATING',
+  ADD COLUMN IF NOT EXISTS description TEXT,
+  ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(14,2) NOT NULL DEFAULT 0.00,
+  ADD COLUMN IF NOT EXISTS incurred_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  ADD COLUMN IF NOT EXISTS vendor_payee VARCHAR(150),
+  ADD COLUMN IF NOT EXISTS attachment_key TEXT,
+  ADD COLUMN IF NOT EXISTS attachment_name VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'APPROVED',
+  ADD COLUMN IF NOT EXISTS payment_status VARCHAR(20) NOT NULL DEFAULT 'UNPAID',
+  ADD COLUMN IF NOT EXISTS recurring_schedule_id UUID REFERENCES recurring_expense_schedules(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS recurrence_period_key VARCHAR(40),
+  ADD COLUMN IF NOT EXISTS recorded_by UUID REFERENCES users(id) ON DELETE RESTRICT,
+  ADD COLUMN IF NOT EXISTS approved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS rejection_reason TEXT,
+  ADD COLUMN IF NOT EXISTS correction_reason TEXT;
+
+-- Backfill any pre-existing 063 expenses rows
+UPDATE expenses e
+SET expense_number = COALESCE(e.expense_number, 'EXP-LEG-' || SUBSTRING(e.id::text, 1, 8)),
+    category_name_snapshot = COALESCE(e.category_name_snapshot, (SELECT ec.name FROM expense_categories ec WHERE ec.id = e.category_id), 'General'),
+    description = COALESCE(e.description, e.title, 'Expense'),
+    incurred_date = COALESCE(e.incurred_date, e.expense_date, CURRENT_DATE),
+    vendor_payee = COALESCE(e.vendor_payee, e.vendor_name),
+    recorded_by = COALESCE(e.recorded_by, e.created_by)
+WHERE e.expense_number IS NULL OR e.description IS NULL OR e.category_name_snapshot IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_expenses_company_number
+  ON expenses(company_id, expense_number);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_expense_recurrence_period
   ON expenses(company_id, recurring_schedule_id, recurrence_period_key)
   WHERE recurring_schedule_id IS NOT NULL AND recurrence_period_key IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_expenses_company_date
+CREATE INDEX IF NOT EXISTS idx_expenses_company_incurred_date
   ON expenses(company_id, incurred_date DESC, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_expenses_approval

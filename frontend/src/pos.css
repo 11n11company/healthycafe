@@ -617,12 +617,12 @@
 .pay-btn--primary {
   flex: 1;
   border: none;
-  background: #0A3D29;
-  color: #FFFFFF;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
 }
 
 .pay-btn--primary:hover:not(:disabled) {
-  background: #064E3B;
+  background: var(--color-primary-hover);
 }
 
 .pay-btn--primary .ui-icon {

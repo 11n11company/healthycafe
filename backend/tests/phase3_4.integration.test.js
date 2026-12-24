@@ -824,7 +824,7 @@ describe('Phase 3.4 — Cashier PIN Authentication & Quick Switching Tests', () 
 
         // Assert 24 canonical permissions plus 7 preserved legacy permissions remain
 // (excluding subsequent tax/table/kot/printer migrations).
-const totalPerms = await testClient.query("SELECT COUNT(*)::int AS count FROM permissions WHERE code NOT LIKE '%.%' AND code NOT LIKE 'tax:%' AND code NOT LIKE 'table:%' AND code NOT LIKE 'kot:%' AND code NOT LIKE 'printer%' AND code NOT LIKE 'orders:%' AND code NOT LIKE 'customer:%' AND code NOT LIKE 'customer_registration:%' AND code NOT LIKE 'group_checkin:%' AND code NOT LIKE 'digital_menu:%' AND code NOT LIKE 'qr_ordering:%' AND code NOT LIKE 'customer_portal:%' AND code NOT LIKE 'whatsapp:%' AND code NOT LIKE 'loyalty:%' AND code != 'reports:cashier_wise';");
+const totalPerms = await testClient.query("SELECT COUNT(*)::int AS count FROM permissions WHERE code NOT LIKE '%.%' AND code NOT LIKE 'tax:%' AND code NOT LIKE 'table:%' AND code NOT LIKE 'kot:%' AND code NOT LIKE 'printer%' AND code NOT LIKE 'orders:%' AND code NOT LIKE 'customer:%' AND code NOT LIKE 'customer_registration:%' AND code NOT LIKE 'group_checkin:%' AND code NOT LIKE 'digital_menu:%' AND code NOT LIKE 'qr_ordering:%' AND code NOT LIKE 'customer_portal:%' AND code NOT LIKE 'whatsapp:%' AND code NOT LIKE 'loyalty:%' AND code NOT LIKE 'expense:%' AND code != 'reports:cashier_wise';");
 assert.strictEqual(totalPerms.rows[0].count, 24);
         // Assert lockout columns no longer exist
         const colCheck = await testClient.query(`

@@ -1421,28 +1421,56 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
                   </div>
                   <div className="saas-kpi-sub">Per transaction</div>
                 </div>
+
+                <div className="saas-kpi-card">
+                  <div className="kpi-head">
+                    <span className="kpi-icon"><ReceiptText className="ui-icon" aria-hidden="true" /></span>
+                    <div className="saas-kpi-label">Today's Expenses</div>
+                  </div>
+                  <div className="saas-kpi-value">
+                    <span className="kpi-currency">₹</span>{dashboardStats?.todayExpenses?.totalAmount || '0.00'}
+                  </div>
+                  <div className="saas-kpi-sub">
+                    Entries: {dashboardStats?.todayExpenses?.count ?? 0} · Net: ₹{(
+                      Number(dashboardStats?.today?.netSales || 0) -
+                      Number(dashboardStats?.todayExpenses?.totalAmount || 0)
+                    ).toFixed(2)}
+                  </div>
+                </div>
               </div>
 
               {/* Tender Collections & Brand Share */}
               <div className="saas-split-grid" style={{ marginBottom: '24px' }}>
                 <div className="saas-kpi-card">
-                  <h4 style={{ color: 'var(--color-heading)', marginBottom: '14px' }}>Payment Mode Breakdown</h4>
+                  <h4 style={{ color: 'var(--color-heading)', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Banknote className="ui-icon" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
+                    <span>Payment Mode Breakdown</span>
+                  </h4>
                   {paymentStats?.paymentDataStatus === 'MISSING_RECORDS' ? (
                     <div className="rpt-notice rpt-notice--warning">
                       Payment collection records are unavailable for billed invoices today.
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', background: 'var(--color-surface-muted)', borderRadius: '8px' }}>
-                        <span style={{ fontWeight: 600 }}>Cash</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: 'var(--color-surface-muted)', borderRadius: '8px' }}>
+                        <span style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                          <Banknote className="ui-icon" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
+                          Cash
+                        </span>
                         <span className="mono font-bold" style={{ color: 'var(--color-heading)' }}>₹{paymentStats?.cash || '0.00'}</span>
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', background: 'var(--color-surface-muted)', borderRadius: '8px' }}>
-                        <span style={{ fontWeight: 600 }}>UPI</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: 'var(--color-surface-muted)', borderRadius: '8px' }}>
+                        <span style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                          <Smartphone className="ui-icon" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
+                          UPI
+                        </span>
                         <span className="mono font-bold" style={{ color: 'var(--color-heading)' }}>₹{paymentStats?.upi || '0.00'}</span>
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', background: 'var(--color-surface-muted)', borderRadius: '8px' }}>
-                        <span style={{ fontWeight: 600 }}>Card</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: 'var(--color-surface-muted)', borderRadius: '8px' }}>
+                        <span style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                          <CreditCard className="ui-icon" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
+                          Card
+                        </span>
                         <span className="mono font-bold" style={{ color: 'var(--color-heading)' }}>₹{paymentStats?.card || '0.00'}</span>
                       </div>
                     </div>
@@ -1450,7 +1478,10 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
                 </div>
 
                 <div className="saas-kpi-card">
-                  <h4 style={{ color: 'var(--color-heading)', marginBottom: '14px' }}>Brand Performance</h4>
+                  <h4 style={{ color: 'var(--color-heading)', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <BarChart3 className="ui-icon" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
+                    <span>Brand Performance</span>
+                  </h4>
                   {brandSales.length === 0 ? (
                     <div className="text-muted text-sm" style={{ padding: '20px 0', textAlign: 'center' }}>
                       No brand sales recorded for today yet.
@@ -1458,7 +1489,7 @@ export function AdminDashboard({ onOpenSwitchCashier }) {
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       {brandSales.map((b, i) => (
-                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: 'var(--color-surface-muted)', borderRadius: '8px' }}>
+                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: 'var(--color-primary-tint)', borderRadius: '8px' }}>
                           <span style={{ fontWeight: 600 }}>{b.brand_name || 'Cafe Brand'}</span>
                           <span className="mono font-bold" style={{ color: 'var(--color-heading)' }}>₹{Number(b.total_sales || 0).toFixed(2)}</span>
                         </div>

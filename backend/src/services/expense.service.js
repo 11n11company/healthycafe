@@ -524,19 +524,26 @@ async function createExpense(companyId, userId, roleCode, payload, idempotencyKe
 
     const expenseNumber = `EXP-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
 
+    const normPaymentMode = ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'OTHER'].includes(String(paymentMethod || 'CASH').toUpperCase())
+      ? String(paymentMethod || 'CASH').toUpperCase()
+      : 'OTHER';
+
     const insRes = await client.query(
       `INSERT INTO expenses (
          company_id, location_id, expense_number,
          category_id, category_name_snapshot, subcategory_id, subcategory_name_snapshot, expense_class_snapshot,
-         description, amount, paid_amount, incurred_date, vendor_payee, reference_number, notes,
+         title, description, amount, paid_amount, expense_date, incurred_date, payment_mode, vendor_name, vendor_payee, reference_number, notes,
          attachment_key, attachment_name,
-         approval_status, payment_status, recorded_by, approved_by, approved_at
+         approval_status, payment_status, created_by, recorded_by, approved_by, approved_at
        ) VALUES (
          $1, $2, $3,
          $4, $5, $6, $7, $8,
-         $9, $10, 0.00, COALESCE($11::date, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date), $12, $13, $14,
+         LEFT($9, 160), $9, $10, 0.00,
+         COALESCE($11::date, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date),
+         COALESCE($11::date, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date),
+         $21, $12, $12, $13, $14,
          $15, $16,
-         $17, 'UNPAID', $18,
+         $17, 'UNPAID', $18, $18,
          $19, $20
        ) RETURNING *`,
       [
@@ -559,7 +566,8 @@ async function createExpense(companyId, userId, roleCode, payload, idempotencyKe
         approvalStatus,
         userId,
         approvalStatus === 'APPROVED' ? userId : null,
-        approvalStatus === 'APPROVED' ? new Date() : null
+        approvalStatus === 'APPROVED' ? new Date() : null,
+        normPaymentMode
       ]
     );
     const expense = insRes.rows[0];
@@ -1111,11 +1119,11 @@ async function generateDueRecurringDrafts(companyId, userId) {
         `INSERT INTO expenses (
            company_id, location_id, expense_number,
            category_id, category_name_snapshot, expense_class_snapshot,
-           description, amount, paid_amount, incurred_date, vendor_payee,
-           approval_status, payment_status, recurring_schedule_id, recurrence_period_key, recorded_by
+           title, description, amount, paid_amount, expense_date, incurred_date, payment_mode, vendor_name, vendor_payee,
+           approval_status, payment_status, recurring_schedule_id, recurrence_period_key, created_by, recorded_by
          ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8, 0.00, $9::date, $10,
-           'PENDING_APPROVAL', 'UNPAID', $11, $12, $13
+           $1, $2, $3, $4, $5, $6, LEFT($7, 160), $7, $8, 0.00, $9::date, $9::date, 'OTHER', $10, $10,
+           'PENDING_APPROVAL', 'UNPAID', $11, $12, $13, $13
          )
          ON CONFLICT (company_id, recurring_schedule_id, recurrence_period_key)
          WHERE recurring_schedule_id IS NOT NULL AND recurrence_period_key IS NOT NULL

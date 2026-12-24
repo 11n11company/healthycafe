@@ -44,7 +44,7 @@ export function CustomerPortalAdmin() {
     portal_enabled: false,
     portal_title: 'Loyalty & Rewards',
     welcome_message: 'Check your points, visit progress, and rewards.',
-    accent_color: '#065F46',
+    accent_color: '#2C4C3F',
     show_points: true,
     show_streak: true,
     show_rewards: true,
@@ -285,8 +285,8 @@ export function CustomerPortalAdmin() {
     <div className="ui-page-stack">
       <div className="ui-card" style={{ padding: '1.1rem 1.25rem', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.85rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-          <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: '#ECFDF5', border: '1px solid #A7F3D0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Smartphone size={20} color="#065F46" />
+          <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'var(--color-primary-tint)', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Smartphone size={20} color="var(--color-primary)" />
           </div>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -342,8 +342,8 @@ export function CustomerPortalAdmin() {
             <div>
               <label className="form-label">Accent Color</label>
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                <input type="color" value={settings.accent_color || '#065F46'} disabled={!canConfigure} onChange={(e) => updateSetting('accent_color', e.target.value)} style={{ width: '44px', height: '38px', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '2px' }} />
-                <input type="text" className="form-control" value={settings.accent_color || '#065F46'} disabled={!canConfigure} onChange={(e) => updateSetting('accent_color', e.target.value)} />
+                <input type="color" value={settings.accent_color || '#2C4C3F'} disabled={!canConfigure} onChange={(e) => updateSetting('accent_color', e.target.value)} style={{ width: '44px', height: '38px', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '2px' }} />
+                <input type="text" className="form-control" value={settings.accent_color || '#2C4C3F'} disabled={!canConfigure} onChange={(e) => updateSetting('accent_color', e.target.value)} />
               </div>
             </div>
 

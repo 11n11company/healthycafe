@@ -34,6 +34,7 @@ import {
   PaymentSummarySection,
   GstSummarySection,
   TopSellingProductsSection,
+  ExpenseSummarySection,
   ReportLedgerCard
 } from './ReportPrimitives';
 
@@ -417,7 +418,11 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
         {data?.kind === 'summary' && data.dashboard ? (() => {
           const d = data.dashboard;
           const sum = d.summary || {};
+          const exp = d.expenses || {};
           const totalBills = Number(sum.totalInvoices || 0);
+          const totalSalesNum = Number(sum.netSales || 0);
+          const totalExpensesNum = Number(exp.totalAmount || 0);
+          const netAfterExpenses = (totalSalesNum - totalExpensesNum).toFixed(2);
           return (
             <>
               <BusinessOverviewGrid
@@ -426,12 +431,14 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
                   { key: 'sales', label: 'Total Sales', value: formatINR(sum.netSales || '0.00'), featured: true },
                   { key: 'bills', label: 'Total Bills', value: formatInt(totalBills) },
                   { key: 'items', label: 'Items Sold', value: formatInt(sum.itemsSold || 0) },
-                  { key: 'aov', label: 'Average Bill Value', value: formatINR(sum.averageInvoiceValue || '0.00') }
+                  { key: 'aov', label: 'Average Bill Value', value: formatINR(sum.averageInvoiceValue || '0.00') },
+                  { key: 'expenses', label: 'Total Expenses', value: formatINR(exp.totalAmount || '0.00') },
+                  { key: 'net_after_exp', label: 'Net After Expenses', value: formatINR(netAfterExpenses) }
                 ]}
               />
 
-              {totalBills === 0 ? (
-                <ReportNotice message="No recorded sales transactions were found for the selected outlet and reporting period." />
+              {totalBills === 0 && Number(exp.count || 0) === 0 ? (
+                <ReportNotice message="No recorded sales transactions or expenses were found for the selected outlet and reporting period." />
               ) : null}
 
               {outletMeta.isConsolidated ? (
@@ -447,6 +454,8 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
                 <GstSummarySection summary={sum} />
                 <TopSellingProductsSection products={d.topProducts || []} limit={5} />
               </div>
+
+              <ExpenseSummarySection expenses={exp} />
             </>
           );
         })() : null}
@@ -458,6 +467,8 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
           const bills = Number(sum.totalInvoices || rows.reduce((a, r) => a + Number(r.invoiceCount || 0), 0));
           const items = Number(sum.itemsSold || rows.reduce((a, r) => a + Number(r.itemsSold || 0), 0));
           const net = sum.netSales || '0.00';
+          const totalExp = sum.totalExpenses ?? rows.reduce((a, r) => a + Number(r.totalExpenses || 0), 0).toFixed(2);
+          const netAfterExp = (Number(net || 0) - Number(totalExp || 0)).toFixed(2);
           const avg = sum.averageInvoiceValue || '0.00';
           const colLabel =
             data.kind === 'daily_breakdown' ? 'Date' :
@@ -471,12 +482,14 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
                   { key: 'sales', label: 'Total Sales', value: formatINR(net), featured: true },
                   { key: 'bills', label: 'Total Bills', value: formatInt(bills) },
                   { key: 'items', label: 'Items Sold', value: formatInt(items) },
-                  { key: 'aov', label: 'Average Bill Value', value: formatINR(avg) }
+                  { key: 'aov', label: 'Average Bill Value', value: formatINR(avg) },
+                  { key: 'expenses', label: 'Total Expenses', value: formatINR(totalExp) },
+                  { key: 'net_after_exp', label: 'Net After Expenses', value: formatINR(netAfterExp) }
                 ]}
               />
               <ReportLedgerCard title="Period Breakdown" rightHint={`${rows.length} period(s)`}>
                 {rows.length === 0 ? (
-                  <div className="rpt-empty-cell">No recorded sales transactions found in this period.</div>
+                  <div className="rpt-empty-cell">No recorded sales or expenses found in this period.</div>
                 ) : (
                   <table className="rpt-table">
                     <thead>
@@ -487,6 +500,7 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
                         <th className="rpt-num">Taxable Amount</th>
                         <th className="rpt-num">Total GST</th>
                         <th className="rpt-num">Total Sales</th>
+                        <th className="rpt-num">Expenses</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -500,6 +514,7 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
                           <td className="rpt-num">{formatINR(r.taxableAmount || '0.00')}</td>
                           <td className="rpt-num">{formatINR(r.totalTax || '0.00')}</td>
                           <td className="rpt-num rpt-cell-strong">{formatINR(r.netSales || '0.00')}</td>
+                          <td className="rpt-num">{formatINR(r.totalExpenses || '0.00')}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -511,6 +526,7 @@ export function ReportsScreen({ brandId: initialBrandId = '', onBrandChange = nu
                         <td className="rpt-num">{formatINR(sum.taxableAmount || '0.00')}</td>
                         <td className="rpt-num">{formatINR(sum.totalTax || '0.00')}</td>
                         <td className="rpt-num">{formatINR(net)}</td>
+                        <td className="rpt-num">{formatINR(totalExp)}</td>
                       </tr>
                     </tfoot>
                   </table>

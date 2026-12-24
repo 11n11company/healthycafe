@@ -20,56 +20,56 @@
   --fs-xl: 1.6875rem;    /* 27px - page titles */
   --fs-2xl: 2rem;        /* 32px - KPI values */
 
-  /* ---- Colour palette (single source of truth) ---- */
-  --color-bg:#F3F5F4;
+  /* ---- Colour palette (Forest Green & Soft Cream — single source of truth) ---- */
+  --color-bg: #F7F6F4;
   --color-surface: #FFFFFF;
-  --color-surface-muted:#F6F8F7;
-  --color-surface-hover:#EEF2F0;
-  --color-border:#E5EAE7;
-  --color-border-strong:#D5DCD8;
+  --color-surface-muted: #F5F4F2;
+  --color-surface-hover: #ECEFE9;
+  --color-border: #E6EAE4;
+  --color-border-strong: #D5DDD4;
 
-  --color-heading:#0F1A14;
-  --color-text:#1F2A24;
-  --color-text-muted:#6B7670;
+  --color-heading: #111D18;
+  --color-text: #22302A;
+  --color-text-muted: #6E7B74;
   --color-on-primary: #FFFFFF;
-  --color-text-secondary: #2B3530;
-  --color-text-subtle: #8A948F;
-  --color-primary-icon: #1E7A50;
-  --color-icon: #3B4540;
+  --color-text-secondary: #37463F;
+  --color-text-subtle: #8B9690;
+  --color-primary-icon: #2C4C3F;
+  --color-icon: #485850;
 
-  /* Hero banner (clean solid brand dark green with subtle depth) */
-  --hero-gradient: linear-gradient(135deg, #0B3F2D 0%, #12503A 100%);
-  --hero-glass: rgba(255, 255, 255, 0.12);
-  --hero-glass-border: rgba(255, 255, 255, 0.18);
+  /* Hero banner (light cream with subtle sage tint) */
+  --hero-gradient: linear-gradient(135deg, #F7F6F2 0%, #EEF3EC 100%);
+  --hero-glass: #ECEEEB;
+  --hero-glass-border: #E2E6E0;
 
   /* Chart palette */
-  --chart-bar-top: #1F7A50;
-  --chart-bar-bottom: #0B4A32;
+  --chart-bar-top: #4A7A65;
+  --chart-bar-bottom: #2C4C3F;
   --chart-green: #5CCF7E;
   --chart-orange: #F79A3E;
   --chart-blue: #5B9BF5;
   --chart-grey: #C9D1CD;
-  --shadow-card: 0 1px 2px rgba(16, 24, 20, 0.04), 0 4px 16px rgba(16, 24, 20, 0.04);
-  --shadow-pop: 0 12px 32px rgba(16, 24, 20, 0.12);
+  --shadow-card: 0 1px 3px rgba(17, 29, 24, 0.04), 0 6px 18px rgba(17, 29, 24, 0.04);
+  --shadow-pop: 0 12px 32px rgba(17, 29, 24, 0.12);
 
-  --color-primary:#12503A;
-  --color-primary-hover:#0B3F2D;
-  --color-primary-soft:#DCEFE3;   /* selected navigation */
-  --color-primary-tint:#EAF5EE;   /* subtle green fills */
-  --color-focus-ring:rgba(18, 80, 58, 0.15);
+  --color-primary: #2C4C3F;
+  --color-primary-hover: #1D342E;
+  --color-primary-soft: #DCE9E0;   /* selected navigation */
+  --color-primary-tint: #EBF3ED;   /* subtle green fills */
+  --color-focus-ring: rgba(44, 76, 63, 0.16);
 
-  --color-success:#16A34A;
-  --color-success-soft:#E7F6EC;
-  --color-warning:#F08C1A;
-  --color-warning-soft:#FEF3E4;
-  --color-danger:#E5484D;
-  --color-danger-hover:#C93C41;
-  --color-danger-soft:#FDECEC;
-  --color-info:#4F8EF7;
-  --color-info-soft:#EAF1FE;
-  --color-accent: #6B4A2F;         /* secondary brand accent */
-  --color-accent-soft: #F4EEE8;
-  --color-overlay:rgba(6, 30, 22, 0.35);
+  --color-success: #16A34A;
+  --color-success-soft: #E7F6EC;
+  --color-warning: #F08C1A;
+  --color-warning-soft: #FEF3E4;
+  --color-danger: #DC2626;
+  --color-danger-hover: #B91C1C;
+  --color-danger-soft: #FDECEC;
+  --color-info: #4F8EF7;
+  --color-info-soft: #EAF1FE;
+  --color-accent: #59746B;         /* sage secondary brand accent */
+  --color-accent-soft: #EEF3F0;
+  --color-overlay: rgba(17, 29, 24, 0.35);
 
   /* ---- Legacy aliases (older names resolve to the system) ---- */
   --bg-app: var(--color-bg);
