@@ -23,6 +23,7 @@ const { createTaxRateRouter } = require('./routes/tax-rate.routes');
 const { createBillingRouter } = require('./routes/billing.routes');
 const { createWebhookRouter } = require('./routes/webhook.routes');
 const { createInventoryRouter } = require('./routes/inventory.routes');
+const { createExpenseRouter } = require('./routes/expense.routes');
 const { createReportsRouter } = require('./routes/reports.routes');
 const { createKotRouter } = require('./routes/kot.routes');
 const { createTableRouter } = require('./routes/table.routes');
@@ -44,7 +45,6 @@ const { createCustomerPortalRouter } = require('./routes/customer-portal.routes'
 const { createCustomerPortalAdminRouter } = require('./routes/customer-portal-admin.routes');
 const { createWhatsappWebhookRouter } = require('./routes/whatsapp-webhook.routes');
 const { createWhatsappAutomationRouter } = require('./routes/whatsapp-automation.routes');
-const { createExpenseRouter } = require('./routes/expense.routes');
 const { createRealtimeRouter } = require('./routes/realtime.routes');
 const { apiRateLimiter } = require('./middleware/rate-limiter');
 const { createGzipMiddleware } = require('./middleware/gzip-compression');
@@ -260,6 +260,9 @@ function createApp(options = {}) {
   const inventoryRouter = createInventoryRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/inventory`, inventoryRouter);
 
+  const expenseRouter = createExpenseRouter();
+  app.use(`${config.API_PREFIX}/expenses`, expenseRouter);
+
   const reportsRouter = createReportsRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/reports`, reportsRouter);
 
@@ -307,9 +310,6 @@ function createApp(options = {}) {
 
   const whatsappAutomationRouter = createWhatsappAutomationRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/whatsapp-automation`, whatsappAutomationRouter);
-
-  const expenseRouter = createExpenseRouter({ dbPool: options.dbPool });
-  app.use(`${config.API_PREFIX}/expenses`, expenseRouter);
 
   const realtimeRouter = createRealtimeRouter({ dbPool: options.dbPool });
   app.use(`${config.API_PREFIX}/realtime`, realtimeRouter);
@@ -425,6 +425,8 @@ function createApp(options = {}) {
     '/checkout',
     '/waiter/tables',
     '/cashier/tables',
+    '/cashier/stock',
+    '/cashier/expenses',
     '/tables',
     '/register',
     '/register/:token',

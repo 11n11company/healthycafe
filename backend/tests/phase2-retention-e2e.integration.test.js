@@ -161,8 +161,8 @@ describe('HealthyCafe Phase 2 — Customer Retention & Loyalty E2E Integration T
 
     const gstinSuffix = String(Math.floor(1000 + Math.random() * 9000));
     await pool.query(
-      `INSERT INTO companies (id, legal_name, trade_name, gstin, phone, state_name, state_code, address_line1, city, pincode, is_active)
-       VALUES ($1, 'HealthyCafe Phase2 Pvt Ltd', 'HealthyCafe', $2, '9911002200', 'Karnataka', '29', '100 Health Way', 'Bengaluru', '560001', TRUE)`,
+      `INSERT INTO companies (id, legal_name, trade_name, gstin, phone, state_name, state_code, address_line1, city, pincode, is_active, inventory_tracking_enabled)
+       VALUES ($1, 'HealthyCafe Phase2 Pvt Ltd', 'HealthyCafe', $2, '9911002200', 'Karnataka', '29', '100 Health Way', 'Bengaluru', '560001', TRUE, TRUE)`,
       [companyId, `29PH2XY${gstinSuffix}F1Z5`]
     );
 

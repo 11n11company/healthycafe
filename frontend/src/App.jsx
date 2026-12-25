@@ -49,6 +49,12 @@ const AdminDashboard = React.lazy(() =>
 const ParcelOrdersView = React.lazy(() =>
   import('./components/pos/ParcelOrdersView').then((m) => ({ default: m.ParcelOrdersView }))
 );
+const CashierStockManagement = React.lazy(() =>
+  import('./components/cashier/CashierStockManagement').then((m) => ({ default: m.CashierStockManagement }))
+);
+const CashierExpenses = React.lazy(() =>
+  import('./components/cashier/CashierExpenses').then((m) => ({ default: m.CashierExpenses }))
+);
 
 function MainApp() {
   const { isAuthenticated, loading, company, hasRole } = useAuth();
@@ -60,7 +66,11 @@ function MainApp() {
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
   const [cashierView, setCashierView] = useState(
-    typeof window !== 'undefined' && window.location.pathname.includes('tables') ? 'tables' : 'pos'
+    typeof window !== 'undefined' && window.location.pathname.includes('/cashier/expenses')
+      ? 'expenses'
+      : (typeof window !== 'undefined' && window.location.pathname.includes('/cashier/stock')
+        ? 'stock'
+        : (typeof window !== 'undefined' && window.location.pathname.includes('tables') ? 'tables' : 'pos'))
   );
   const [switchCashierOpen, setSwitchCashierOpen] = useState(false);
   const [invoicesHistoryOpen, setInvoicesHistoryOpen] = useState(false);
@@ -73,7 +83,11 @@ function MainApp() {
     const handlePopState = () => {
       const path = window.location.pathname;
       setCurrentPath(path);
-      if (path.includes('tables')) {
+      if (path.includes('/cashier/expenses')) {
+        setCashierView('expenses');
+      } else if (path.includes('/cashier/stock')) {
+        setCashierView('stock');
+      } else if (path.includes('tables')) {
         setCashierView('tables');
       } else if (path === '/pos') {
         setCashierView('pos');
@@ -224,6 +238,10 @@ function MainApp() {
           setCashierView(v);
           if (v === 'tables') {
             window.history.pushState({}, '', '/cashier/tables');
+          } else if (v === 'stock') {
+            window.history.pushState({}, '', '/cashier/stock');
+          } else if (v === 'expenses') {
+            window.history.pushState({}, '', '/cashier/expenses');
           } else if (v === 'pos') {
             window.history.pushState({}, '', '/pos');
           }
@@ -263,6 +281,14 @@ function MainApp() {
                 window.history.pushState({}, '', '/pos');
               }}
             />
+          </Suspense>
+        ) : cashierView === 'expenses' ? (
+          <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading Expenses...</div>}>
+            <CashierExpenses />
+          </Suspense>
+        ) : cashierView === 'stock' ? (
+          <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading Stock Management...</div>}>
+            <CashierStockManagement />
           </Suspense>
         ) : cashierView === 'tables' ? (
           <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center' }}>Loading Tables...</div>}>

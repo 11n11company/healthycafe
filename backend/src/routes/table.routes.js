@@ -25,6 +25,7 @@ const {
 } = require('../services/table.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, requireRoleOrPermission, authorizeRoles, normalizeRole } = require('../middleware/authorize');
+const tableOpsService = require('../services/table-ops.service');
 
 /**
  * Creates table router with optional database pool injection.
@@ -527,6 +528,100 @@ function createTableRouter(dependencies = {}) {
           data: session,
           meta: { timestamp, requestId }
         });
+      } catch (err) {
+        return handleError(err, req, res, next);
+      }
+    }
+  );
+
+  // ==========================================================================
+  // Phase 3A: Advanced Table Management (Billing Groups, Transfer, Merge, Combined Billing)
+  // ==========================================================================
+  router.get(
+    '/:id/billing-groups',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER', 'WAITER'),
+    async (req, res, next) => {
+      try {
+        const data = await tableOpsService.listTableBillingGroups(req.tenant.companyId, req.params.id);
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleError(err, req, res, next);
+      }
+    }
+  );
+
+  router.post(
+    '/:id/billing-groups',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER', 'WAITER'),
+    async (req, res, next) => {
+      try {
+        const data = await tableOpsService.createBillingGroupOnTable(req.tenant.companyId, req.params.id, req.user.id, req.body || {});
+        return res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleError(err, req, res, next);
+      }
+    }
+  );
+
+  router.post(
+    '/:id/billing-groups/:groupId/open',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER', 'WAITER'),
+    async (req, res, next) => {
+      try {
+        const data = await tableOpsService.openBillingGroupSession(req.tenant.companyId, req.params.id, req.params.groupId, req.user.id, req.body || {});
+        return res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleError(err, req, res, next);
+      }
+    }
+  );
+
+  router.post(
+    '/sessions/:sessionId/transfer',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER', 'WAITER'),
+    async (req, res, next) => {
+      try {
+        const { targetTableId, targetBillingGroupId, reason } = req.body || {};
+        const data = await tableOpsService.transferTableSession(req.tenant.companyId, req.params.sessionId, targetTableId, req.user.id, { targetBillingGroupId, reason });
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleError(err, req, res, next);
+      }
+    }
+  );
+
+  router.post(
+    '/sessions/:sessionId/merge',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER', 'WAITER'),
+    async (req, res, next) => {
+      try {
+        const { sourceSessionIds, reason } = req.body || {};
+        const data = await tableOpsService.mergeTableSessions(req.tenant.companyId, req.params.sessionId, sourceSessionIds, req.user.id, { reason });
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleError(err, req, res, next);
+      }
+    }
+  );
+
+  router.post(
+    '/sessions/combined-checkout',
+    authenticate,
+    authorizeRoles('ADMIN', 'STORE_MANAGER', 'CASHIER'),
+    async (req, res, next) => {
+      try {
+        const { sessionIds, ...checkoutPayload } = req.body || {};
+        const idempotencyKey = checkoutPayload.idempotencyKey || req.get('X-Idempotency-Key') || req.get('Idempotency-Key') || null;
+        const data = await tableOpsService.checkoutCombinedTableSessions(req.tenant.companyId, sessionIds, req.user.id, {
+          ...checkoutPayload,
+          idempotencyKey
+        });
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
       } catch (err) {
         return handleError(err, req, res, next);
       }

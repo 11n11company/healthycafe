@@ -197,8 +197,8 @@ describe('Phase 3.1 — Full Cafe Operating-Day Master Acceptance Test', () => {
     // 4. Provision Company A (Cafe & Brownie Co)
     companyAId = crypto.randomUUID();
     await pool.query(
-      `INSERT INTO companies (id, legal_name, trade_name, gstin, phone, address_line1, city, state_name, pincode)
-       VALUES ($1, 'Cafe & Brownie Co Operating Day', '8it Cafe Promenade', $2, '9876543210', 'Main Street 101', 'Kozhikode', 'Kerala', '673001');`,
+      `INSERT INTO companies (id, legal_name, trade_name, gstin, phone, address_line1, city, state_name, pincode, inventory_tracking_enabled)
+       VALUES ($1, 'Cafe & Brownie Co Operating Day', '8it Cafe Promenade', $2, '9876543210', 'Main Street 101', 'Kozhikode', 'Kerala', '673001', TRUE);`,
       [companyAId, `32TESTA${uid}1Z5`]
     );
 

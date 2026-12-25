@@ -2780,5 +2780,88 @@ describe('Frontend POS & Administration Interface Tests', () => {
       assert.ok(custService.includes('auditCustomerLoyaltyReconciliation') && custService.includes('directorySummary'));
       assert.ok(billingService.includes("publishStaffDomainEvent(companyId, 'customer', 'CUSTOMER_ACTIVITY_UPDATED'"));
     });
+
+    it('Phase 1 Inventory Setup Wizard, Categories, Measurement Units, and Nested Conversions are wired', () => {
+      const setupAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/InventorySetupAndMasters.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(setupAdmin.includes('Inventory Setup Wizard') && setupAdmin.includes('Activate Inventory Tracking'));
+      assert.ok(setupAdmin.includes('Import Starter Categories') && setupAdmin.includes('Import Starter Units'));
+      assert.ok(setupAdmin.includes('Unit Conversions') && setupAdmin.includes('subscribeStaffRealtime'));
+      assert.ok(dashCode.includes('INVENTORY') && dashCode.includes('inv_setup') && dashCode.includes('inv_categories') && dashCode.includes('inv_units') && dashCode.includes('inv_items'));
+      assert.ok(apiCode.includes('getSetupStatus') && apiCode.includes('seedStarterUoms') && apiCode.includes('createConversion'));
+    });
+
+    it('Phase 2 Suppliers, Stock Purchases, Counts, Wastage & Cashier Stock Management are wired', () => {
+      const stockOps = fs.readFileSync(path.join(__dirname, '../src/components/admin/InventoryStockOps.jsx'), 'utf8');
+      const cashierStock = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierStockManagement.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const headerCode = fs.readFileSync(path.join(__dirname, '../src/components/layout/Header.jsx'), 'utf8');
+
+      assert.ok(stockOps.includes('Inventory Dashboard') && stockOps.includes('Suppliers') && stockOps.includes('subscribeStaffRealtime'));
+      assert.ok(cashierStock.includes('Cashier Stock Management') && cashierStock.includes('Receive Stock') && cashierStock.includes('Physical Count') && cashierStock.includes('Record Wastage'));
+      assert.ok(dashCode.includes('inv_suppliers') && dashCode.includes('inv_purchases') && dashCode.includes('inv_counts'));
+      assert.ok(appCode.includes('CashierStockManagement') && headerCode.includes('inventory:cashier_ops'));
+    });
+
+    it('Phase 3 Product Recipes, SOPs, Batch Yields & Costing are wired', () => {
+      const recipeMgr = fs.readFileSync(path.join(__dirname, '../src/components/admin/ProductRecipeManager.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(recipeMgr.includes('Costing Preview') && recipeMgr.includes('Batch Preparation Recipe') && recipeMgr.includes('Recipe Version History'));
+      assert.ok(recipeMgr.includes('subscribeStaffRealtime'));
+      assert.ok(dashCode.includes('inv_recipes') && dashCode.includes('ProductRecipeManager'));
+      assert.ok(apiCode.includes('getRecipeDashboard') && apiCode.includes('getRecipeCosting') && apiCode.includes('saveRecipe'));
+    });
+
+    it('Phase 3A Advanced Table Management (Transfer, Merge, Billing Groups & Combined Billing) is wired', () => {
+      const tableOpsModal = fs.readFileSync(path.join(__dirname, '../src/components/tables/TableOpsModal.jsx'), 'utf8');
+      const cashierView = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierTableView.jsx'), 'utf8');
+      const waiterView = fs.readFileSync(path.join(__dirname, '../src/components/waiter/WaiterView.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(tableOpsModal.includes('Confirm Transfer') && tableOpsModal.includes('Merge Tables') && tableOpsModal.includes('Billing Groups') && tableOpsModal.includes('Combined Bill'));
+      assert.ok(cashierView.includes('TableOpsModal') && cashierView.includes('allowCombinedBilling={true}'));
+      assert.ok(waiterView.includes('TableOpsModal') && waiterView.includes('Transfer / Merge Tables'));
+      assert.ok(apiCode.includes('transferSession') && apiCode.includes('mergeSessions') && apiCode.includes('combinedCheckout'));
+    });
+
+    it('Phase 4 Reservations, Batch Production, Shortage Policy & Alerts are wired', () => {
+      const stockOps = fs.readFileSync(path.join(__dirname, '../src/components/admin/InventoryStockOps.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(stockOps.includes('Reservations') && stockOps.includes('Batch Prod.') && stockOps.includes('Shortage Policy') && stockOps.includes('Record Batch Production'));
+      assert.ok(apiCode.includes('listReservations') && apiCode.includes('recordBatchProduction') && apiCode.includes('updateShortagePolicy') && apiCode.includes('listAlerts'));
+    });
+
+    it('Phase 5 Expense Management, Approvals, Recurring, Cash Drawer & Cashier Expenses are wired', () => {
+      const expAdmin = fs.readFileSync(path.join(__dirname, '../src/components/admin/ExpenseAdmin.jsx'), 'utf8');
+      const cshExp = fs.readFileSync(path.join(__dirname, '../src/components/cashier/CashierExpenses.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const headerCode = fs.readFileSync(path.join(__dirname, '../src/components/layout/Header.jsx'), 'utf8');
+      const appCode = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(expAdmin.includes('Pending Approvals') && expAdmin.includes('Import Starter Categories') && expAdmin.includes('Recurring Expense Schedules') && expAdmin.includes('subscribeStaffRealtime'));
+      assert.ok(cshExp.includes('Cashier Expenses') && cshExp.includes('Cash Drawer Summary') && cshExp.includes('subscribeStaffRealtime'));
+      assert.ok(dashCode.includes('exp_dashboard') && dashCode.includes('exp_categories') && dashCode.includes('exp_approvals') && dashCode.includes('exp_recurring') && dashCode.includes('exp_reports'));
+      assert.ok(appCode.includes('CashierExpenses') && headerCode.includes('Expenses'));
+      assert.ok(apiCode.includes('expenses:') && apiCode.includes('seedStarterCategories') && apiCode.includes('generateDueRecurring') && apiCode.includes('reversePayment'));
+    });
+
+    it('Phase 6 Integrated Financial Reports, P&L, Product Profitability, Loyalty & Cash Movements are wired', () => {
+      const finPanel = fs.readFileSync(path.join(__dirname, '../src/components/reports/FinancialReportsPanel.jsx'), 'utf8');
+      const rptScreen = fs.readFileSync(path.join(__dirname, '../src/components/reports/ReportsScreen.jsx'), 'utf8');
+      const dashCode = fs.readFileSync(path.join(__dirname, '../src/components/admin/AdminDashboard.jsx'), 'utf8');
+      const apiCode = fs.readFileSync(path.join(__dirname, '../src/services/api.js'), 'utf8');
+
+      assert.ok(finPanel.includes('Estimated Operating Profit') && finPanel.includes('Product Profitability') && finPanel.includes('Loyalty Performance') && finPanel.includes('Cash Movements') && finPanel.includes('subscribeStaffRealtime'));
+      assert.ok(rptScreen.includes('FinancialReportsPanel') && rptScreen.includes('financial_pnl'));
+      assert.ok(dashCode.includes('financial_pnl') && dashCode.includes('FinancialReportsPanel'));
+      assert.ok(apiCode.includes('getProfitability') && apiCode.includes('getProductProfitability') && apiCode.includes('getLoyaltyPerformance') && apiCode.includes('getCashMovements'));
+    });
   });
 });

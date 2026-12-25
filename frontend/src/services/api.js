@@ -843,7 +843,24 @@ export const api = {
         body: payload
       });
     },
-    listKots: (sessionId) => request(`/tables/sessions/${sessionId}/kots`)
+    listKots: (sessionId) => request(`/tables/sessions/${sessionId}/kots`),
+    listBillingGroups: (tableId) => request(`/tables/${tableId}/billing-groups`),
+    createBillingGroup: (tableId, data = {}) => request(`/tables/${tableId}/billing-groups`, { method: 'POST', body: data }),
+    openBillingGroupSession: (tableId, groupId, data = {}) =>
+      request(`/tables/${tableId}/billing-groups/${groupId}/open`, { method: 'POST', body: data }),
+    transferSession: (sessionId, data) =>
+      request(`/tables/sessions/${sessionId}/transfer`, { method: 'POST', body: data }),
+    mergeSessions: (sessionId, data) =>
+      request(`/tables/sessions/${sessionId}/merge`, { method: 'POST', body: data }),
+    combinedCheckout: (sessionIds, checkoutData = {}, idempotencyKey = null) => {
+      const headers = {};
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      return request('/tables/sessions/combined-checkout', {
+        method: 'POST',
+        headers,
+        body: { sessionIds, ...checkoutData }
+      });
+    }
   },
 
   // Staff Users & Roles
@@ -966,19 +983,130 @@ export const api = {
           name: data.name,
           description: data.description || null,
           uomId: data.uomId || data.uom_id,
+          purchaseUomId: data.purchaseUomId || data.purchase_uom_id || null,
+          recipeUomId: data.recipeUomId || data.recipe_uom_id || null,
+          defaultLocationId: data.defaultLocationId || data.default_location_id || null,
           itemType: data.itemType || data.item_type || 'RAW_MATERIAL',
           categoryId: data.categoryId || data.category_id || null,
           brandId: data.brandId || data.brand_id || null,
           currentCost: data.currentCost !== undefined ? data.currentCost : (data.cost_price || '0.00'),
           minimumStock: data.minimumStock !== undefined ? data.minimumStock : (data.minimum_stock_level || '0'),
-          reorderLevel: data.reorderLevel !== undefined ? data.reorderLevel : (data.reorder_level || '0')
+          reorderLevel: data.reorderLevel !== undefined ? data.reorderLevel : (data.reorder_level || '0'),
+          reorderQuantity: data.reorderQuantity !== undefined ? data.reorderQuantity : (data.reorder_quantity || '0'),
+          trackExpiry: Boolean(data.trackExpiry ?? data.track_expiry),
+          allowNegativeStock: Boolean(data.allowNegativeStock ?? data.allow_negative_stock)
         }
       }),
     updateItem: (id, data) => request(`/inventory/items/${id}`, { method: 'PATCH', body: data }),
     toggleItemActive: (id, isActive) =>
       request(`/inventory/items/${id}/active`, { method: 'PATCH', body: { isActive } }),
     listLocations: () => request('/inventory/locations'),
-    listUoms: () => request('/inventory/uom'),
+    createLocation: (data) => request('/inventory/locations', { method: 'POST', body: data }),
+    listUoms: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/uom${s ? `?${s}` : ''}`);
+    },
+    createUom: (data) => request('/inventory/uom', { method: 'POST', body: data }),
+    updateUom: (id, data) => request(`/inventory/uom/${id}`, { method: 'PATCH', body: data }),
+    deleteUom: (id) => request(`/inventory/uom/${id}`, { method: 'DELETE' }),
+    seedStarterUoms: () => request('/inventory/uom/seed-starter', { method: 'POST' }),
+    listCategories: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/categories${s ? `?${s}` : ''}`);
+    },
+    createCategory: (data) => request('/inventory/categories', { method: 'POST', body: data }),
+    updateCategory: (id, data) => request(`/inventory/categories/${id}`, { method: 'PATCH', body: data }),
+    deleteCategory: (id) => request(`/inventory/categories/${id}`, { method: 'DELETE' }),
+    seedStarterCategories: () => request('/inventory/categories/seed-starter', { method: 'POST' }),
+    getSetupStatus: () => request('/inventory/setup-status'),
+    activateTracking: (enabled = true) =>
+      request('/inventory/setup-activate', { method: 'POST', body: { enabled } }),
+    listConversions: (itemId) => request(`/inventory/items/${itemId}/conversions`),
+    createConversion: (itemId, data) =>
+      request(`/inventory/items/${itemId}/conversions`, { method: 'POST', body: data }),
+    updateConversion: (conversionId, data) =>
+      request(`/inventory/conversions/${conversionId}`, { method: 'PATCH', body: data }),
+    deleteConversion: (conversionId) =>
+      request(`/inventory/conversions/${conversionId}`, { method: 'DELETE' }),
+    previewConversion: (itemId, data) =>
+      request(`/inventory/items/${itemId}/conversions/preview`, { method: 'POST', body: data }),
+    getDashboard: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/dashboard${s ? `?${s}` : ''}`);
+    },
+    getCashierContext: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/cashier/context${s ? `?${s}` : ''}`);
+    },
+    initializeOpeningStock: (data) =>
+      request('/inventory/opening-stock/initialize', { method: 'POST', body: data }),
+    listSuppliers: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/suppliers${s ? `?${s}` : ''}`);
+    },
+    getSupplier: (id) => request(`/inventory/suppliers/${id}`),
+    createSupplier: (data) => request('/inventory/suppliers', { method: 'POST', body: data }),
+    updateSupplier: (id, data) => request(`/inventory/suppliers/${id}`, { method: 'PATCH', body: data }),
+    linkSupplierIngredient: (id, data) => request(`/inventory/suppliers/${id}/ingredients`, { method: 'POST', body: data }),
+    recordSupplierPayment: (id, data) => request(`/inventory/suppliers/${id}/payments`, { method: 'POST', body: data }),
+    listPurchases: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/purchases${s ? `?${s}` : ''}`);
+    },
+    getPurchase: (id) => request(`/inventory/purchases/${id}`),
+    createPurchase: (data, idempotencyKey = null) => {
+      const headers = {};
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      return request('/inventory/purchases', { method: 'POST', headers, body: data });
+    },
+    receivePurchase: (id, data = {}) => request(`/inventory/purchases/${id}/receive`, { method: 'POST', body: data }),
+    completePurchaseCosting: (id, items) => request(`/inventory/purchases/${id}/complete-costing`, { method: 'POST', body: { items } }),
+    listStockCounts: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/stock-counts${s ? `?${s}` : ''}`);
+    },
+    submitStockCount: (data) => request('/inventory/stock-counts', { method: 'POST', body: data }),
+    reviewStockCount: (id, data) => request(`/inventory/stock-counts/${id}/review`, { method: 'POST', body: data }),
+    listWastageAdjustments: (params = {}) => {
+      const q = new URLSearchParams(params);
+      const s = q.toString();
+      return request(`/inventory/wastage-adjustments${s ? `?${s}` : ''}`);
+    },
+    submitWastageAdjustment: (data) => request('/inventory/wastage-adjustments', { method: 'POST', body: data }),
+    reviewWastageAdjustment: (id, data) => request(`/inventory/wastage-adjustments/${id}/review`, { method: 'POST', body: data }),
+    getRecipeDashboard: (params = {}) => {
+      const q = new URLSearchParams(params);
+      return request(`/inventory/recipes/dashboard?${q.toString()}`);
+    },
+    getRecipeCosting: (productId, params = {}) => {
+      const q = new URLSearchParams(params);
+      return request(`/inventory/recipes/${productId}/costing?${q.toString()}`);
+    },
+    listRecipeVersions: (productId) => request(`/inventory/recipes/${productId}/versions`),
+    saveRecipe: (data) => request('/inventory/recipes/save', { method: 'POST', body: data }),
+    activateRecipeVersion: (recipeId) => request(`/inventory/recipes/${recipeId}/activate`, { method: 'POST', body: {} }),
+    duplicateRecipe: (recipeId, targetProductId = null) =>
+      request(`/inventory/recipes/${recipeId}/duplicate`, { method: 'POST', body: { targetProductId } }),
+    resolveRecipeRequirements: (productId, data) =>
+      request(`/inventory/recipes/${productId}/resolve`, { method: 'POST', body: data || {} }),
+    listAlerts: (params = {}) => {
+      const q = new URLSearchParams(params);
+      return request(`/inventory/alerts?${q.toString()}`);
+    },
+    listReservations: (params = {}) => {
+      const q = new URLSearchParams(params);
+      return request(`/inventory/reservations?${q.toString()}`);
+    },
+    listBatchProductions: () => request('/inventory/batch-productions'),
+    recordBatchProduction: (data) => request('/inventory/batch-productions', { method: 'POST', body: data }),
+    updateShortagePolicy: (data) => request('/inventory/shortage-policy', { method: 'PATCH', body: data }),
     listAlerts: () => request('/inventory/reports/low-stock'),
     listHistory: (params = {}) => {
       const q = new URLSearchParams(params);
@@ -1112,7 +1240,15 @@ export const api = {
     getRefunds: (params = {}) => request(`/reports/refunds?${qs(params)}`),
     getTaxSummary: (params = {}) => request(`/reports/tax-summary?${qs(params)}`),
     getInventory: (locationId = '') => request(`/reports/inventory${locationId ? `?locationId=${locationId}` : ''}`),
-    getWastage: (params = {}) => request(`/reports/wastage?${qs(params)}`)
+    getWastage: (params = {}) => request(`/reports/wastage?${qs(params)}`),
+    getProfitability: (params = {}) => request(`/reports/profitability${qs(params) ? `?${qs(params)}` : ''}`),
+    getProductProfitability: (params = {}) => request(`/reports/product-profitability${qs(params) ? `?${qs(params)}` : ''}`),
+    getProductSalesDrilldown: (productId, params = {}) =>
+      request(`/reports/product-profitability/${encodeURIComponent(productId)}/sales${qs(params) ? `?${qs(params)}` : ''}`),
+    getLoyaltyPerformance: (params = {}) => request(`/reports/loyalty-performance${qs(params) ? `?${qs(params)}` : ''}`),
+    getSupplierFinancial: (params = {}) => request(`/reports/suppliers${qs(params) ? `?${qs(params)}` : ''}`),
+    getInventoryFinancial: (params = {}) => request(`/reports/inventory-financial${qs(params) ? `?${qs(params)}` : ''}`),
+    getCashMovements: (params = {}) => request(`/reports/cash-movements${qs(params) ? `?${qs(params)}` : ''}`)
   },
 
   // Audit Logs (Phase 13)
@@ -1502,37 +1638,48 @@ export const api = {
       request(`/whatsapp-automation/outbox/${encodeURIComponent(messageId)}/cancel`, { method: 'POST', body: {} })
   },
   expenses: {
-    listCategories: (params = {}) => {
-      const qs = new URLSearchParams();
-      if (params.includeInactive) qs.set('includeInactive', 'true');
-      const qStr = qs.toString();
-      return request(`/expenses/categories${qStr ? `?${qStr}` : ''}`);
+    listCategories: (params = {}) => request(`/expenses/categories${qs(params) ? `?${qs(params)}` : ''}`),
+    createCategory: (data) => request('/expenses/categories', { method: 'POST', body: data }),
+    updateCategory: (id, data) => request(`/expenses/categories/${encodeURIComponent(id)}`, { method: 'PATCH', body: data }),
+    seedStarterCategories: () => request('/expenses/categories/seed-starter', { method: 'POST' }),
+    getDashboard: (params = {}, reqOpts = {}) =>
+      request(`/expenses/dashboard${qs(params) ? `?${qs(params)}` : ''}`, reqOpts),
+    getDetail: (id) => request(`/expenses/${encodeURIComponent(id)}`),
+    listRecurring: () => request('/expenses/recurring'),
+    createRecurring: (data) => request('/expenses/recurring', { method: 'POST', body: data }),
+    updateRecurring: (id, data) => request(`/expenses/recurring/${encodeURIComponent(id)}`, { method: 'PATCH', body: data }),
+    generateDueRecurring: () => request('/expenses/recurring/generate-due', { method: 'POST' }),
+    create: (data, idempotencyKey = null) => {
+      const headers = {};
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      return request('/expenses', { method: 'POST', headers, body: data });
     },
-    createCategory: (payload) =>
-      request('/expenses/categories', { method: 'POST', body: payload }),
-    updateCategory: (id, payload) =>
-      request(`/expenses/categories/${encodeURIComponent(id)}`, { method: 'PUT', body: payload }),
-    toggleCategoryStatus: (id, isActive) =>
-      request(`/expenses/categories/${encodeURIComponent(id)}/status`, {
-        method: 'PATCH',
-        body: { is_active: Boolean(isActive) }
-      }),
-    list: (params = {}) => {
-      const qs = new URLSearchParams();
-      if (params.startDate) qs.set('startDate', params.startDate);
-      if (params.endDate) qs.set('endDate', params.endDate);
-      if (params.categoryId) qs.set('categoryId', params.categoryId);
-      if (params.brandId) qs.set('brandId', params.brandId);
-      if (params.paymentMode) qs.set('paymentMode', params.paymentMode);
-      if (params.search) qs.set('search', params.search);
-      const qStr = qs.toString();
-      return request(`/expenses${qStr ? `?${qStr}` : ''}`);
+    review: (id, data) => request(`/expenses/${encodeURIComponent(id)}/review`, { method: 'POST', body: data }),
+    correct: (id, data) => request(`/expenses/${encodeURIComponent(id)}`, { method: 'PATCH', body: data }),
+    recordPayment: (id, data, idempotencyKey = null) => {
+      const headers = {};
+      if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+      return request(`/expenses/${encodeURIComponent(id)}/payments`, { method: 'POST', headers, body: data });
     },
-    create: (payload) =>
-      request('/expenses', { method: 'POST', body: payload }),
-    update: (id, payload) =>
-      request(`/expenses/${encodeURIComponent(id)}`, { method: 'PUT', body: payload }),
-    remove: (id) =>
-      request(`/expenses/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    reversePayment: (paymentId, data) =>
+      request(`/expenses/payments/${encodeURIComponent(paymentId)}/reverse`, { method: 'POST', body: data }),
+    uploadTempAttachment: (file) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      return request('/expenses/attachments/upload', { method: 'POST', body: fd });
+    },
+    uploadAttachment: (id, file) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      return request(`/expenses/${encodeURIComponent(id)}/attachment`, { method: 'POST', body: fd });
+    },
+    downloadAttachment: async (id) => {
+      const token = getToken();
+      const res = await fetch(`${API_BASE}/expenses/${encodeURIComponent(id)}/attachment`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (!res.ok) throw new Error('Failed to download attachment');
+      return res.blob();
+    }
   }
 };

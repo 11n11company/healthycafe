@@ -35,7 +35,11 @@ async function listTables(companyId, dbPool = pool) {
         t.name,
         t.capacity,
         t.is_active,
+        t.billing_group_count,
         s.id AS session_id,
+        s.billing_group_id,
+        s.group_label_snapshot,
+        s.merged_from_table_ids,
         s.status AS session_status,
         s.waiter_id,
         u.full_name AS waiter_name,
@@ -84,10 +88,14 @@ async function listTables(companyId, dbPool = pool) {
       tableNumber: row.table_number,
       name: row.name,
       capacity: row.capacity,
+      billingGroupCount: Number(row.billing_group_count || 1),
       status, // 'AVAILABLE', 'OCCUPIED', 'ORDER_PENDING', 'BILL_REQUESTED', 'PAYMENT_PENDING'
       activeSession: row.session_id
         ? {
             id: row.session_id,
+            billingGroupId: row.billing_group_id || null,
+            groupLabelSnapshot: row.group_label_snapshot || row.name,
+            mergedFromTableIds: Array.isArray(row.merged_from_table_ids) ? row.merged_from_table_ids : [],
             waiterId: row.waiter_id,
             waiterName: row.waiter_name || row.waiter_username || 'Staff',
             guestCount: row.guest_count,
@@ -253,13 +261,31 @@ async function openTableSession(companyId, tableId, waiterId, options = {}, clie
       throw new TableError('Table is currently marked inactive.', 'TABLE_INACTIVE', 400);
     }
 
-    // 2. Assert no active unclosed session exists for this table
-    const activeRes = await dbClient.query(
-      `SELECT id, waiter_id, status FROM table_sessions
-       WHERE table_id = $1 AND company_id = $2 AND closed_at IS NULL
-       LIMIT 1`,
-      [tableId, companyId]
-    );
+    // 2. Assert no active unclosed session exists for the target billing group (or default group 1)
+    let targetBillingGroupId = options.billingGroupId || null;
+    if (!targetBillingGroupId) {
+      const grpRes = await dbClient.query(
+        `SELECT id, display_label FROM table_billing_groups
+         WHERE table_id = $1 AND company_id = $2 AND is_active = TRUE
+         ORDER BY group_index ASC LIMIT 1`,
+        [tableId, companyId]
+      );
+      targetBillingGroupId = grpRes.rows[0]?.id || null;
+    }
+
+    const activeRes = targetBillingGroupId
+      ? await dbClient.query(
+          `SELECT id, waiter_id, status FROM table_sessions
+           WHERE billing_group_id = $1 AND company_id = $2 AND closed_at IS NULL
+           LIMIT 1`,
+          [targetBillingGroupId, companyId]
+        )
+      : await dbClient.query(
+          `SELECT id, waiter_id, status FROM table_sessions
+           WHERE table_id = $1 AND company_id = $2 AND closed_at IS NULL
+           LIMIT 1`,
+          [tableId, companyId]
+        );
 
     if (activeRes.rows.length > 0) {
       throw new TableError(`Table ${table.table_number} is already occupied by another session.`, 'TABLE_ALREADY_OCCUPIED', 409);
@@ -270,10 +296,10 @@ async function openTableSession(companyId, tableId, waiterId, options = {}, clie
 
     const sessionRes = await dbClient.query(
       `INSERT INTO table_sessions (
-          company_id, table_id, waiter_id, status, guest_count, notes
-       ) VALUES ($1, $2, $3, 'OCCUPIED', $4, $5)
-       RETURNING id, company_id, table_id, waiter_id, status, guest_count, notes, started_at`,
-      [companyId, tableId, waiterId, guestCount, notes]
+          company_id, table_id, billing_group_id, waiter_id, status, guest_count, notes
+       ) VALUES ($1, $2, $3, $4, 'OCCUPIED', $5, $6)
+       RETURNING id, company_id, table_id, billing_group_id, waiter_id, status, guest_count, notes, started_at`,
+      [companyId, tableId, targetBillingGroupId, waiterId, guestCount, notes]
     );
 
     const session = sessionRes.rows[0];
@@ -333,7 +359,7 @@ async function addOrUpdateTableItems(companyId, sessionId, userId, items, client
 
     // 1. Lock and validate session
     const sessionRes = await dbClient.query(
-      `SELECT s.id, s.company_id, s.table_id, s.waiter_id, s.status, s.closed_at,
+      `SELECT s.id, s.company_id, s.table_id, s.billing_group_id, s.waiter_id, s.status, s.closed_at,
               t.table_number, t.name AS table_name
        FROM table_sessions s
        JOIN restaurant_tables t ON s.table_id = t.id
@@ -488,6 +514,33 @@ async function addOrUpdateTableItems(companyId, sessionId, userId, items, client
            WHERE id = $5`,
           [storedQty, newSentQty, newNotes, newKotStatus, existing.id]
         );
+
+        const { syncOrderLineReservationTx, releaseOrderLineReservationTx } = require('./stock-lifecycle.service');
+        if (newQuantity === 0) {
+          await releaseOrderLineReservationTx(dbClient, {
+            companyId,
+            sourceType: 'TABLE_ORDER_ITEM',
+            sourceId: existing.id,
+            cancelledQty: existing.quantity,
+            totalQtyBefore: existing.quantity,
+            prepared: false,
+            userId,
+            reason: 'Item quantity reduced to zero'
+          });
+        } else {
+          await syncOrderLineReservationTx(dbClient, {
+            companyId,
+            sourceType: 'TABLE_ORDER_ITEM',
+            sourceId: existing.id,
+            tableSessionId: sessionId,
+            billingGroupId: session.billing_group_id || null,
+            productId,
+            orderedQuantity: newQuantity,
+            orderType: 'DINE_IN',
+            userId,
+            boundRecipeVersion: existing.recipe_version || null
+          });
+        }
       } else {
         if (quantity <= 0) {
           throw new TableError('Quantity must be a positive integer.', 'INVALID_QUANTITY', 400);
@@ -513,12 +566,13 @@ async function addOrUpdateTableItems(companyId, sessionId, userId, items, client
         }
 
         // Insert new line item with sent_quantity = 0, kot_status = 'PENDING'
-        await dbClient.query(
+        const insItemRes = await dbClient.query(
           `INSERT INTO table_order_items (
               company_id, session_id, product_id, brand_id,
               product_name_snapshot, brand_name_snapshot, unit_price,
               quantity, sent_quantity, is_kitchen_item, notes, kot_status
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, 'PENDING')`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, 'PENDING')
+           RETURNING id`,
           [
             companyId,
             sessionId,
@@ -532,6 +586,19 @@ async function addOrUpdateTableItems(companyId, sessionId, userId, items, client
             notes
           ]
         );
+
+        const { syncOrderLineReservationTx } = require('./stock-lifecycle.service');
+        await syncOrderLineReservationTx(dbClient, {
+          companyId,
+          sourceType: 'TABLE_ORDER_ITEM',
+          sourceId: insItemRes.rows[0].id,
+          tableSessionId: sessionId,
+          billingGroupId: session.billing_group_id || null,
+          productId: prod.id,
+          orderedQuantity: quantity,
+          orderType: 'DINE_IN',
+          userId
+        });
       }
     }
 
@@ -613,6 +680,18 @@ async function removeTableItem(companyId, sessionId, itemId, userId, dbPool = po
   if (item.kot_status === 'SENT' || sentQty > 0) {
     throw new TableError('Items already sent to kitchen cannot be removed directly.', 'ITEM_ALREADY_SENT', 400);
   }
+
+  const { releaseOrderLineReservationTx } = require('./stock-lifecycle.service');
+  await releaseOrderLineReservationTx(dbPool, {
+    companyId,
+    sourceType: 'TABLE_ORDER_ITEM',
+    sourceId: itemId,
+    cancelledQty: item.quantity,
+    totalQtyBefore: item.quantity,
+    prepared: false,
+    userId,
+    reason: 'Unprinted table item removed'
+  });
 
   await dbPool.query(
     `DELETE FROM table_order_items WHERE id = $1`,
@@ -1500,7 +1579,7 @@ async function deleteTable(companyId, userId, tableId, dbPool = pool) {
  * Dispatches a KOT_CANCELLATION print job to active KITCHEN_KOT printers for items already sent to kitchen,
  * and records an append-only audit entry in order_cancellations & audit_logs.
  */
-async function cancelDineInOrder(companyId, userId, userRole, sessionId, { reason, items = null, idempotencyKey = null } = {}, dbPool = pool) {
+async function cancelDineInOrder(companyId, userId, userRole, sessionId, { reason, items = null, idempotencyKey = null, prepared = false } = {}, dbPool = pool) {
   const cleanReason = String(reason || '').trim();
   if (!cleanReason) {
     throw new TableError('Cancellation reason is required.', 'CANCELLATION_REASON_REQUIRED', 400);
@@ -1626,6 +1705,18 @@ async function cancelDineInOrder(companyId, userId, userRole, sessionId, { reaso
         brandName: row.brand_name,
         quantity: cancelQty,
         categoryId: row.category_id
+      });
+
+      const { releaseOrderLineReservationTx } = require('./stock-lifecycle.service');
+      await releaseOrderLineReservationTx(client, {
+        companyId,
+        sourceType: 'TABLE_ORDER_ITEM',
+        sourceId: row.id,
+        cancelledQty: cancelQty,
+        totalQtyBefore: row.quantity,
+        prepared: Boolean(prepared),
+        userId,
+        reason: cleanReason
       });
 
       if (sentCancelled > 0 || prevSent > 0) {

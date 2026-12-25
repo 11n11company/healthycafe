@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { BRAND_CONFIG, resolveBusinessName } from '../../config/branding';
 import { api } from '../../services/api';
 import { TableGrid } from '../tables/TableGrid';
+import { TableOpsModal } from '../tables/TableOpsModal';
 import { WaiterOrderScreen } from './WaiterOrderScreen';
 import { useFullscreen } from '../../hooks/useFullscreen';
 import { Maximize, Minimize } from 'lucide-react';
@@ -26,6 +27,8 @@ export function WaiterView() {
   const [orderNotes, setOrderNotes] = useState('');
   const [seatingLoading, setSeatingLoading] = useState(false);
   const [seatingError, setSeatingError] = useState(null);
+  const [tableOpsOpen, setTableOpsOpen] = useState(false);
+  const [tableOpsTarget, setTableOpsTarget] = useState(null);
 
   // Live IST Clock
   const [currentTime, setCurrentTime] = useState('');
@@ -206,11 +209,24 @@ export function WaiterView() {
 
       {/* MAIN RESTAURANT FLOOR CONTAINER */}
       <main className="waiter-floor-main">
-        <div className="floor-hero-banner">
+        <div className="floor-hero-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <div className="banner-title-block">
             <h2>Dine-in Floor &amp; Table Service</h2>
             <p>Select an available table to seat guests or open an active table to take orders and send KOTs to the kitchen.</p>
           </div>
+          {tables.some((t) => t.activeSession?.id) && (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #86efac', background: '#f0fdf4', color: '#166534', fontWeight: 600, cursor: 'pointer' }}
+              onClick={() => {
+                setTableOpsTarget(tables.find((t) => t.activeSession?.id) || null);
+                setTableOpsOpen(true);
+              }}
+            >
+              Transfer / Merge Tables
+            </button>
+          )}
         </div>
 
         {/* 10 Tables Grid */}
@@ -223,6 +239,15 @@ export function WaiterView() {
           onRefresh={fetchTables}
         />
       </main>
+
+      <TableOpsModal
+        isOpen={tableOpsOpen}
+        onClose={() => setTableOpsOpen(false)}
+        selectedTable={tableOpsTarget || tables.find((t) => t.activeSession?.id) || null}
+        allTables={tables}
+        allowCombinedBilling={false}
+        onCompleted={() => fetchTables()}
+      />
 
       {/* SEATING MODAL */}
       {seatingModalOpen && tableToSeat && (

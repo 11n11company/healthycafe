@@ -6,6 +6,7 @@
 
 const express = require('express');
 const reportsService = require('../services/reports.service');
+const financialReportsService = require('../services/financial-reports.service');
 const { createAuthMiddleware } = require('../middleware/authenticate');
 const { requirePermission, requireRoleOrPermission } = require('../middleware/authorize');
 
@@ -452,6 +453,107 @@ function createReportsRouter(dependencies = {}) {
         return res.status(200).json({ success: true, summary: result.summary, data: result.items, period: result.period, meta: { timestamp, requestId } });
       } catch (err) {
         handleRouteError(err, req, res, next);
+      }
+    }
+  );
+
+  // --------------------------------------------------------------------------
+  // 6. Phase 6 Integrated Financial Reports (P&L, Product Profitability, Loyalty, Suppliers, Cash)
+  // --------------------------------------------------------------------------
+  router.get(
+    '/profitability',
+    authenticate,
+    requirePermission('report:view'),
+    async (req, res, next) => {
+      try {
+        const data = await financialReportsService.getProfitabilityReport(req.tenant.companyId, req.query);
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleRouteError(err, req, res, next);
+      }
+    }
+  );
+
+  router.get(
+    '/product-profitability',
+    authenticate,
+    requirePermission('report:view'),
+    async (req, res, next) => {
+      try {
+        const data = await financialReportsService.getProductProfitabilityReport(req.tenant.companyId, req.query);
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleRouteError(err, req, res, next);
+      }
+    }
+  );
+
+  router.get(
+    '/product-profitability/:productId/sales',
+    authenticate,
+    requirePermission('report:view'),
+    async (req, res, next) => {
+      try {
+        const data = await financialReportsService.getProductSalesDrilldown(req.tenant.companyId, req.params.productId, req.query);
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleRouteError(err, req, res, next);
+      }
+    }
+  );
+
+  router.get(
+    '/loyalty-performance',
+    authenticate,
+    requirePermission('report:view'),
+    async (req, res, next) => {
+      try {
+        const data = await financialReportsService.getLoyaltyFinancialReport(req.tenant.companyId, req.query);
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleRouteError(err, req, res, next);
+      }
+    }
+  );
+
+  router.get(
+    '/suppliers',
+    authenticate,
+    requirePermission('report:view'),
+    async (req, res, next) => {
+      try {
+        const data = await financialReportsService.getSupplierFinancialReport(req.tenant.companyId, req.query);
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleRouteError(err, req, res, next);
+      }
+    }
+  );
+
+  router.get(
+    '/inventory-financial',
+    authenticate,
+    requirePermission('report:view'),
+    async (req, res, next) => {
+      try {
+        const data = await financialReportsService.getInventoryFinancialReport(req.tenant.companyId, req.query);
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleRouteError(err, req, res, next);
+      }
+    }
+  );
+
+  router.get(
+    '/cash-movements',
+    authenticate,
+    requirePermission('report:view'),
+    async (req, res, next) => {
+      try {
+        const data = await financialReportsService.getCashMovementsReport(req.tenant.companyId, req.query);
+        return res.status(200).json({ success: true, data, meta: { timestamp: new Date().toISOString(), requestId: req.id || null } });
+      } catch (err) {
+        return handleRouteError(err, req, res, next);
       }
     }
   );
